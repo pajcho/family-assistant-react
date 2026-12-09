@@ -128,3 +128,22 @@ display the forbidden characters in order to explain what they are.
   second (`date -u +%Y%m%d%H%M%S`, e.g. `20261026123105_expense_extras.sql`),
   never a rounded value like `...120000`. Several agents often write
   migrations in parallel, and rounded timestamps collide.
+
+## Agent skills
+
+### Issue tracker
+
+Specs and tickets are local markdown files in
+`~/Desktop/Projekti/family-assistant-react-issues/`, outside the repo so every
+worktree shares them. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default roles, each label string equal to its role name
+(`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`).
+See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See
+`docs/agents/domain.md`.
