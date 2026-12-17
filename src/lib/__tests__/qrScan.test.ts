@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fillPrintStreaks, paperBounds } from "../qrScan";
+import { paperBounds, repairThermalPrint } from "../qrScan";
 
 /** A dark gray RGBA image with the given rectangles painted in a flat gray level. */
 function image(
@@ -30,48 +30,45 @@ describe("paperBounds", () => {
   });
 });
 
-describe("fillPrintStreaks", () => {
-  // A 35px code of 5 modules: 7px modules, so a streak window of 5px.
-  const upright = {
+describe("repairThermalPrint", () => {
+  // A 30px code of 5 modules: 6px modules, which the repair scales up to 12px.
+  const outline = {
     topLeft: { x: 30, y: 30 },
-    topRight: { x: 65, y: 30 },
-    bottomRight: { x: 65, y: 65 },
-    bottomLeft: { x: 30, y: 65 },
+    topRight: { x: 60, y: 30 },
+    bottomRight: { x: 60, y: 60 },
+    bottomLeft: { x: 30, y: 60 },
   };
-  // The same code turned 90° clockwise: its horizontal now runs down the image.
-  const turned = {
-    topLeft: { x: 65, y: 30 },
-    topRight: { x: 65, y: 65 },
-    bottomRight: { x: 30, y: 65 },
-    bottomLeft: { x: 30, y: 30 },
-  };
-  const level = (img: { data: Uint8ClampedArray; width: number }, x: number, y: number) =>
-    img.data[(y * img.width + x) * 4];
+  // Gray level where the output shows image pixel (x, y): the crop keeps a
+  // 4-module (24px) quiet zone, so it starts at x/y 6, and is scaled 2x.
+  const levelAt = (img: { data: Uint8ClampedArray; width: number }, x: number, y: number) =>
+    img.data[(((y - 6) * 2 + 1) * img.width + (x - 6) * 2 + 1) * 4];
 
-  it("fills a streak along the code's vertical and keeps a one-module gap open", () => {
+  it("fills streaks in both directions and keeps one-module gaps open", () => {
     const img = image(100, 100, [
       [0, 0, 100, 100, 240], // light paper
-      [30, 30, 7, 7, 0], // dark module...
-      [33, 30, 1, 7, 240], // ...with a 1px printhead streak down through it
-      [44, 30, 7, 7, 0], // next dark module, one light module to the right
+      [30, 30, 6, 6, 0], // dark module...
+      [32, 30, 1, 6, 240], // ...with a streak along the paper feed (dead printhead dot)
+      [42, 30, 6, 6, 0], // dark module one light module to the right...
+      [42, 33, 6, 1, 240], // ...with a streak across the paper feed (faint printed row)
+      [30, 42, 6, 6, 0], // dark module one light module below the first
     ]);
-    const out = fillPrintStreaks(img, upright, 5);
-    // Cropped with a 4-module (28px) quiet zone: x/y 2..92.
-    expect(out.width).toBe(91);
-    expect(out.height).toBe(91);
-    expect(level(out, 33 - 2, 33 - 2)).toBe(0);
-    expect(level(out, 38 - 2, 33 - 2)).toBe(240);
+    const out = repairThermalPrint(img, outline, 5);
+    // The 78px crop (x/y 6..83) at 12px per module.
+    expect(out.width).toBe(156);
+    expect(out.height).toBe(156);
+    expect(levelAt(out, 32, 33)).toBeLessThan(40);
+    expect(levelAt(out, 44, 33)).toBeLessThan(40);
+    expect(levelAt(out, 39, 33)).toBeGreaterThan(200);
+    expect(levelAt(out, 33, 39)).toBeGreaterThan(200);
   });
 
-  it("fills across the image's vertical when the code is turned sideways", () => {
+  it("darkens faded ink and keeps the paper light", () => {
     const img = image(100, 100, [
       [0, 0, 100, 100, 240],
-      [30, 30, 7, 7, 0],
-      [30, 33, 7, 1, 240], // the streak now runs across the image
-      [30, 44, 7, 7, 0],
+      [30, 30, 12, 12, 128], // faded ink over two modules
     ]);
-    const out = fillPrintStreaks(img, turned, 5);
-    expect(level(out, 33 - 2, 33 - 2)).toBe(0);
-    expect(level(out, 33 - 2, 38 - 2)).toBe(240);
+    const out = repairThermalPrint(img, outline, 5);
+    expect(levelAt(out, 35, 35)).toBeLessThan(80);
+    expect(levelAt(out, 50, 50)).toBeGreaterThan(200);
   });
 });
