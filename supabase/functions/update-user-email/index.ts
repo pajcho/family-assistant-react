@@ -25,6 +25,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 import { checkPasswordProof, decodeAccessTokenClaims, isKidToken } from "../_shared/authProof.ts";
+import { secretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -53,11 +54,9 @@ Deno.serve(async (req) => {
   // Functions platform verifies the JWT signature before invoking
   // this handler (the default `verify_jwt = true`), so by the time
   // we get here we can trust the claims. We do NOT call
-  // `auth.getUser(bearer)` here because that would round-trip back
-  // to GoTrue with our service-role apikey - and GoTrue on the new
-  // asymmetric-key projects rejects the legacy HS256 service-role
-  // JWT as an apikey. Decoding the trusted token avoids that
-  // entirely.
+  // `auth.getUser(bearer)` here because that would be a round trip
+  // back to GoTrue for claims the platform has already verified.
+  // Decoding the trusted token avoids it.
   const bearer = authHeader.replace(/^Bearer\s+/i, "");
   const caller = decodeAccessTokenClaims(bearer);
   const userId = caller?.sub;
@@ -74,12 +73,7 @@ Deno.serve(async (req) => {
     return json({ error: "Dečiji nalog ne može da menja e-mail." }, 403);
   }
 
-  // SERVICE_KEY allows overriding the apikey for local dev where the
-  // auto-injected SUPABASE_SERVICE_ROLE_KEY is the legacy HS256 JWT
-  // that the new asymmetric-key auth service rejects. In prod the
-  // injected SUPABASE_SERVICE_ROLE_KEY is the correct format and is
-  // used directly.
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   const supabaseAdmin = createClient(Deno.env.get("SUPABASE_URL") ?? "", apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });

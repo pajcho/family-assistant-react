@@ -3,7 +3,7 @@
 // Parent side of kid mode: turn a child's read-only access on or off, change
 // their PIN, mint a one-time device-link invite, and revoke a linked device.
 // Everything here needs either the auth admin API or a write to a table with no
-// write policy at all, so a pure client (anon key) cannot do any of it.
+// write policy at all, so a pure client (publishable key) cannot do any of it.
 //
 // Security: runs with the default verify_jwt = true, so the Functions platform
 // verified the caller's JWT before we were invoked. We take the caller's id from
@@ -42,6 +42,7 @@ import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supa
 
 import { hashPin, randomInviteCode, sha256Hex, syntheticEmail } from "../_shared/kidCrypto.ts";
 import { endKidSessions, tearDownKidAccess } from "../_shared/kidTeardown.ts";
+import { secretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -355,14 +356,9 @@ async function revokeDevice(
 // helpers
 // ---------------------------------------------------------------------------
 
-/**
- * A service-role client. SERVICE_KEY override mirrors manage-family-login:
- * local dev's auto-injected SUPABASE_SERVICE_ROLE_KEY can be the legacy HS256
- * JWT that the new asymmetric-key auth service rejects as an apikey. In prod
- * the injected key is the correct format and is used directly.
- */
+/** A client on the secret key: bypasses RLS and can use the Auth admin API. */
 function serviceClient(): SupabaseClient {
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   return createClient(Deno.env.get("SUPABASE_URL") ?? "", apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
