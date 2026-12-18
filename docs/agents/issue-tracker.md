@@ -34,3 +34,4 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 - **Frontier**: scan `<tracker>/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
 - **Claim**: set `Status: claimed` and save before any work.
 - **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+- **Research findings**: write them to `<tracker>/<effort>/research/NN-<slug>.md`, the same name as the ticket file, and link that file from the ticket's `## Answer`. Give each research subagent this path in its prompt. This folder replaces the throwaway `research/<name>` git branch from `/wayfinder`, so research leaves the repo untouched.
