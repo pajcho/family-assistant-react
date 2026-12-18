@@ -23,6 +23,8 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import { secretKey } from "../_shared/supabaseKeys.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -70,10 +72,7 @@ Deno.serve(async (req) => {
   const maxDate = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   if (date < MIN_DATE || date > maxDate) return json({ error: "Datum je van opsega." }, 400);
 
-  const admin = createClient(
-    Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-  );
+  const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", secretKey());
 
   const { data: cached } = await admin
     .from("exchange_rates")

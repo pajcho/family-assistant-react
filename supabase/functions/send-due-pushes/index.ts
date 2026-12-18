@@ -31,6 +31,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import webpush from "npm:web-push@3.6.7";
 
 import type { TaskOccurrenceRecord } from "../_shared/expandTask.ts";
+import { secretKey } from "../_shared/supabaseKeys.ts";
 import {
   addDays,
   type ActivityOverrideRow,
@@ -58,11 +59,6 @@ import {
 } from "./plan.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-// SERVICE_KEY override mirrors the other functions: local dev's auto-injected
-// SUPABASE_SERVICE_ROLE_KEY can be the legacy HS256 JWT that the new auth service
-// rejects (so RLS-scoped reads come back empty); the override is the correct key.
-// SERVICE_KEY is unset in prod, so we fall back to the injected key there.
-const SERVICE_ROLE = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const CRON_SECRET = Deno.env.get("CRON_SECRET") ?? "";
 const VAPID_PUBLIC = Deno.env.get("VAPID_PUBLIC_KEY") ?? "";
 const VAPID_PRIVATE = Deno.env.get("VAPID_PRIVATE_KEY") ?? "";
@@ -97,7 +93,7 @@ Deno.serve(async (req) => {
   // every clock comparison, so a slow invocation could straddle a minute
   // boundary and fire two different minutes' worth of reminders.
   const now = new Date();
-  const supabase = createClient(SUPABASE_URL, SERVICE_ROLE);
+  const supabase = createClient(SUPABASE_URL, secretKey());
 
   let context;
   try {

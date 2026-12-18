@@ -28,6 +28,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import webpush from "npm:web-push@3.6.7";
 
+import { secretKey } from "../_shared/supabaseKeys.ts";
 import {
   batchBody,
   batchTitle,
@@ -37,9 +38,6 @@ import {
 } from "./plan.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-// SERVICE_KEY override mirrors the other functions: local dev's auto-injected
-// key can be the legacy HS256 JWT the new auth service rejects.
-const SERVICE_ROLE = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const CRON_SECRET = Deno.env.get("CRON_SECRET") ?? "";
 const VAPID_PUBLIC = Deno.env.get("VAPID_PUBLIC_KEY") ?? "";
 const VAPID_PRIVATE = Deno.env.get("VAPID_PRIVATE_KEY") ?? "";
@@ -80,7 +78,7 @@ Deno.serve(async (req) => {
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const supabase = createClient(SUPABASE_URL, SERVICE_ROLE);
+  const supabase = createClient(SUPABASE_URL, secretKey());
   const now = Date.now();
   const cutoff = new Date(now - GROUPING_WINDOW_MINUTES * 60_000).toISOString();
 
