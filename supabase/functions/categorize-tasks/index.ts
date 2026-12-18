@@ -26,6 +26,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 import { callJev } from "../_shared/jev.ts";
 import { buildJevRequest, decideCategory } from "../_shared/shopCategories.ts";
+import { publishableKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -78,11 +79,9 @@ Deno.serve(async (req) => {
     return json({ filed: 0, unfiled: taskIds.length, reason: "not_configured" });
   }
 
-  const supabase = createClient(
-    Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-    { global: { headers: { Authorization: authorization } } },
-  );
+  const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", publishableKey(), {
+    global: { headers: { Authorization: authorization } },
+  });
 
   // RLS filters to what this member can see; items already filed (by another
   // device, say) and items outside a smart-sorted list are skipped.

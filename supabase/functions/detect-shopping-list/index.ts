@@ -29,6 +29,7 @@ import {
   SHOPPING_LIST_THRESHOLD,
   shouldCheckShoppingList,
 } from "../_shared/shopCategories.ts";
+import { publishableKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -58,11 +59,9 @@ Deno.serve(async (req) => {
     return json({ error: "bad_request" }, 400);
   }
 
-  const supabase = createClient(
-    Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-    { global: { headers: { Authorization: authorization } } },
-  );
+  const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", publishableKey(), {
+    global: { headers: { Authorization: authorization } },
+  });
 
   const { data: list, error: listError } = await supabase
     .from("lists")

@@ -26,6 +26,7 @@
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import { publishableKey } from "../_shared/supabaseKeys.ts";
 import { parseReceiptHtml, ReceiptParseError } from "./parse.ts";
 import { transliterateReceipt } from "./transliterate.ts";
 
@@ -74,11 +75,9 @@ Deno.serve(async (req) => {
   const isRefresh = body.refresh === true;
 
   // ── Abuse control (caller-scoped DB client; RLS applies) ───────────────────
-  const supabase = createClient(
-    Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-    { global: { headers: { Authorization: authorization } } },
-  );
+  const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", publishableKey(), {
+    global: { headers: { Authorization: authorization } },
+  });
 
   const { data: withinBudget, error: rateError } = await supabase.rpc("bump_receipt_import_rate");
   if (rateError || withinBudget !== true) {
