@@ -17,9 +17,9 @@ import type { KidAccessRequest, KidInviteResponse } from "@/types/kid";
  * rather than an error. Every WRITE goes through the `kid-access` Edge
  * Function instead - provisioning a child means touching the auth admin API
  * (a synthetic user with no password), hashing a PIN and minting invite
- * tokens, none of which a browser holding the anon key may do. The function
- * re-checks that the caller is an admin in the target's family, exactly like
- * `manage-family-login`.
+ * tokens, none of which a browser holding the publishable key may do. The
+ * function re-checks that the caller is an admin in the target's family,
+ * exactly like `manage-family-login`.
  *
  * Sibling of `useFamilyLogin.ts`; the `invoke` + `readFunctionsError`
  * unwrapping idiom is deliberately identical.

@@ -8,9 +8,10 @@ import { readFunctionsError } from "@/utils/functionsError";
 /**
  * Create / disable a Supabase login for a family member.
  *
- * A pure client (anon key) can't touch the auth admin API, so both actions go
- * through the `manage-family-login` Edge Function, which runs with the service
- * role and re-checks that the caller is an admin in the target's family.
+ * A pure client (publishable key) can't touch the auth admin API, so both
+ * actions go through the `manage-family-login` Edge Function, which runs with
+ * the service role and re-checks that the caller is an admin in the target's
+ * family.
  *
  * `create` re-keys the member's `profiles.id` to the new auth user's id so all
  * their history (activities, timetable, shifts) carries over - see the Edge

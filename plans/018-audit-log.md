@@ -437,7 +437,7 @@ Still to check by hand, since neither is reachable from SQL:
   Reproduce the CI environment before pushing:
 
   ```bash
-  VITE_SUPABASE_URL= VITE_SUPABASE_ANON_KEY= pnpm vitest run --mode ci-no-env
+  VITE_SUPABASE_URL= VITE_SUPABASE_PUBLISHABLE_KEY= pnpm vitest run --mode ci-no-env
   ```
 
   `--mode ci-no-env` points Vite at a `.env.ci-no-env` that does not exist, so

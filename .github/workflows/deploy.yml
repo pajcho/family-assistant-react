@@ -31,12 +31,24 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Vite does not fail a build on a missing variable, it publishes a bundle
+      # with an empty key. This stops the deploy instead, and also keeps a secret
+      # key (sb_secret_...) out of the public bundle. It never prints the value.
+      - name: Check the Supabase key format
+        env:
+          KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          case "$KEY" in
+            sb_publishable_*) ;;
+            *) echo "::error::The secret VITE_SUPABASE_PUBLISHABLE_KEY must be set to a publishable key (sb_publishable_...)"; exit 1 ;;
+          esac
+
       - run: pnpm build
         env:
           # Injected into the production bundle at build time. Set these as
           # repository secrets in Settings → Secrets and variables → Actions.
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
 
       - uses: actions/configure-pages@v6
 
