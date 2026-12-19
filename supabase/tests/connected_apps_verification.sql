@@ -1,0 +1,801 @@
+-- Verification for the connected apps guards (plan 019, 11.1).
+--
+-- Run by hand against a LOCAL database, or against the test project in the
+-- plan 019 rehearsal; never against prod (prod runs
+-- supabase/tests/connected_apps_catalog.sql instead). CI has no Supabase
+-- instance, so none of this can live in vitest:
+--
+--   docker exec -i <db container> \
+--     psql -U postgres -d postgres -X -q -f - < supabase/tests/connected_apps_verification.sql
+--
+-- Everything runs inside ONE transaction that ROLLS BACK, so it writes nothing
+-- and is safe against a database with real data in it. It picks its own family
+-- (one with an admin and a second member, both with a login) and makes the
+-- rest inside the transaction: a kid login, an activity, an event, a list with
+-- a task, a second family, a row in every deny-list table, and a throwaway
+-- Vault secret `mcp_request_secret` (an existing one is overwritten inside the
+-- transaction and comes back with the rollback). The secret is never printed.
+--
+-- A session is simulated the way PostgREST sets one up: `request.jwt.claims`
+-- with the member's `sub` (plus `client_id` for a connected app's token),
+-- `request.headers` with `mcp`'s `x-mcp-secret` header, and SET ROLE
+-- authenticated. Each session prints a "Session:" line, and its `sub` is
+-- checked against `auth.uid()` before anything else is trusted.
+--
+-- Every check prints "PASS: ...". A failing one stops the script with
+-- "FAIL: ..." (and a DETAIL saying what differed) and a non-zero exit, so the
+-- last line, "All checks passed.", appears only when every check did.
+--
+-- PR 2 and PR 3 of plan 019 add their sections before the ROLLBACK.
+
+\set ON_ERROR_STOP on
+\pset tuples_only on
+\pset format unaligned
+BEGIN;
+
+-- ===========================================================================
+-- Helpers (temporary, gone with the transaction)
+-- ===========================================================================
+
+-- Prints PASS, or stops the script.
+CREATE FUNCTION pg_temp.check(label text, ok boolean, detail text DEFAULT NULL)
+RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF ok IS NOT TRUE THEN
+    RAISE EXCEPTION 'FAIL: %', label USING DETAIL = coalesce(detail, '');
+  END IF;
+  RETURN 'PASS: ' || label;
+END $$;
+
+-- Becomes a session for the rest of the transaction (with SET ROLE
+-- authenticated around it): the member `sub`, a connected app's token when
+-- `client_id` is given, `mcp`'s header when `header` is given, kid claims when
+-- `kid` is true.
+CREATE FUNCTION pg_temp.become(
+  label text,
+  sub text,
+  client_id text DEFAULT NULL,
+  header text DEFAULT NULL,
+  kid boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claims', jsonb_strip_nulls(jsonb_build_object(
+    'sub', sub,
+    'role', 'authenticated',
+    'aud', 'authenticated',
+    'client_id', client_id,
+    'app_metadata', CASE WHEN kid THEN jsonb_build_object('kid', true) END
+  ))::text, true);
+  PERFORM set_config('request.headers', CASE
+    WHEN header IS NULL THEN '{}'
+    ELSE jsonb_build_object('x-mcp-secret', header)::text
+  END, true);
+  RETURN 'Session: ' || label;
+END $$;
+
+-- The fixture ids, which the fixtures below store as settings.
+CREATE FUNCTION pg_temp.id(name text)
+RETURNS text
+LANGUAGE sql AS $$
+  SELECT current_setting('connected_apps_check.' || name)
+$$;
+
+-- The tables "Connected apps: no reads" guards (20261219220818_ai_token_guards.sql).
+CREATE FUNCTION pg_temp.deny_list()
+RETURNS text[]
+LANGUAGE sql AS $$
+  SELECT ARRAY[
+    'kid_access', 'kid_devices', 'kid_invites', 'push_subscriptions',
+    'notification_log', 'notification_outbox', 'notification_preferences',
+    'google_connections', 'google_calendars', 'google_sync_preferences',
+    'receipt_import_rate'
+  ]
+$$;
+
+-- Rows the current session sees in every table and view in public; -1 where
+-- it may not read the table at all.
+CREATE FUNCTION pg_temp.visible()
+RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  t text;
+  n bigint;
+  result jsonb := '{}';
+BEGIN
+  FOR t IN
+    SELECT c.relname
+    FROM pg_class c
+    JOIN pg_namespace ns ON ns.oid = c.relnamespace
+    WHERE ns.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm')
+    ORDER BY 1
+  LOOP
+    BEGIN
+      EXECUTE format('SELECT count(*) FROM public.%I', t) INTO n;
+    EXCEPTION WHEN insufficient_privilege THEN
+      n := -1;
+    END;
+    result := result || jsonb_build_object(t, n);
+  END LOOP;
+  RETURN result;
+END $$;
+
+-- Runs one statement and undoes it. Returns 'rows <n>' when it ran, or
+-- '<sqlstate> <message>' when it failed.
+CREATE FUNCTION pg_temp.try(stmt text)
+RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+  n bigint;
+BEGIN
+  BEGIN
+    EXECUTE stmt;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ001', MESSAGE = n::text;
+  EXCEPTION
+    WHEN SQLSTATE 'ZZ001' THEN
+      RETURN 'rows ' || SQLERRM;
+    WHEN OTHERS THEN
+      RETURN SQLSTATE || ' ' || SQLERRM;
+  END;
+END $$;
+
+-- An UPDATE that rewrites one column with itself, and a DELETE with no
+-- filter, on every table with RLS, each undone: {table: {update, delete}}.
+CREATE FUNCTION pg_temp.write_sweep()
+RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  t text;
+  col text;
+  result jsonb := '{}';
+BEGIN
+  FOR t, col IN
+    SELECT c.relname, (
+      SELECT a.attname
+      FROM pg_attribute a
+      WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        AND a.attgenerated = '' AND a.attidentity = ''
+      ORDER BY a.attnum
+      LIMIT 1
+    )
+    FROM pg_class c
+    JOIN pg_namespace ns ON ns.oid = c.relnamespace
+    WHERE ns.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relrowsecurity
+    ORDER BY 1
+  LOOP
+    result := result || jsonb_build_object(t, jsonb_build_object(
+      'update', pg_temp.try(format('UPDATE public.%I SET %I = %I', t, col, col)),
+      'delete', pg_temp.try(format('DELETE FROM public.%I', t))
+    ));
+  END LOOP;
+  RETURN result;
+END $$;
+
+-- One valid INSERT per table on the write set of plan 019 (7.1) plus `lists`
+-- and `payments`, each undone: {table: result}. Every row passes the
+-- family's own policies, so for an app session each one inserts.
+CREATE FUNCTION pg_temp.inserts()
+RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  fam text := pg_temp.id('fam');
+  member text := pg_temp.id('member');
+BEGIN
+  RETURN jsonb_build_object(
+    'expenses', pg_temp.try(format(
+      'INSERT INTO public.expenses (family_id, amount, spent_on) VALUES (%L, 100, current_date)',
+      fam)),
+    'events', pg_temp.try(format(
+      'INSERT INTO public.events (family_id, name, date) VALUES (%L, %L, current_date)',
+      fam, 'Connected apps check')),
+    'event_participants', pg_temp.try(format(
+      'INSERT INTO public.event_participants (event_id, person_id, family_id) VALUES (%L, %L, %L)',
+      pg_temp.id('event'), member, fam)),
+    'tasks', pg_temp.try(format(
+      'INSERT INTO public.tasks (family_id, list_id, name) VALUES (%L, %L, %L)',
+      fam, pg_temp.id('list'), 'Connected apps check')),
+    'task_assignees', pg_temp.try(format(
+      'INSERT INTO public.task_assignees (task_id, person_id, family_id) VALUES (%L, %L, %L)',
+      pg_temp.id('task'), member, fam)),
+    'activity_overrides', pg_temp.try(format(
+      'INSERT INTO public.activity_overrides (schedule_id, family_id, date, action, person_id)
+       VALUES (%L, %L, current_date, %L, %L)',
+      pg_temp.id('schedule'), fam, 'cancel', pg_temp.id('kid_profile'))),
+    'lists', pg_temp.try(format(
+      'INSERT INTO public.lists (family_id, owner_id, name, scope) VALUES (%L, auth.uid(), %L, %L)',
+      fam, 'Connected apps check', 'family')),
+    'payments', pg_temp.try(format(
+      'INSERT INTO public.payments (family_id, name, amount, due_date) VALUES (%L, %L, 100, current_date)',
+      fam, 'Connected apps check'))
+  );
+END $$;
+
+-- An INSERT into every table with RLS, planned but never run: {table: 'ok' or
+-- '<sqlstate> <message>'}. EXPLAIN expands the policies the way a real INSERT
+-- does, and that is where Postgres raises "infinite recursion detected in
+-- policy", so this covers the tables inserts() has no valid row for.
+CREATE FUNCTION pg_temp.insert_plans()
+RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  t text;
+  result jsonb := '{}';
+BEGIN
+  FOR t IN
+    SELECT c.relname
+    FROM pg_class c
+    JOIN pg_namespace ns ON ns.oid = c.relnamespace
+    WHERE ns.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relrowsecurity
+    ORDER BY 1
+  LOOP
+    BEGIN
+      EXECUTE format('EXPLAIN (COSTS OFF) INSERT INTO public.%I DEFAULT VALUES', t);
+      result := result || jsonb_build_object(t, 'ok');
+    EXCEPTION WHEN OTHERS THEN
+      result := result || jsonb_build_object(t, SQLSTATE || ' ' || SQLERRM);
+    END;
+  END LOOP;
+  RETURN result;
+END $$;
+
+-- The `profiles` updates the self-update rule is about, each undone:
+-- {update: result}. The session changes its own name, tries to set its own
+-- `is_admin` either way and to move to another family, and changes another
+-- member's name (the member when the admin runs this, the admin otherwise).
+CREATE FUNCTION pg_temp.profile_updates()
+RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  me text := auth.uid()::text;
+  other text := CASE WHEN me = pg_temp.id('admin') THEN pg_temp.id('member') ELSE pg_temp.id('admin') END;
+BEGIN
+  RETURN jsonb_build_object(
+    'own name', pg_temp.try(format(
+      'UPDATE public.profiles SET first_name = %L WHERE id = %L', 'Changed', me)),
+    'own is_admin true', pg_temp.try(format(
+      'UPDATE public.profiles SET is_admin = true WHERE id = %L', me)),
+    'own is_admin false', pg_temp.try(format(
+      'UPDATE public.profiles SET is_admin = false WHERE id = %L', me)),
+    'own family_id', pg_temp.try(format(
+      'UPDATE public.profiles SET family_id = %L WHERE id = %L', pg_temp.id('other_fam'), me)),
+    'other name', pg_temp.try(format(
+      'UPDATE public.profiles SET first_name = %L WHERE id = %L', 'Changed', other))
+  );
+END $$;
+
+-- Every write of the current session, each undone, as one flat
+-- {"<table> update|delete|insert|insert plan" or "profiles: <update>": result}
+-- object, so two runs compare key by key.
+CREATE FUNCTION pg_temp.writes()
+RETURNS jsonb
+LANGUAGE sql AS $$
+  SELECT jsonb_object_agg(k, v)
+  FROM (
+    SELECT e.key || ' ' || w.key AS k, w.value AS v
+    FROM jsonb_each(pg_temp.write_sweep()) e, jsonb_each(e.value) w
+    UNION ALL
+    SELECT i.key || ' insert', i.value FROM jsonb_each(pg_temp.inserts()) i
+    UNION ALL
+    SELECT ip.key || ' insert plan', ip.value FROM jsonb_each(pg_temp.insert_plans()) ip
+    UNION ALL
+    SELECT 'profiles: ' || p.key, p.value FROM jsonb_each(pg_temp.profile_updates()) p
+  ) flat
+$$;
+
+-- The writes of a connected app's token that were not refused: one entry per
+-- UPDATE or DELETE that touched a row, and per INSERT that did not fail on
+-- RLS. With `named` true, an INSERT must fail on "Connected apps: inserts"
+-- itself. Without mcp's header the family's own policies already fail first,
+-- because their sub-select on `profiles` sees no rows; with the header they
+-- pass, and the named policy is the only thing left in the way.
+CREATE FUNCTION pg_temp.writes_that_got_through(sweep jsonb, ins jsonb, named boolean)
+RETURNS text
+LANGUAGE sql AS $$
+  SELECT string_agg(x, '; ' ORDER BY x)
+  FROM (
+    SELECT e.key || ' ' || w.key || ': ' || w.value AS x
+    FROM jsonb_each(sweep) e, jsonb_each_text(e.value) w
+    WHERE w.value <> 'rows 0' AND w.value NOT LIKE '42501 %'
+    UNION ALL
+    SELECT i.key || ' insert: ' || i.value
+    FROM jsonb_each_text(ins) i
+    WHERE i.value NOT LIKE '42501 new row violates row-level security policy '
+      || CASE WHEN named THEN '"Connected apps: inserts" ' ELSE '%' END
+      || 'for table "' || i.key || '"'
+  ) problems
+$$;
+
+-- What differs between two {key: value} objects, for a FAIL detail.
+CREATE FUNCTION pg_temp.diff(a jsonb, b jsonb)
+RETURNS text
+LANGUAGE sql AS $$
+  SELECT string_agg(k || ': ' || coalesce(a ->> k, '-') || ' vs ' || coalesce(b ->> k, '-'), '; ' ORDER BY k)
+  FROM (SELECT jsonb_object_keys(a) AS k UNION SELECT jsonb_object_keys(b)) keys
+  WHERE a -> k IS DISTINCT FROM b -> k
+$$;
+
+-- How many times each InitPlan that calls `fn` ran when `query` ran, from
+-- EXPLAIN (ANALYZE). 0 means "never executed".
+CREATE FUNCTION pg_temp.initplan_loops(query text, fn text)
+RETURNS bigint[]
+LANGUAGE plpgsql AS $$
+DECLARE
+  plan jsonb;
+BEGIN
+  EXECUTE 'EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) ' || query INTO plan;
+  RETURN ARRAY(
+    SELECT (node ->> 'Actual Loops')::bigint
+    FROM jsonb_path_query(plan, 'strict $.**') AS node
+    WHERE jsonb_typeof(node) = 'object'
+      AND node ->> 'Parent Relationship' = 'InitPlan'
+      AND coalesce(node ->> 'Output', '') LIKE '%' || fn || '%'
+  );
+END $$;
+
+-- ===========================================================================
+-- Fixtures
+-- ===========================================================================
+
+-- A family with an admin and a second member, both with a login. Always one
+-- row, so an empty database reaches the SKIP below instead of an error.
+SELECT coalesce(f.fam::text, '') AS fam,
+       coalesce(f.admin, '') AS admin,
+       coalesce(f.member, '') AS member,
+       (f.fam IS NOT NULL) AS found_family
+FROM (SELECT 1) AS one
+LEFT JOIN LATERAL (
+  SELECT p.family_id AS fam,
+         (array_agg(p.id::text ORDER BY p.is_admin DESC, p.id))[1] AS admin,
+         (array_agg(p.id::text ORDER BY p.is_admin DESC, p.id))[2] AS member
+  FROM profiles p
+  JOIN auth.users u ON u.id = p.id
+  GROUP BY p.family_id
+  HAVING count(*) >= 2 AND bool_or(p.is_admin)
+  ORDER BY p.family_id
+  LIMIT 1
+) f ON true
+\gset
+
+\if :found_family
+\else
+  \echo 'SKIP: no family with an admin and a second member, both with a login'
+  \quit
+\endif
+
+-- A kid login in that family, the way kid-access provisions one: a profile
+-- with no login, a synthetic auth user with the kid claims, its kid_access row.
+INSERT INTO profiles (family_id, first_name, last_name)
+VALUES (:'fam', 'Connected apps', 'Check')
+RETURNING id AS kid_profile \gset
+
+INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+        'connected-apps-check-' || :'kid_profile' || '@porodica.local',
+        jsonb_build_object('provider', 'email', 'providers', jsonb_build_array('email'),
+                           'kid', true, 'kid_profile_id', :'kid_profile', 'family_id', :'fam'),
+        '{}'::jsonb, now(), now())
+RETURNING id AS kid_user \gset
+
+INSERT INTO kid_access (profile_id, family_id, auth_user_id, login_email, pin_hash)
+VALUES (:'kid_profile', :'fam', :'kid_user',
+        'connected-apps-check-' || :'kid_profile' || '@porodica.local', 'pbkdf2$1$c2FsdA==$aGFzaA==');
+
+-- Things to write against, and for the kid to see: an activity the kid
+-- attends, an event, a family list with a task assigned to the kid.
+INSERT INTO activities (family_id, name) VALUES (:'fam', 'Connected apps check')
+RETURNING id AS activity \gset
+INSERT INTO activity_schedule (activity_id, family_id, day_of_week, start_time, end_time)
+VALUES (:'activity', :'fam', extract(dow FROM current_date)::int, '17:00', '18:00')
+RETURNING id AS schedule \gset
+INSERT INTO activity_participants (activity_id, person_id, family_id) VALUES (:'activity', :'kid_profile', :'fam');
+
+INSERT INTO events (family_id, name, date) VALUES (:'fam', 'Connected apps check', current_date)
+RETURNING id AS event \gset
+
+INSERT INTO lists (family_id, owner_id, name, scope) VALUES (:'fam', :'admin', 'Connected apps check', 'family')
+RETURNING id AS list \gset
+INSERT INTO tasks (family_id, list_id, name) VALUES (:'fam', :'list', 'Connected apps check')
+RETURNING id AS task \gset
+INSERT INTO task_assignees (task_id, person_id, family_id) VALUES (:'task', :'kid_profile', :'fam');
+
+-- A row in every deny-list table that the admin's own session can see.
+INSERT INTO kid_devices (profile_id, family_id, token_hash) VALUES (:'kid_profile', :'fam', 'connected-apps-check');
+INSERT INTO kid_invites (profile_id, family_id, token_hash, expires_at)
+VALUES (:'kid_profile', :'fam', 'connected-apps-check', now() + interval '15 minutes');
+INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
+VALUES (:'admin', 'https://push.invalid/connected-apps-check', 'p256dh', 'auth');
+INSERT INTO notification_log (user_id, kind, ref_id) VALUES (:'admin', 'connected-apps-check', 'check');
+INSERT INTO notification_outbox (family_id, entity_type, entity_id) VALUES (:'fam', 'tasks', :'task');
+INSERT INTO notification_preferences (user_id) VALUES (:'admin') ON CONFLICT DO NOTHING;
+INSERT INTO google_connections (user_id, family_id, google_account_email, access_token, refresh_token)
+VALUES (:'admin', :'fam', 'connected-apps-check@example.invalid', 'access', 'refresh')
+RETURNING id AS connection \gset
+INSERT INTO google_calendars (connection_id, family_id, owner_user_id, google_calendar_id)
+VALUES (:'connection', :'fam', :'admin', 'connected-apps-check');
+INSERT INTO google_sync_preferences (user_id) VALUES (:'admin') ON CONFLICT DO NOTHING;
+INSERT INTO receipt_import_rate (user_id, window_start, calls) VALUES (:'admin', now(), 1) ON CONFLICT DO NOTHING;
+
+-- A second family, with rows nobody in the first one may see.
+INSERT INTO families (name) VALUES ('Connected apps check, another family')
+RETURNING id AS other_fam \gset
+INSERT INTO profiles (family_id, first_name) VALUES (:'other_fam', 'Other');
+INSERT INTO expenses (family_id, amount, spent_on) VALUES (:'other_fam', 100, current_date);
+INSERT INTO events (family_id, name, date) VALUES (:'other_fam', 'Connected apps check, another family', current_date);
+
+-- The ids, as settings the helpers read.
+SELECT bool_and(set_config('connected_apps_check.' || k, v, true) IS NOT NULL) AS ids_set
+FROM (VALUES ('fam', :'fam'), ('admin', :'admin'), ('member', :'member'),
+             ('kid_profile', :'kid_profile'), ('kid_user', :'kid_user'),
+             ('event', :'event'), ('list', :'list'), ('task', :'task'),
+             ('schedule', :'schedule'), ('other_fam', :'other_fam')) AS ids (k, v)
+\gset
+
+-- A throwaway header secret, in Vault and in a setting the sessions read.
+-- Never printed.
+SELECT set_config('connected_apps_check.secret', gen_random_uuid()::text, true) IS NOT NULL AS secret_set \gset
+DO $$
+DECLARE
+  existing uuid;
+BEGIN
+  SELECT id INTO existing FROM vault.secrets WHERE name = 'mcp_request_secret';
+  IF existing IS NULL THEN
+    PERFORM vault.create_secret(current_setting('connected_apps_check.secret'), 'mcp_request_secret');
+  ELSE
+    PERFORM vault.update_secret(existing, current_setting('connected_apps_check.secret'));
+  END IF;
+END $$;
+
+-- ===========================================================================
+-- 1. Structure
+-- ===========================================================================
+\echo ''
+\echo '=== 1. Structure ==='
+
+SELECT pg_temp.check('every table in public has RLS',
+  NOT EXISTS (
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relrowsecurity
+  ));
+
+SELECT pg_temp.check('every table with RLS has the four "Connected apps" policies, restrictive, for authenticated',
+  NOT EXISTS (
+    SELECT 1
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN (VALUES ('Connected apps: reads', 'r'), ('Connected apps: inserts', 'a'),
+                       ('Connected apps: updates', 'w'), ('Connected apps: deletes', 'd')) AS e (polname, cmd)
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relrowsecurity
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_policy p
+        WHERE p.polrelid = c.oid AND p.polname = e.polname AND p.polcmd = e.cmd
+          AND NOT p.polpermissive AND p.polroles = ARRAY['authenticated'::regrole]::oid[]
+      )
+  ));
+
+SELECT pg_temp.check('every deny-list table has "Connected apps: no reads"',
+  (SELECT count(*) FROM pg_policy p
+   WHERE p.polname = 'Connected apps: no reads' AND p.polcmd = 'r' AND NOT p.polpermissive
+     AND p.polrelid::regclass::text = ANY (pg_temp.deny_list())) = cardinality(pg_temp.deny_list()));
+
+SELECT pg_temp.check('public.is_oauth_client() is SECURITY INVOKER, private.is_mcp_request() is SECURITY DEFINER',
+  NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.is_oauth_client()'::regprocedure)
+  AND (SELECT prosecdef FROM pg_proc WHERE oid = 'private.is_mcp_request()'::regprocedure));
+
+SELECT pg_temp.check('anon has no way into schema private',
+  NOT has_schema_privilege('anon', 'private', 'USAGE')
+  AND NOT has_function_privilege('anon', 'private.is_mcp_request()', 'EXECUTE'));
+
+-- ===========================================================================
+-- 2. The two helpers
+-- ===========================================================================
+\echo ''
+\echo '=== 2. is_oauth_client() and is_mcp_request() ==='
+
+SET LOCAL ROLE authenticated;
+
+SELECT pg_temp.become('the admin, app session', :'admin');
+SELECT pg_temp.check('auth.uid() is the admin', auth.uid()::text = :'admin');
+SELECT pg_temp.check('an app session is not a connected app', NOT public.is_oauth_client());
+
+SELECT pg_temp.become('the admin through a connected app', :'admin', 'test-client');
+SELECT pg_temp.check('a token with a client_id is a connected app', public.is_oauth_client());
+
+SELECT pg_temp.become('a token with an empty client_id', :'admin', '');
+SELECT pg_temp.check('an empty client_id is not a connected app', NOT public.is_oauth_client());
+
+SELECT pg_temp.become('the admin through a connected app, no header', :'admin', 'test-client');
+SELECT pg_temp.check('no header: is_mcp_request() is false', NOT private.is_mcp_request());
+SELECT pg_temp.become('the admin through a connected app, empty header', :'admin', 'test-client', '');
+SELECT pg_temp.check('an empty header: is_mcp_request() is false', NOT private.is_mcp_request());
+SELECT pg_temp.become('the admin through a connected app, wrong header', :'admin', 'test-client', 'not-the-secret');
+SELECT pg_temp.check('a wrong header: is_mcp_request() is false', NOT private.is_mcp_request());
+SELECT pg_temp.become('the admin through mcp', :'admin', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('the right header: is_mcp_request() is true', private.is_mcp_request());
+
+RESET ROLE;
+SAVEPOINT without_vault_secret;
+DELETE FROM vault.secrets WHERE name = 'mcp_request_secret';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the admin through mcp, no Vault secret', :'admin', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('no Vault secret: is_mcp_request() is false, it fails closed', NOT private.is_mcp_request());
+ROLLBACK TO SAVEPOINT without_vault_secret;
+
+SAVEPOINT empty_vault_secret;
+DO $$
+BEGIN
+  PERFORM vault.update_secret(id, '') FROM vault.secrets WHERE name = 'mcp_request_secret';
+END $$;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the admin through mcp, empty Vault secret', :'admin', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('an empty Vault secret: is_mcp_request() is false, it fails closed', NOT private.is_mcp_request());
+ROLLBACK TO SAVEPOINT empty_vault_secret;
+
+-- ===========================================================================
+-- 3. App sessions, as they are with the guards
+-- ===========================================================================
+\echo ''
+\echo '=== 3. App and kid sessions with the guards ==='
+
+SET LOCAL ROLE authenticated;
+
+SELECT pg_temp.become('the admin, app session', :'admin');
+SELECT pg_temp.check('auth.uid() is the admin', auth.uid()::text = :'admin');
+SELECT pg_temp.visible() AS admin_visible,
+       pg_temp.writes() AS admin_writes,
+       pg_temp.try('SELECT public.bump_receipt_import_rate()') AS admin_bump
+\gset
+SELECT pg_temp.check('the admin''s own session inserts into every table of the write set',
+  NOT EXISTS (
+    SELECT 1 FROM jsonb_each_text(:'admin_writes'::jsonb) w
+    WHERE w.key LIKE '% insert' AND w.value <> 'rows 1'
+  ),
+  (SELECT string_agg(w.key || ': ' || w.value, '; ') FROM jsonb_each_text(:'admin_writes'::jsonb) w
+   WHERE w.key LIKE '% insert' AND w.value <> 'rows 1'));
+SELECT pg_temp.check('the admin changes their own name and another member''s name',
+  :'admin_writes'::jsonb ->> 'profiles: own name' = 'rows 1'
+  AND :'admin_writes'::jsonb ->> 'profiles: other name' = 'rows 1',
+  (SELECT string_agg(w.key || ': ' || w.value, '; ') FROM jsonb_each_text(:'admin_writes'::jsonb) w
+   WHERE w.key LIKE 'profiles: %'));
+SELECT pg_temp.check('the admin sees rows in ' || count(*) || ' tables and views, so the checks below are not vacuous',
+  count(*) >= 20)
+FROM jsonb_each_text(:'admin_visible'::jsonb) v WHERE v.value::bigint > 0;
+SELECT pg_temp.check('the admin sees rows in ' || count(*) || ' of the 11 deny-list tables',
+  count(*) >= 3)
+FROM jsonb_each_text(:'admin_visible'::jsonb) v
+WHERE v.key = ANY (pg_temp.deny_list()) AND v.value::bigint > 0;
+SELECT pg_temp.check('google_connections_safe shows the admin their own connection',
+  (:'admin_visible'::jsonb ->> 'google_connections_safe')::bigint >= 1);
+SELECT pg_temp.check('bump_receipt_import_rate() runs for an app session', :'admin_bump' = 'rows 1', :'admin_bump');
+
+SELECT pg_temp.become('the member, app session', :'member');
+SELECT pg_temp.check('auth.uid() is the member', auth.uid()::text = :'member');
+SELECT pg_temp.visible() AS member_visible,
+       pg_temp.writes() AS member_writes
+\gset
+SELECT pg_temp.check('the member changes their own name, but not their own is_admin or family_id, nor another member''s name',
+  :'member_writes'::jsonb ->> 'profiles: own name' = 'rows 1'
+  AND :'member_writes'::jsonb ->> 'profiles: own is_admin true' LIKE '42501 new row violates row-level security policy%'
+  AND :'member_writes'::jsonb ->> 'profiles: own family_id' LIKE '42501 new row violates row-level security policy%'
+  AND :'member_writes'::jsonb ->> 'profiles: other name' = 'rows 0',
+  (SELECT string_agg(w.key || ': ' || w.value, '; ') FROM jsonb_each_text(:'member_writes'::jsonb) w
+   WHERE w.key LIKE 'profiles: %'));
+
+SELECT pg_temp.become('the kid', :'kid_user', NULL, NULL, true);
+SELECT pg_temp.check('auth.uid() is the kid', auth.uid()::text = :'kid_user');
+SELECT pg_temp.check('the kid session resolves to the kid profile', public.kid_profile_id()::text = :'kid_profile');
+SELECT pg_temp.visible() AS kid_visible,
+       pg_temp.writes() AS kid_writes,
+       pg_temp.try('SELECT public.kid_set_theme(''space'')') AS kid_theme
+\gset
+SELECT pg_temp.check('the kid sees the activity and the task assigned to them',
+  (:'kid_visible'::jsonb ->> 'activities')::bigint >= 1 AND (:'kid_visible'::jsonb ->> 'tasks')::bigint >= 1);
+SELECT pg_temp.check('kid_set_theme() still works for the kid', :'kid_theme' = 'rows 1', :'kid_theme');
+
+-- ===========================================================================
+-- 4. Nothing changes for app and kid sessions
+-- ===========================================================================
+-- The same reads and writes again inside a savepoint, on the database as it
+-- was before 20261219220818_ai_token_guards.sql: every "Connected apps" policy
+-- dropped, and the WITH CHECK of "Users can update own profile" put back the
+-- way 20260809110000_profiles_self_update_guard.sql wrote it.
+\echo ''
+\echo '=== 4. App and kid sessions without the guards, for comparison ==='
+
+RESET ROLE;
+SAVEPOINT without_guards;
+DO $$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN
+    SELECT p.polname, c.relname
+    FROM pg_policy p
+    JOIN pg_class c ON c.oid = p.polrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND p.polname LIKE 'Connected apps:%'
+  LOOP
+    EXECUTE format('DROP POLICY %I ON public.%I', r.polname, r.relname);
+  END LOOP;
+END $$;
+ALTER POLICY "Users can update own profile" ON public.profiles
+  WITH CHECK (
+    auth.uid() = id
+    AND is_admin = (SELECT p.is_admin FROM public.profiles p WHERE p.id = auth.uid())
+    AND family_id = (SELECT p.family_id FROM public.profiles p WHERE p.id = auth.uid())
+  );
+SET LOCAL ROLE authenticated;
+
+SELECT pg_temp.become('the admin, app session, no guards', :'admin');
+SELECT pg_temp.visible() AS admin_visible_before, pg_temp.writes() AS admin_writes_before \gset
+SELECT pg_temp.become('the member, app session, no guards', :'member');
+SELECT pg_temp.visible() AS member_visible_before, pg_temp.writes() AS member_writes_before \gset
+SELECT pg_temp.become('the kid, no guards', :'kid_user', NULL, NULL, true);
+SELECT pg_temp.visible() AS kid_visible_before, pg_temp.writes() AS kid_writes_before \gset
+ROLLBACK TO SAVEPOINT without_guards;
+
+SELECT pg_temp.check('the admin reads the same rows in every table and view as without the guards',
+  :'admin_visible'::jsonb = :'admin_visible_before'::jsonb,
+  pg_temp.diff(:'admin_visible'::jsonb, :'admin_visible_before'::jsonb));
+SELECT pg_temp.check('every update, delete, insert and INSERT plan of the admin comes out exactly as without the guards',
+  :'admin_writes'::jsonb = :'admin_writes_before'::jsonb,
+  pg_temp.diff(:'admin_writes'::jsonb, :'admin_writes_before'::jsonb));
+SELECT pg_temp.check('the member reads the same rows in every table and view as without the guards',
+  :'member_visible'::jsonb = :'member_visible_before'::jsonb,
+  pg_temp.diff(:'member_visible'::jsonb, :'member_visible_before'::jsonb));
+SELECT pg_temp.check('every update, delete, insert and INSERT plan of the member comes out exactly as without the guards',
+  :'member_writes'::jsonb = :'member_writes_before'::jsonb,
+  pg_temp.diff(:'member_writes'::jsonb, :'member_writes_before'::jsonb));
+SELECT pg_temp.check('the kid reads the same rows in every table and view as without the guards',
+  :'kid_visible'::jsonb = :'kid_visible_before'::jsonb,
+  pg_temp.diff(:'kid_visible'::jsonb, :'kid_visible_before'::jsonb));
+SELECT pg_temp.check('every update, delete, insert and INSERT plan of the kid comes out exactly as without the guards',
+  :'kid_writes'::jsonb = :'kid_writes_before'::jsonb,
+  pg_temp.diff(:'kid_writes'::jsonb, :'kid_writes_before'::jsonb));
+
+-- ===========================================================================
+-- 5. A connected app's token without mcp's header, or with a wrong one
+-- ===========================================================================
+\echo ''
+\echo '=== 5. A connected app without the header, and with a wrong one ==='
+
+SET LOCAL ROLE authenticated;
+
+SELECT pg_temp.become('the admin through a connected app, no header', :'admin', 'test-client');
+SELECT pg_temp.check('auth.uid() is the admin', auth.uid()::text = :'admin');
+SELECT pg_temp.visible() AS ai_visible,
+       pg_temp.write_sweep() AS ai_sweep,
+       pg_temp.inserts() AS ai_inserts,
+       pg_temp.try('SELECT public.bump_receipt_import_rate()') AS ai_bump
+\gset
+SELECT pg_temp.check('no header: every table and view reads zero rows',
+  NOT EXISTS (SELECT 1 FROM jsonb_each_text(:'ai_visible'::jsonb) v WHERE v.value::bigint > 0),
+  (SELECT string_agg(v.key || '=' || v.value, ', ') FROM jsonb_each_text(:'ai_visible'::jsonb) v WHERE v.value::bigint > 0));
+SELECT pg_temp.check('no header: no UPDATE or DELETE touches a row in any table, and RLS refuses every INSERT',
+  pg_temp.writes_that_got_through(:'ai_sweep'::jsonb, :'ai_inserts'::jsonb, false) IS NULL,
+  pg_temp.writes_that_got_through(:'ai_sweep'::jsonb, :'ai_inserts'::jsonb, false));
+SELECT pg_temp.check('no header: bump_receipt_import_rate() refuses a connected app',
+  :'ai_bump' = '42501 Connected apps cannot import receipts.', :'ai_bump');
+
+SELECT pg_temp.become('the admin through a connected app, wrong header', :'admin', 'test-client', 'not-the-secret');
+SELECT pg_temp.visible() AS ai_wrong_visible,
+       pg_temp.write_sweep() AS ai_wrong_sweep,
+       pg_temp.inserts() AS ai_wrong_inserts
+\gset
+SELECT pg_temp.check('a wrong header: every table and view reads zero rows',
+  NOT EXISTS (SELECT 1 FROM jsonb_each_text(:'ai_wrong_visible'::jsonb) v WHERE v.value::bigint > 0),
+  (SELECT string_agg(v.key || '=' || v.value, ', ') FROM jsonb_each_text(:'ai_wrong_visible'::jsonb) v WHERE v.value::bigint > 0));
+SELECT pg_temp.check('a wrong header: no write gets through',
+  pg_temp.writes_that_got_through(:'ai_wrong_sweep'::jsonb, :'ai_wrong_inserts'::jsonb, false) IS NULL,
+  pg_temp.writes_that_got_through(:'ai_wrong_sweep'::jsonb, :'ai_wrong_inserts'::jsonb, false));
+
+-- ===========================================================================
+-- 6. A connected app's token with mcp's header
+-- ===========================================================================
+\echo ''
+\echo '=== 6. A connected app with the header (mcp) ==='
+
+SELECT pg_temp.become('the admin through mcp', :'admin', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('auth.uid() is the admin', auth.uid()::text = :'admin');
+SELECT pg_temp.visible() AS mcp_visible,
+       pg_temp.write_sweep() AS mcp_sweep,
+       pg_temp.inserts() AS mcp_inserts,
+       pg_temp.try('SELECT public.bump_receipt_import_rate()') AS mcp_bump
+\gset
+
+-- What the admin's own session reads, minus the deny list and
+-- google_connections_safe.
+SELECT (SELECT jsonb_object_agg(v.key, CASE
+          WHEN (v.key = ANY (pg_temp.deny_list()) OR v.key = 'google_connections_safe') AND v.value::bigint > 0 THEN 0
+          ELSE v.value::bigint
+        END)
+        FROM jsonb_each_text(:'admin_visible'::jsonb) v) AS mcp_expected
+\gset
+SELECT pg_temp.check('with the header: every table and view reads what the admin''s own session reads, minus the deny list',
+  :'mcp_visible'::jsonb = :'mcp_expected'::jsonb,
+  pg_temp.diff(:'mcp_visible'::jsonb, :'mcp_expected'::jsonb));
+SELECT pg_temp.check('with the header: the deny-list tables and google_connections_safe stay empty, even for an admin',
+  NOT EXISTS (
+    SELECT 1 FROM jsonb_each_text(:'mcp_visible'::jsonb) v
+    WHERE (v.key = ANY (pg_temp.deny_list()) OR v.key = 'google_connections_safe') AND v.value::bigint > 0
+  ));
+SELECT pg_temp.check('with the header: another family''s expenses and events stay invisible',
+  (SELECT count(*) FROM public.expenses WHERE family_id::text = pg_temp.id('other_fam')) = 0
+  AND (SELECT count(*) FROM public.events WHERE family_id::text = pg_temp.id('other_fam')) = 0);
+SELECT pg_temp.check('with the header: still no UPDATE or DELETE touches a row, and every INSERT fails on "Connected apps: inserts"',
+  pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true) IS NULL,
+  pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true));
+SELECT pg_temp.check('with the header: bump_receipt_import_rate() still refuses',
+  :'mcp_bump' = '42501 Connected apps cannot import receipts.', :'mcp_bump');
+
+-- ===========================================================================
+-- 7. An app session never reads Vault
+-- ===========================================================================
+\echo ''
+\echo '=== 7. EXPLAIN (ANALYZE): who runs the Vault read ==='
+
+SELECT pg_temp.become('the admin, app session', :'admin');
+SELECT pg_temp.initplan_loops('SELECT * FROM public.expenses', 'is_mcp_request') AS app_mcp_loops,
+       pg_temp.initplan_loops('SELECT * FROM public.expenses', 'is_oauth_client') AS app_ai_loops
+\gset
+SELECT pg_temp.check('app session, SELECT on expenses: the is_mcp_request InitPlan is never executed',
+  cardinality(:'app_mcp_loops'::bigint[]) > 0 AND 0 = ALL (:'app_mcp_loops'::bigint[]), :'app_mcp_loops');
+SELECT pg_temp.check('app session, SELECT on expenses: the is_oauth_client InitPlan runs once',
+  cardinality(:'app_ai_loops'::bigint[]) > 0 AND 1 = ALL (:'app_ai_loops'::bigint[]), :'app_ai_loops');
+
+SELECT pg_temp.become('the kid', :'kid_user', NULL, NULL, true);
+SELECT pg_temp.initplan_loops('SELECT * FROM public.tasks', 'is_mcp_request') AS kid_mcp_loops \gset
+SELECT pg_temp.check('kid session, SELECT on tasks: the is_mcp_request InitPlan is never executed',
+  cardinality(:'kid_mcp_loops'::bigint[]) > 0 AND 0 = ALL (:'kid_mcp_loops'::bigint[]), :'kid_mcp_loops');
+
+SELECT pg_temp.become('the admin through mcp', :'admin', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.initplan_loops('SELECT * FROM public.expenses', 'is_mcp_request') AS mcp_mcp_loops \gset
+SELECT pg_temp.check('through mcp, the same query does run it, so the check above is not vacuous',
+  1 = ANY (:'mcp_mcp_loops'::bigint[]), :'mcp_mcp_loops');
+
+-- ===========================================================================
+-- 8. SECURITY DEFINER functions
+-- ===========================================================================
+\echo ''
+\echo '=== 8. SECURITY DEFINER functions ==='
+
+RESET ROLE;
+
+SELECT pg_temp.check('neither authenticated nor anon can run purge_expired_completed_tasks(), postgres (pg_cron) can',
+  NOT has_function_privilege('authenticated', 'public.purge_expired_completed_tasks()', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.purge_expired_completed_tasks()', 'EXECUTE')
+  AND has_function_privilege('postgres', 'public.purge_expired_completed_tasks()', 'EXECUTE'));
+
+-- The definer functions in public that authenticated can run, as reviewed in
+-- plan 019 (section 4). A new one fails this check until someone has looked
+-- at it: a writer must refuse public.is_oauth_client() (as
+-- bump_receipt_import_rate does), anything else needs the maintainer's OK.
+-- Keep this list in step with the one in connected_apps_catalog.sql.
+WITH actual AS (
+  SELECT p.proname::text AS name
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.prokind = 'f' AND p.prosecdef
+    AND p.prorettype <> 'trigger'::regtype
+    AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+),
+expected (name) AS (
+  SELECT unnest(ARRAY[
+    'audit_actor_id', 'auth_user_family_id', 'bump_receipt_import_rate',
+    'is_family_admin', 'kid_complete_task', 'kid_family_id', 'kid_profile_id',
+    'kid_set_theme', 'profile_has_login'
+  ])
+)
+SELECT pg_temp.check('the SECURITY DEFINER functions authenticated can run are the ones plan 019 reviewed',
+  NOT EXISTS (SELECT name FROM actual EXCEPT SELECT name FROM expected)
+  AND NOT EXISTS (SELECT name FROM expected EXCEPT SELECT name FROM actual),
+  'new: ' || coalesce((SELECT string_agg(name, ', ') FROM (SELECT name FROM actual EXCEPT SELECT name FROM expected) d), 'none')
+  || '; gone: ' || coalesce((SELECT string_agg(name, ', ') FROM (SELECT name FROM expected EXCEPT SELECT name FROM actual) d), 'none'));
+
+RESET ROLE;
+ROLLBACK;
+
+\echo ''
+\echo 'All checks passed.'
