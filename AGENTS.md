@@ -128,6 +128,24 @@ display the forbidden characters in order to explain what they are.
   second (`date -u +%Y%m%d%H%M%S`, e.g. `20261026123105_expense_extras.sql`),
   never a rounded value like `...120000`. Several agents often write
   migrations in parallel, and rounded timestamps collide.
+- A migration that adds a table, policy, view or SECURITY DEFINER function
+  keeps connected apps (`CONTEXT.md`) out, the way
+  `supabase/migrations/20261219220818_ai_token_guards.sql` does:
+  - A new table in `public` gets RLS plus the four restrictive "Connected
+    apps" policies, and a table that holds a secret also gets "Connected apps:
+    no reads".
+  - A policy that needs a value from its own table gets it from a definer
+    helper such as `public.auth_user_family_id()`. A sub-select on its own
+    table fails with "infinite recursion detected in policy" once the
+    "Connected apps" policies are on that table.
+  - A definer function `authenticated` can run raises first thing when
+    `public.is_oauth_client()` is true, or the maintainer reviews it and adds
+    it to the list in `supabase/tests/connected_apps_catalog.sql`.
+  - A view is `security_invoker`, or filters out `public.is_oauth_client()`
+    itself.
+
+  `supabase/tests/connected_apps_catalog.sql` returns no rows when every guard
+  is in place.
 
 ## Agent skills
 
