@@ -18,6 +18,8 @@
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import { secretKey } from "./supabaseKeys.ts";
+
 export type KidTeardownResult = { ok: true } | { ok: false; error: string };
 
 /**
@@ -138,15 +140,12 @@ export async function endKidSessions(
 }
 
 /**
- * A service-role client for the one-off `redeemer` above. Restated rather than
+ * A secret-key client for the one-off `redeemer` above. Restated rather than
  * imported from a caller: each edge function builds its own the same way, and
- * this module has to work no matter which one is calling. SERVICE_KEY override
- * included, because local dev's auto-injected SUPABASE_SERVICE_ROLE_KEY can be
- * the legacy HS256 JWT that the new asymmetric-key auth service rejects as an
- * apikey. In prod the injected key is the correct format and is used directly.
+ * this module has to work no matter which one is calling.
  */
 function serviceClient(): SupabaseClient {
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   return createClient(Deno.env.get("SUPABASE_URL") ?? "", apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });

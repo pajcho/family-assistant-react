@@ -1,7 +1,7 @@
 // supabase/functions/manage-family-login/index.ts
 //
 // Create or disable a Supabase login for a family member, on behalf of a
-// family admin. A pure client (anon key) can't reach the auth admin API, so
+// family admin. A pure client (publishable key) can't reach the auth admin API, so
 // this function holds the service role and does the privileged work after
 // re-verifying the caller.
 //
@@ -31,6 +31,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 import { tearDownKidAccess } from "../_shared/kidTeardown.ts";
+import { secretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -58,11 +59,7 @@ Deno.serve(async (req) => {
   const callerId = decodeJwtSub(authHeader.replace(/^Bearer\s+/i, ""));
   if (!callerId) return json({ error: "unauthorized" }, 401);
 
-  // SERVICE_KEY override mirrors update-user-email: local dev's auto-injected
-  // SUPABASE_SERVICE_ROLE_KEY can be the legacy HS256 JWT that the new
-  // asymmetric-key auth service rejects as an apikey. In prod the injected key
-  // is the correct format and is used directly.
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });

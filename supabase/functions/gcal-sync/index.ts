@@ -8,6 +8,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { CALENDAR_SELECT, syncOneCalendar, type SyncCalendarRow } from "../_shared/calendarSync.ts";
+import { secretKey } from "../_shared/supabaseKeys.ts";
 
 Deno.serve(async (req) => {
   const expected = Deno.env.get("CRON_SECRET");
@@ -16,7 +17,7 @@ Deno.serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   const admin = createClient(supabaseUrl, apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });

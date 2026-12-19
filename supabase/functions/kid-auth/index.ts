@@ -38,6 +38,7 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 import { normalizeInviteCode, randomToken, sha256Hex } from "../_shared/kidCrypto.ts";
+import { secretKey } from "../_shared/supabaseKeys.ts";
 // The PIN gate lives in its own file so it can be unit-tested (gate.test.ts);
 // the response helpers travel with it because it answers in Responses.
 import { type AccessRow, corsHeaders, fail, gateOnPin, json } from "./gate.ts";
@@ -63,11 +64,7 @@ Deno.serve(async (req) => {
     return json({ error: "method_not_allowed" }, 405);
   }
 
-  // SERVICE_KEY override mirrors manage-family-login: local dev's auto-injected
-  // SUPABASE_SERVICE_ROLE_KEY can be the legacy HS256 JWT that the new
-  // asymmetric-key auth service rejects as an apikey. In prod the injected key
-  // is the correct format and is used directly.
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });

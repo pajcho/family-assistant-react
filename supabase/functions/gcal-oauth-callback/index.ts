@@ -12,6 +12,8 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import { secretKey } from "../_shared/supabaseKeys.ts";
+
 Deno.serve(async (req) => {
   const appUrl = Deno.env.get("APP_URL");
   if (!appUrl) return new Response("APP_URL not configured", { status: 500 });
@@ -78,10 +80,7 @@ Deno.serve(async (req) => {
   const googleUserId = typeof claims?.sub === "string" ? claims.sub : null;
   if (!email) return back("error", "no_email");
 
-  // SERVICE_KEY override mirrors manage-family-login: local dev's auto-injected
-  // SUPABASE_SERVICE_ROLE_KEY can be the legacy HS256 JWT the new auth service
-  // rejects. In prod the injected key is correct and used directly.
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   const admin = createClient(supabaseUrl, apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });

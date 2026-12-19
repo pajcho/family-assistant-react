@@ -21,6 +21,7 @@ import {
   syncOneCalendar,
   type SyncCalendarRow,
 } from "../_shared/calendarSync.ts";
+import { secretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -69,7 +70,7 @@ Deno.serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   const admin = createClient(supabaseUrl, apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });

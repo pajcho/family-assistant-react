@@ -11,6 +11,8 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import { secretKey } from "../_shared/supabaseKeys.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -35,7 +37,7 @@ Deno.serve(async (req) => {
   if (!body.id) return json({ error: "invalid_request" }, 400);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const apiKey = Deno.env.get("SERVICE_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const apiKey = secretKey();
   const admin = createClient(supabaseUrl, apiKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
