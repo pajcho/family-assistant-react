@@ -1,0 +1,59 @@
+# Family assistant
+
+A shared organizer for one family: calendar, activities, tasks and lists, payments and the budget. A family's data is visible only to its own members.
+
+## Language
+
+### People
+
+**Family admin**:
+A member with a login who may manage the family's roster and logins, and decide whether the family allows connected apps.
+_Avoid_: owner, parent (as a role)
+
+### Calendar
+
+**Activity**:
+A weekly commitment of one or more members, such as choir or training, held on set weekdays and times for a season.
+_Avoid_: class, course, schedule
+
+**Termin**:
+One occurrence of an activity for one person, on a day the activity's weekly times fall. Moving or cancelling a termin changes it for that person on that day only.
+_Avoid_: occurrence, session, slot, block
+
+**Event**:
+A one-off happening on a date, or across several days, that members attend. A cancelled event stays in the calendar and can be restored.
+_Avoid_: appointment, meeting (as the general word)
+
+**Birthday**:
+The date of birth of someone the family remembers every year, a member or a friend or relative.
+_Avoid_: birth date record, anniversary
+
+**Birthday party**:
+An event someone attends to celebrate a birthday, such as "rođendan kod Anje". It is an event, not a birthday, even though Serbian calls both "rođendan".
+_Avoid_: birthday, when the party is meant
+
+### Tasks
+
+**Task**:
+Something a member should do, in a list or in the Inbox, with an optional due date and the members who should do it. "Podseti me da..." asks for a task.
+_Avoid_: to-do, reminder (an event's reminder is something else)
+
+**List**:
+A named set of tasks, seen by the whole family or only by the member who made it. A shopping list is one the family shops from.
+_Avoid_: project, folder
+
+**Inbox**:
+The tasks that belong to no list. Each is seen by the whole family or, marked "Samo ja", only by its owner.
+_Avoid_: "no list" as a place, unsorted
+
+### History
+
+**Change history**:
+The record of who added, changed or deleted something in the family's data, and what changed from what to what, kept for 12 months. A change made through a connected app is marked as such next to the member's name.
+_Avoid_: audit log, activity log; "history" alone, since payment history (which months were paid) and task history (which repeats were done) mean other things
+
+### AI access
+
+**Connected app**:
+An AI app, such as Claude, ChatGPT or Claude Code, that a member allowed to act as them in the family's data. Every connection counts as its own connected app, even when one AI product is connected twice.
+_Avoid_: client, grant, connector, integration, OAuth app
