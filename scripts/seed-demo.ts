@@ -15,13 +15,13 @@
 import { createClient } from "@supabase/supabase-js";
 
 const url = process.env.SUPABASE_URL!;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!url || !serviceRoleKey) throw new Error("Missing SUPABASE_URL / SERVICE_ROLE_KEY");
+const secretKey = process.env.SUPABASE_SECRET_KEY!;
+if (!url || !secretKey) throw new Error("Missing SUPABASE_URL / SUPABASE_SECRET_KEY");
 if (!url.includes("127.0.0.1") && !url.includes("localhost")) {
   throw new Error(`Refusing to seed a non-local Supabase: ${url}`);
 }
 
-const db = createClient(url, serviceRoleKey, { auth: { autoRefreshToken: false } });
+const db = createClient(url, secretKey, { auth: { autoRefreshToken: false } });
 
 const FAMILY_NAME = "Petrović (demo)";
 const LOGINS = [

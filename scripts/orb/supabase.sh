@@ -102,7 +102,7 @@ db_psql() { docker exec "supabase_db_$project_id" psql -U supabase_admin -d post
 # reading as "not seeded" and wiping the demo family.
 seeded="$(db_psql "select current_setting('orb.demo_seeded', true)")"
 if [[ "$seeded" != done ]]; then
-	SUPABASE_URL="$API_URL" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
+	SUPABASE_URL="$API_URL" SUPABASE_SECRET_KEY="$SECRET_KEY" \
 		pnpm exec tsx scripts/seed-demo.ts
 	db_psql "alter database postgres set orb.demo_seeded = 'done'" >/dev/null
 else

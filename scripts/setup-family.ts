@@ -5,21 +5,21 @@ import { createClient } from "@supabase/supabase-js";
 /**
  * Family Assistant - setup family and two users.
  * Run: pnpm run setup-family (uses .env) or pnpm run setup-family:local (uses .env.local).
- * Both scripts use `tsx --env-file=...` to load VITE_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY
+ * Both scripts use `tsx --env-file=...` to load VITE_SUPABASE_URL / SUPABASE_SECRET_KEY
  * into process.env before this file executes. SUPABASE_URL, when set, still wins.
  */
 
 const url = process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const secretKey = process.env.SUPABASE_SECRET_KEY;
 
-if (!url || !serviceRoleKey) {
+if (!url || !secretKey) {
   console.error(
-    "Missing VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. Set them in .env or environment.",
+    "Missing VITE_SUPABASE_URL and SUPABASE_SECRET_KEY. Set them in .env or environment.",
   );
   process.exit(1);
 }
 
-const supabase = createClient(url, serviceRoleKey, { auth: { autoRefreshToken: false } });
+const supabase = createClient(url, secretKey, { auth: { autoRefreshToken: false } });
 
 function ask(readInterface: Interface, prompt: string): Promise<string> {
   return new Promise((resolve) => {
