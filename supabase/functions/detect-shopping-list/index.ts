@@ -15,13 +15,19 @@
 //     model calls per list.
 //   • Never fails the caller: a missing key, a Jev error or a malformed answer
 //     leaves the list unjudged (no suggestion, no aisle option yet) and still
-//     answers 200. Only a malformed request or a missing session is an error.
+//     answers 200. Only a malformed request, a missing session or a connected
+//     app's token is an error.
 //   • A judgement-only write does not stamp the list or reorder the recents
 //     (see 20260923085420_list_shopping_detection.sql).
 //   • verify_jwt = true (config.toml).
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import {
+  CONNECTED_APP_REFUSAL,
+  decodeAccessTokenClaims,
+  isOAuthClientToken,
+} from "../_shared/authProof.ts";
 import { callJev } from "../_shared/jev.ts";
 import {
   buildShoppingListCheck,
@@ -49,6 +55,10 @@ Deno.serve(async (req) => {
 
   const authorization = req.headers.get("Authorization");
   if (!authorization) return json({ error: "unauthorized" }, 401);
+  // A connected app's token is refused before anything is read or sent to Jev.
+  if (isOAuthClientToken(decodeAccessTokenClaims(authorization.replace(/^Bearer\s+/i, "")))) {
+    return json({ error: CONNECTED_APP_REFUSAL }, 403);
+  }
 
   let listId: string;
   try {

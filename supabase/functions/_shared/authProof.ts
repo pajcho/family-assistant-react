@@ -2,7 +2,8 @@
 //
 // Who is calling, and did they just prove they know the password?
 //
-// Two jobs, both pure: read the claims off a Supabase access token, and judge a
+// Three jobs, all pure: read the claims off a Supabase access token, tell what
+// kind of session it belongs to (a kid, or a connected app), and judge a
 // "password proof" token against the caller's own token. No imports at all and
 // no Deno APIs, which is what lets `authProof.test.ts` next to it exercise the
 // REAL implementation under vitest - the edge functions themselves sit outside
@@ -49,6 +50,8 @@ export interface AccessTokenClaims {
   iat?: number;
   session_id?: string;
   app_metadata?: Record<string, unknown>;
+  /** Set only on a token the Supabase OAuth server issued to a connected app. */
+  client_id?: string;
 }
 
 /**
@@ -80,6 +83,20 @@ export function decodeAccessTokenClaims(token: string): AccessTokenClaims | null
 export function isKidToken(claims: AccessTokenClaims | null): boolean {
   return claims?.app_metadata?.kid === true;
 }
+
+/**
+ * Is this a connected app's token (an AI client the user let in through the
+ * Supabase OAuth server)? It is an ordinary user token, `role: authenticated`
+ * and the member's own `sub`, so only its `client_id` tells it apart. The
+ * database applies the same test in `public.is_oauth_client()`
+ * (20261219220818_ai_token_guards.sql).
+ */
+export function isOAuthClientToken(claims: AccessTokenClaims | null): boolean {
+  return typeof claims?.client_id === "string" && claims.client_id !== "";
+}
+
+/** The 403 message for a connected app's token at a function it may not use. */
+export const CONNECTED_APP_REFUSAL = "Povezane aplikacije ne mogu da koriste ovu funkciju.";
 
 export type ProofVerdict =
   | { ok: true }

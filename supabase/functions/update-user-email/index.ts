@@ -16,15 +16,21 @@
 // is an account takeover in one step (the thief then just asks for a
 // password reset), so the caller must also prove they know the
 // current password - see ../_shared/authProof.ts for the rule and why
-// it is shaped the way it is. Kid sessions are turned away outright,
-// one step earlier.
+// it is shaped the way it is. Connected apps and kid sessions are
+// turned away outright, one step earlier.
 //
 // Validation (uniqueness, format) is delegated to GoTrue. Its errors
 // are relayed verbatim so the client can show them in a toast.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
-import { checkPasswordProof, decodeAccessTokenClaims, isKidToken } from "../_shared/authProof.ts";
+import {
+  checkPasswordProof,
+  CONNECTED_APP_REFUSAL,
+  decodeAccessTokenClaims,
+  isKidToken,
+  isOAuthClientToken,
+} from "../_shared/authProof.ts";
 import { secretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
@@ -61,6 +67,8 @@ Deno.serve(async (req) => {
   const caller = decodeAccessTokenClaims(bearer);
   const userId = caller?.sub;
   if (!userId) return json({ error: "unauthorized" }, 401);
+  // A connected app never moves the account's email.
+  if (isOAuthClientToken(caller)) return json({ error: CONNECTED_APP_REFUSAL }, 403);
 
   // A kid mode session is a real session with a real `sub`, so without this
   // it would sail through everything below. The address it would rewrite is the

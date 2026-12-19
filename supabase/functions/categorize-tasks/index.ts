@@ -13,7 +13,8 @@
 //     loudly. A missing key, an exhausted balance, a timeout or a malformed
 //     answer all leave the row NULL, which the app shows under "Ostalo" and
 //     asks about again on a later visit. Those cases still answer 200 with
-//     counts; only a malformed request or a missing session is an error.
+//     counts; only a malformed request, a missing session or a connected
+//     app's token is an error.
 //   • The write is guarded on the name that was classified and on the category
 //     still being NULL, so a rename (which clears it in the database) or a
 //     second device filing the same item cannot be overwritten by a stale answer.
@@ -24,6 +25,11 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import {
+  CONNECTED_APP_REFUSAL,
+  decodeAccessTokenClaims,
+  isOAuthClientToken,
+} from "../_shared/authProof.ts";
 import { callJev } from "../_shared/jev.ts";
 import { buildJevRequest, decideCategory } from "../_shared/shopCategories.ts";
 import { publishableKey } from "../_shared/supabaseKeys.ts";
@@ -57,6 +63,10 @@ Deno.serve(async (req) => {
 
   const authorization = req.headers.get("Authorization");
   if (!authorization) return json({ error: "unauthorized" }, 401);
+  // A connected app's token is refused before anything is read or sent to Jev.
+  if (isOAuthClientToken(decodeAccessTokenClaims(authorization.replace(/^Bearer\s+/i, "")))) {
+    return json({ error: CONNECTED_APP_REFUSAL }, 403);
+  }
 
   let taskIds: string[];
   try {

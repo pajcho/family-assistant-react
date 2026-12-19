@@ -12,6 +12,12 @@
 // `openid email` so the callback can read which Google account just connected.
 // `access_type=offline` + `prompt=consent` guarantee a refresh_token every time.
 
+import {
+  CONNECTED_APP_REFUSAL,
+  decodeAccessTokenClaims,
+  isOAuthClientToken,
+} from "../_shared/authProof.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -27,8 +33,11 @@ Deno.serve(async (req) => {
 
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) return json({ error: "missing_auth_header" }, 401);
-  const callerId = decodeJwtSub(authHeader.replace(/^Bearer\s+/i, ""));
+  const claims = decodeAccessTokenClaims(authHeader.replace(/^Bearer\s+/i, ""));
+  const callerId = claims?.sub;
   if (!callerId) return json({ error: "unauthorized" }, 401);
+  // A connected app never links a Google account.
+  if (isOAuthClientToken(claims)) return json({ error: CONNECTED_APP_REFUSAL }, 403);
 
   const clientId = Deno.env.get("GOOGLE_CLIENT_ID");
   const stateSecret = Deno.env.get("GCAL_STATE_SECRET");
@@ -65,24 +74,6 @@ function json(payload: unknown, status = 200): Response {
 
 function nowSec(): number {
   return Math.floor(Date.now() / 1000);
-}
-
-/**
- * Pulls `sub` (the user UUID) out of a JWT without verifying the signature.
- * Safe here because the Functions platform verified the JWT before invoking
- * this handler (default verify_jwt = true). Mirrors manage-family-login.
- */
-function decodeJwtSub(token: string): string | null {
-  try {
-    const payload = token.split(".")[1];
-    if (!payload) return null;
-    const padded = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const decoded = atob(padded + "===".slice((padded.length + 3) % 4));
-    const claims = JSON.parse(decoded) as { sub?: string };
-    return claims.sub ?? null;
-  } catch {
-    return null;
-  }
 }
 
 // ── HMAC-signed state ──────────────────────────────────────────────────────

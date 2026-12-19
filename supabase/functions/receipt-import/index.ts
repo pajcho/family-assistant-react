@@ -26,6 +26,11 @@
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import {
+  CONNECTED_APP_REFUSAL,
+  decodeAccessTokenClaims,
+  isOAuthClientToken,
+} from "../_shared/authProof.ts";
 import { publishableKey } from "../_shared/supabaseKeys.ts";
 import { parseReceiptHtml, ReceiptParseError } from "./parse.ts";
 import { transliterateReceipt } from "./transliterate.ts";
@@ -61,6 +66,11 @@ Deno.serve(async (req) => {
   // verify_jwt=true already gates this, but require the header explicitly too.
   const authorization = req.headers.get("Authorization");
   if (!authorization) return json({ error: "unauthorized" }, 401);
+  // A connected app never imports receipts. bump_receipt_import_rate() refuses
+  // it as well, but that would surface below as a misleading 429.
+  if (isOAuthClientToken(decodeAccessTokenClaims(authorization.replace(/^Bearer\s+/i, "")))) {
+    return json({ error: CONNECTED_APP_REFUSAL }, 403);
+  }
 
   let body: Body;
   try {
