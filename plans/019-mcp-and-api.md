@@ -322,7 +322,7 @@ This repo (`main` at `9b04334`):
 - Vault secrets are created by hand, never in a migration, and read as
   `SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = '...'`
   (`20260802095749_notify_on_create_vault_url.sql`).
-- 45 public tables have RLS. Membership resolves through the caller's
+- 46 public tables have RLS. Membership resolves through the caller's
   `profiles` row. Personal lists (`owner_id = auth.uid()`) and private mirrored
   Google events (`visibility = 'private'`) are hidden from other members by
   RLS. Most UPDATE policies have no WITH CHECK, so USING also checks the new
@@ -518,6 +518,29 @@ gets nothing on its own, why the header exists, and the rule in item 8.
    show "never executed" (a STOP otherwise). Migration B (7.1) opens INSERT and
    UPDATE on the write set; the policy names stay the same.
 
+   The wrappers put a sub-select into every table's policies, and once a
+   table's read policies hold one, Postgres rejects any policy that reaches
+   that table again through a sub-select: "infinite recursion detected in
+   policy". The one such policy is "Users can update own profile"
+   (`20260809110000_profiles_self_update_guard.sql`), which read the caller's
+   `is_admin` and `family_id` with a sub-select on `profiles` itself, so every
+   profile update would fail. Migration A rewrites its check to get both values
+   from the existing definer helpers, which read `profiles` past RLS:
+
+   ```sql
+   ALTER POLICY "Users can update own profile" ON public.profiles
+     WITH CHECK (
+       auth.uid() = id
+       AND is_admin = (SELECT public.is_family_admin(public.auth_user_family_id()))
+       AND family_id = (SELECT public.auth_user_family_id())
+     );
+   ```
+
+   Same values from the same snapshot (both helpers are STABLE), and a NULL
+   `family_id` fails in both versions, so nothing changes for anyone, with or
+   without the guards. Found while building PR 1; the owner chose this over
+   leaving the wrappers off the `profiles` policies.
+
 5. **The deny list:** a fifth RESTRICTIVE policy, `Connected apps: no reads`,
    `FOR SELECT TO authenticated USING (NOT ai)`, with no header exception, on
    `kid_access`, `kid_devices`, `kid_invites`, `push_subscriptions`,
@@ -544,9 +567,11 @@ gets nothing on its own, why the header exists, and the rule in item 8.
 8. **The rule for tomorrow** (in the header comment and in AGENTS.md, 5.3):
    every new table in `public` gets RLS and the four policies (the verification
    script and the catalog query fail without them); a new table that holds a
-   secret joins the deny list; a new SECURITY DEFINER function that writes
-   refuses `public.is_oauth_client()` unless the maintainer allowlists it; a new
-   view is `security_invoker`, or filters out `public.is_oauth_client()`.
+   secret joins the deny list; a policy that needs a value from its own table
+   gets it from a SECURITY DEFINER helper, never from a sub-select on that table
+   (item 4); a new SECURITY DEFINER function that writes refuses
+   `public.is_oauth_client()` unless the maintainer allowlists it; a new view is
+   `security_invoker`, or filters out `public.is_oauth_client()`.
 
 What this changes:
 
@@ -580,7 +605,8 @@ What this changes:
 
 ### 5.3 AGENTS.md
 
-Under "Other": the rule from 5.1 item 8.
+Under "Other": the rule from 5.1 item 8, with its line on policies that need a
+value from their own table.
 
 ## 6. PR 2 - consent, settings, `mcp` and the read tools (release 2)
 
@@ -1344,7 +1370,13 @@ Rollback: redeploy the functions from the `main` commit before PR 1
 (`git archive <sha> supabase | tar -x -C <empty folder>`, then
 `supabase functions deploy <name> --project-ref tiokicffpbzqgrsqrkgt --use-api --workdir <empty folder>`).
 Undo migration A with a new migration that drops its policies and helpers, safe
-while no AI token exists.
+while no AI token exists. Put `google_connections_safe` and
+`bump_receipt_import_rate` back as they were before dropping
+`public.is_oauth_client()`: the view depends on it and the function calls it.
+The rewritten check on "Users can update own profile" (5.1 item 4) stays, since
+it works with or without the guards, and so do `is_family_admin()` and
+`auth_user_family_id()`: older helpers the rest of the schema uses, never
+dropped.
 
 ### 9.3 The rehearsal on `mcp-connect-test` [agent after the owner's OK; owner for the dashboard and the AI apps; never prod]
 
@@ -1536,7 +1568,10 @@ before trusting a result. Assert:
     family's do not; the deny-list tables and `google_connections_safe` stay
     empty even for an admin; INSERT, UPDATE and DELETE still fail.
   - The same member without `client_id`, and a kid session: everything works as
-    before.
+    before. Their reads, an UPDATE and a DELETE on every table, an INSERT plan
+    (`EXPLAIN`) on every table and the profile self-updates come out exactly as
+    with the guards dropped inside a savepoint, and a member still changes
+    their own name but not their own `is_admin` or `family_id`.
   - Under an app session, `EXPLAIN (ANALYZE)` of a SELECT on `expenses` shows the
     `is_mcp_request` InitPlan never executed.
   - `bump_receipt_import_rate` raises for an AI token; `authenticated` cannot
@@ -1602,6 +1637,17 @@ WHERE NOT EXISTS (
     AND p.polname = 'Connected apps: no reads'
     AND p.polcmd = 'r' AND NOT p.polpermissive
 )
+UNION ALL
+-- A policy that reads its own table through a sub-select (5.1 item 4). The
+-- name may come back with or without `public.`, by the caller's search_path.
+SELECT 'policy "' || p.polname || '" on ' || c.relname
+       || ' reads its own table through a sub-select'
+FROM pg_policy p
+JOIN pg_class c ON c.oid = p.polrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND concat_ws(' ', pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
+      ~* ('\m(from|join)\s+(public\.)?' || c.relname || '\M')
 UNION ALL
 SELECT 'private.is_mcp_request() is missing or not SECURITY DEFINER'
 WHERE NOT EXISTS (
