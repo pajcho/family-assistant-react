@@ -957,12 +957,15 @@ One month's budget: income, spent, projected unpaid payments, and spent against 
 What each read returns, and how to build it:
 
 - **`get_family`**: `today` (date, weekday, time in Belgrade); `you` (the
-  caller's member id); members (id, name, has a login, kid profile); activities
+  caller's member id); members (id, name, has a login); activities
   (id, name, paused, season dates, rules with `schedule_id`, weekday, times,
   week pattern and every-N-weeks, and attendees); the lists the member sees
   (id, name, family or personal, shopping when `smart_sort_enabled`); expense
   categories (id, name, monthly limit); enabled currencies; `links` (calendar,
-  Inbox, expenses, payments) on `APP_URL`.
+  Inbox, expenses, payments) on `APP_URL`. Members carry no kid flag, and PR 3
+  does not add one: the app tells a kid apart by its `kid_access` row, which
+  is on the deny list (5.1), so only the secret key could read it (a STOP in
+  section 10).
 - **`get_agenda`**: at most 31 days, else an English error. It leads with
   `today`. Per day: `link` (`/calendar?day=`); events (`event_id`, title, first
   and last day, times, participants, `cancelled` with its reason,
