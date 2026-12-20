@@ -1,0 +1,846 @@
+// supabase/functions/mcp/index.ts
+//
+// The MCP server a family member's AI app (Claude Code, the Claude app,
+// ChatGPT) talks to, behind the Supabase OAuth 2.1 server (plan 019, 6.5). It
+// acts as the signed-in member: every read goes through PostgREST with the
+// member's own token, so RLS decides what the AI app sees, and every request
+// carries the `x-mcp-secret` header, without which the "Connected apps"
+// policies give an AI token nothing (20261219220818_ai_token_guards.sql).
+//
+// This file is the I/O shell. What can be pure lives in _shared/mcp/ (the
+// texts, the refusals, names, dates and the read answers) and in
+// _shared/agenda.ts and _shared/money.ts, all tested by vitest.
+//
+// Every request, in this order:
+//   1. withOAuthProtectedResource answers the resource metadata request and
+//      adds the WWW-Authenticate challenge to every 401.
+//   2. withSupabase({ auth: 'user' }) is the token gate: a missing, expired or
+//      bad token gets its 401, tool calls included.
+//   3. OAuth tokens only: an app session or a kid session gets 403.
+//   4. The body is read once; a JSON-RPC batch is refused.
+//   5. The session check: GET /auth/v1/oauth/userinfo with the caller's token.
+//   6. The family switch, for tools/call only.
+//   7. A fresh MCP server answers the request.
+//
+// Env: SUPABASE_URL and SUPABASE_PUBLISHABLE_KEYS (injected), MCP_REQUEST_SECRET
+// (the header secret, also in Vault as `mcp_request_secret`) and APP_URL (the
+// web app's address, for links).
+//
+// The gateway's JWT check is off for this function (config.toml): the first
+// request of a connection carries no token, and step 2 checks every token.
+
+import "jsr:@supabase/functions-js@2.120.1/edge-runtime.d.ts";
+
+import { createMcpHandler, McpServer } from "npm:@modelcontextprotocol/server@2.6.0";
+import { pipeline } from "npm:@supabase/middleware@1.0.0";
+import {
+  type OAuthProtectedResourceContribution,
+  type SupabaseContext,
+  withOAuthProtectedResource,
+  withSupabase,
+} from "npm:@supabase/server@1.10.0";
+import { z } from "npm:zod@4.6.7";
+
+import { addDays } from "../_shared/agenda.ts";
+import { type AccessTokenClaims, isKidToken, isOAuthClientToken } from "../_shared/authProof.ts";
+import { assertMonth, assertRange, belgradeToday } from "../_shared/mcp/dates.ts";
+import { resolveByName } from "../_shared/mcp/names.ts";
+import {
+  agendaAnswer,
+  budgetAnswer,
+  type CategoryRow,
+  EXPENSE_ROW_LIMIT,
+  expensesAnswer,
+  familyAnswer,
+  type ListRow,
+  type MemberRow,
+  memberName,
+  paymentsAnswer,
+  searchAnswer,
+  tasksAnswer,
+} from "../_shared/mcp/reads.ts";
+import {
+  BATCH_REFUSAL,
+  isToolCall,
+  parseRpc,
+  type Refusal,
+  type SessionCheck,
+  sessionCheckFromStatus,
+  sessionRefusal,
+  type SwitchCheck,
+  switchRefusal,
+} from "../_shared/mcp/refusals.ts";
+import { errorResult, okResult, ToolError, type ToolResult } from "../_shared/mcp/results.ts";
+import {
+  READ_TOOL_TEXTS,
+  type ReadToolName,
+  SERVER_INSTRUCTIONS,
+  SERVER_NAME,
+  SERVER_TITLE,
+  UNAVAILABLE,
+} from "../_shared/mcp/texts.ts";
+
+const SERVER_VERSION = "1.0.0";
+
+/** The header the "Connected apps" policies look for; its value never leaves this function. */
+const MCP_REQUEST_SECRET = Deno.env.get("MCP_REQUEST_SECRET") ?? "";
+
+/** For an app session or kid token pasted into an AI app. */
+const OAUTH_ONLY_MESSAGE =
+  "Ovde se pristupa samo iz AI aplikacije povezane sa Porodičnim asistentom.";
+
+const SESSION_CHECK_TIMEOUT_MS = 5_000;
+
+/** The caller's client: their token plus the header. Never the admin client. */
+type Db = SupabaseContext["supabase"];
+
+/** What the pipeline hands the handler, as far as this file reads it. */
+interface Ctx {
+  supabase: Db;
+  jwtClaims: SupabaseContext["jwtClaims"];
+  oauthProtectedResource?: OAuthProtectedResourceContribution;
+}
+
+/**
+ * One line per request, written when the checks are done: the method, the
+ * outcome (ok, or which refusal) and the userinfo time. Never a token, a tool
+ * argument or family data. A tool that fails logs a line of its own.
+ */
+interface RequestLog {
+  method: string | null;
+  outcome: string;
+  userinfo_ms?: number;
+  ms?: number;
+}
+
+const app = pipeline(
+  [
+    withOAuthProtectedResource(),
+    withSupabase({
+      auth: "user",
+      // ctx.supabase carries the caller's token and this header on every call.
+      // ctx.supabaseAdmin is never used here.
+      supabaseOptions: { global: { headers: { "x-mcp-secret": MCP_REQUEST_SECRET } } },
+    }),
+  ],
+  async (req, ctx) => {
+    const started = Date.now();
+    const log: RequestLog = { method: null, outcome: "ok" };
+    try {
+      return await handle(req, ctx, log);
+    } finally {
+      log.ms = Date.now() - started;
+      console.log(JSON.stringify({ fn: "mcp", ...log }));
+    }
+  },
+);
+
+Deno.serve((req) => app(req));
+
+async function handle(req: Request, ctx: Ctx, log: RequestLog): Promise<Response> {
+  // 3. OAuth tokens only. The token is genuine: withSupabase verified it.
+  const claims = (ctx.jwtClaims ?? null) as AccessTokenClaims | null;
+  if (!isOAuthClientToken(claims) || isKidToken(claims) || typeof claims?.sub !== "string") {
+    log.outcome = "not_an_oauth_token";
+    return Response.json({ error: "forbidden", message: OAUTH_ONLY_MESSAGE }, { status: 403 });
+  }
+  const callerId = claims.sub;
+
+  // 4. Read the body once, through the middleware's buffered request. The MCP
+  // handler gets a fresh request: it reads the raw body stream, which would
+  // be used up by now.
+  const bodyText = req.method === "POST" ? await req.text() : null;
+  const rpc = parseRpc(bodyText);
+  log.method = rpc.kind === "message" ? rpc.method : rpc.kind;
+  if (rpc.kind === "batch") return refuse(BATCH_REFUSAL, log);
+
+  // 5. Is the sign-in behind the token still alive?
+  const session = await checkSession(req);
+  log.userinfo_ms = session.ms;
+  const resourceMetadataUrl = ctx.oauthProtectedResource?.resourceMetadataUrl ?? "";
+  const ended = sessionRefusal(
+    rpc,
+    session.check,
+    resourceMetadataUrl,
+    req.headers.get("user-agent"),
+  );
+  if (ended) return refuse(ended, log);
+
+  // 6. The family switch, for tool calls only. Without the header secret the
+  // database gives an AI token nothing, so fail closed without asking it.
+  let familyId: string | null = null;
+  if (isToolCall(rpc)) {
+    if (!MCP_REQUEST_SECRET) console.error("mcp: MCP_REQUEST_SECRET is not set");
+    const family = MCP_REQUEST_SECRET
+      ? await readSwitch(ctx.supabase, callerId)
+      : { state: "unavailable" as const, familyId: null };
+    const off = switchRefusal(rpc, family.state);
+    if (off) return refuse(off, log);
+    familyId = family.familyId;
+  }
+
+  // 7. A fresh server per request: stateless, nothing kept between calls.
+  const forward = new Request(req.url, {
+    method: req.method,
+    headers: req.headers,
+    body: bodyText,
+  });
+  const handler = createMcpHandler(
+    () =>
+      buildServer({
+        db: ctx.supabase,
+        callerId,
+        familyId,
+        appUrl: Deno.env.get("APP_URL") ?? "",
+      }),
+    { onerror: (error) => console.error("mcp: request failed", errorName(error)) },
+  );
+  return await handler.fetch(forward);
+}
+
+function refuse(refusal: Refusal, log: RequestLog): Response {
+  log.outcome = refusal.outcome;
+  return Response.json(refusal.body, { status: refusal.status });
+}
+
+/**
+ * Asks Auth whether the session behind the caller's token still exists. It
+ * answers 403 once the grant is removed, the member signs out everywhere, or
+ * the login is deleted; anything but 200, 401 and 403, or no answer within 5
+ * seconds, is `unavailable`.
+ */
+async function checkSession(req: Request): Promise<{ check: SessionCheck; ms: number }> {
+  const started = Date.now();
+  try {
+    // The caller's own Authorization header is all userinfo needs.
+    const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/oauth/userinfo`, {
+      headers: { Authorization: req.headers.get("authorization") ?? "" },
+      signal: AbortSignal.timeout(SESSION_CHECK_TIMEOUT_MS),
+    });
+    await response.body?.cancel();
+    return { check: sessionCheckFromStatus(response.status), ms: Date.now() - started };
+  } catch (error) {
+    console.error("mcp: session check failed", errorName(error));
+    return { check: "unavailable", ms: Date.now() - started };
+  }
+}
+
+/**
+ * The caller's family and its `connected_apps_enabled`, read as the caller.
+ * No row means the header was refused or the member has no family: fail
+ * closed.
+ */
+async function readSwitch(
+  db: Db,
+  callerId: string,
+): Promise<{ state: SwitchCheck; familyId: string | null }> {
+  const { data, error } = await db
+    .from("profiles")
+    .select("family_id, families(connected_apps_enabled)")
+    .eq("id", callerId)
+    .maybeSingle();
+  if (error || !data?.family_id) {
+    if (error) console.error("mcp: switch read failed", error.code);
+    return { state: "unavailable", familyId: null };
+  }
+  const family = data.families as
+    | { connected_apps_enabled: boolean }
+    | { connected_apps_enabled: boolean }[]
+    | null;
+  const enabled = Array.isArray(family)
+    ? family[0]?.connected_apps_enabled
+    : family?.connected_apps_enabled;
+  if (enabled === undefined) return { state: "unavailable", familyId: null };
+  return { state: enabled ? "on" : "off", familyId: data.family_id as string };
+}
+
+// ──── The server and its tools ────
+
+interface Deps {
+  db: Db;
+  callerId: string;
+  /** Set for tool calls; the switch read found it. */
+  familyId: string | null;
+  appUrl: string;
+}
+
+const READ_ANNOTATIONS = { readOnlyHint: true, openWorldHint: false };
+/** OpenAI's half of the "Update access" trigger: the tool needs an OAuth token. */
+const TOOL_META = { securitySchemes: [{ type: "oauth2", scopes: [] }] };
+
+function buildServer(deps: Deps): McpServer {
+  const server = new McpServer(
+    { name: SERVER_NAME, title: SERVER_TITLE, version: SERVER_VERSION },
+    { instructions: SERVER_INSTRUCTIONS },
+  );
+  const texts = READ_TOOL_TEXTS;
+
+  readTool(server, deps, "get_family", z.object({}), (family) => getFamily(deps, family));
+
+  readTool(
+    server,
+    deps,
+    "get_agenda",
+    z.object({
+      from: z.string().describe(texts.get_agenda.args.from),
+      to: z.string().describe(texts.get_agenda.args.to),
+      person: z.string().optional().describe(texts.get_agenda.args.person),
+    }),
+    (family, args) => getAgenda(deps, family, args),
+  );
+
+  readTool(
+    server,
+    deps,
+    "search",
+    z.object({ query: z.string().describe(texts.search.args.query) }),
+    (family, args) => search(deps, family, args.query),
+  );
+
+  readTool(
+    server,
+    deps,
+    "list_tasks",
+    z.object({ list: z.string().optional().describe(texts.list_tasks.args.list) }),
+    (family, args) => listTasks(deps, family, args.list),
+  );
+
+  readTool(
+    server,
+    deps,
+    "list_expenses",
+    z.object({
+      from: z.string().describe(texts.list_expenses.args.from),
+      to: z.string().describe(texts.list_expenses.args.to),
+    }),
+    (family, args) => listExpenses(deps, family, args.from, args.to),
+  );
+
+  readTool(server, deps, "list_payments", z.object({}), (family) => listPayments(deps, family));
+
+  readTool(
+    server,
+    deps,
+    "get_budget_month",
+    z.object({ month: z.string().describe(texts.get_budget_month.args.month) }),
+    (family, args) => getBudgetMonth(deps, family, args.month),
+  );
+
+  return server;
+}
+
+/**
+ * Registers one read tool. Its answer is the JSON `run` returns; a ToolError
+ * becomes the English refusal the AI app fixes its call by, and anything else
+ * is logged by name only and answered with UNAVAILABLE, so no database detail
+ * reaches the AI app.
+ */
+function readTool<S extends z.ZodObject>(
+  server: McpServer,
+  deps: Deps,
+  name: ReadToolName,
+  inputSchema: S,
+  run: (familyId: string, args: z.infer<S>) => Promise<unknown>,
+): void {
+  const text = READ_TOOL_TEXTS[name];
+  // The SDK types the callback from the schema's type, which a generic `S`
+  // leaves unresolved: register the schema as a plain object schema, and give
+  // `run` its own type back with the cast below.
+  const schema: z.ZodObject = inputSchema;
+  server.registerTool(
+    name,
+    {
+      title: text.title,
+      description: text.description,
+      inputSchema: schema,
+      annotations: READ_ANNOTATIONS,
+      _meta: TOOL_META,
+    },
+    async (args): Promise<ToolResult> => {
+      // Unreachable: a tool call passes the switch only with the family found.
+      if (!deps.familyId) return errorResult(UNAVAILABLE);
+      try {
+        return okResult(await run(deps.familyId, args as z.infer<S>));
+      } catch (error) {
+        if (error instanceof ToolError) return errorResult(error.message);
+        console.error(`mcp: ${name} failed`, errorName(error));
+        return errorResult(UNAVAILABLE);
+      }
+    },
+  );
+}
+
+// ──── Loading rows ────
+
+/** A PostgREST failure. Only its code is logged. */
+class DataError extends Error {}
+
+type Result<T> = { data: T | null; error: { message: string; code?: string } | null };
+
+function rows<T>(result: Result<T[]>): T[] {
+  if (result.error) throw new DataError(`query failed: ${result.error.code ?? "unknown"}`);
+  return result.data ?? [];
+}
+
+function row<T>(result: Result<T>): T | null {
+  if (result.error) throw new DataError(`query failed: ${result.error.code ?? "unknown"}`);
+  return result.data;
+}
+
+/** Every row of a query, a page at a time: PostgREST returns at most 1000 at once. */
+async function allPages<T>(
+  page: (from: number, to: number) => PromiseLike<Result<T[]>>,
+): Promise<T[]> {
+  const PAGE = 1000;
+  const MAX_PAGES = 50;
+  const out: T[] = [];
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const batch = rows(await page(i * PAGE, i * PAGE + PAGE - 1));
+    out.push(...batch);
+    if (batch.length < PAGE) return out;
+  }
+  throw new DataError("too many rows");
+}
+
+async function loadMembers(db: Db, familyId: string): Promise<MemberRow[]> {
+  return rows(
+    await db
+      .from("profiles_with_login")
+      .select("id, first_name, last_name, has_login")
+      .eq("family_id", familyId)
+      .order("created_at"),
+  );
+}
+
+async function loadLists(db: Db, familyId: string): Promise<ListRow[]> {
+  return rows(
+    await db
+      .from("lists")
+      .select("id, name, scope, owner_id, smart_sort_enabled")
+      .eq("family_id", familyId)
+      .order("sort_order")
+      .order("created_at"),
+  );
+}
+
+async function loadCategories(db: Db, familyId: string): Promise<CategoryRow[]> {
+  return rows(
+    await db
+      .from("expense_categories")
+      .select("id, name, monthly_limit")
+      .eq("family_id", familyId)
+      .order("sort_order")
+      .order("created_at"),
+  );
+}
+
+const ACTIVITY_COLUMNS =
+  "id, family_id, name, active_from, active_to, is_paused, remind_minutes_before, created_at";
+const SCHEDULE_COLUMNS =
+  "id, activity_id, day_of_week, start_time, end_time, week_pattern, recurrence_interval_weeks";
+const TASK_COLUMNS =
+  "id, name, list_id, scope, owner_id, due_date, due_time, category, recurrence_period, recurrence_interval, recurrence_weekdays, recurrence_until, completion_mode, is_completed";
+const PAYMENT_COLUMNS =
+  "id, name, amount, currency, original_amount, due_date, due_anchor_day, recurrence_period, recurrence_interval, remaining_occurrences, is_paid, is_paused";
+
+// ──── The read tools ────
+
+async function getFamily({ db, callerId, appUrl }: Deps, familyId: string) {
+  const [members, activities, schedule, participants, lists, categories, family] =
+    await Promise.all([
+      loadMembers(db, familyId),
+      db.from("activities").select(ACTIVITY_COLUMNS).eq("family_id", familyId).order("name"),
+      db.from("activity_schedule").select(SCHEDULE_COLUMNS).eq("family_id", familyId),
+      db.from("activity_participants").select("activity_id, person_id").eq("family_id", familyId),
+      loadLists(db, familyId),
+      loadCategories(db, familyId),
+      db.from("families").select("enabled_currencies").eq("id", familyId).maybeSingle(),
+    ]);
+  return familyAnswer({
+    now: new Date(),
+    appUrl,
+    callerId,
+    members,
+    activities: rows(activities),
+    schedule: rows(schedule),
+    participants: rows(participants),
+    lists,
+    categories,
+    currencies: (row(family) as { enabled_currencies: string[] } | null)?.enabled_currencies ?? [
+      "RSD",
+    ],
+  });
+}
+
+async function getAgenda(
+  { db, callerId, appUrl }: Deps,
+  familyId: string,
+  args: { from: string; to: string; person?: string },
+) {
+  assertRange(args.from, args.to, 31);
+  const { from, to } = args;
+  const members = await loadMembers(db, familyId);
+  const personId = args.person
+    ? resolveByName(
+        members.map((m) => ({ id: m.id, name: memberName(m) })),
+        args.person,
+        "member",
+      ).id
+    : null;
+
+  const events = rows(
+    await db
+      .from("events")
+      .select(
+        "id, name, date, end_date, start_time, end_time, canceled_at, cancel_reason, reschedule_reason",
+      )
+      .eq("family_id", familyId)
+      .lte("date", to)
+      .or(`end_date.gte.${from},date.gte.${from}`)
+      .order("date")
+      .order("start_time", { nullsFirst: true }),
+  );
+  const eventIds = events.map((e) => e.id as string);
+
+  const [
+    eventParticipants,
+    activities,
+    schedule,
+    participants,
+    overrides,
+    anchors,
+    external,
+    externalLocal,
+    tasks,
+    taskOccurrences,
+    taskAssignees,
+    lists,
+    payments,
+    paymentOverrides,
+    paymentParticipants,
+    birthdays,
+  ] = await Promise.all([
+    eventIds.length
+      ? db
+          .from("event_participants")
+          .select("event_id, person_id")
+          .eq("family_id", familyId)
+          .in("event_id", eventIds)
+      : Promise.resolve({ data: [], error: null }),
+    // Paused activities show no termins, as in the app.
+    db.from("activities").select(ACTIVITY_COLUMNS).eq("family_id", familyId).eq("is_paused", false),
+    db.from("activity_schedule").select(SCHEDULE_COLUMNS).eq("family_id", familyId),
+    db.from("activity_participants").select("activity_id, person_id").eq("family_id", familyId),
+    db
+      .from("activity_overrides")
+      .select(
+        "id, schedule_id, person_id, date, action, override_start_time, override_end_time, override_date, note",
+      )
+      .eq("family_id", familyId)
+      .or(
+        `and(date.gte.${from},date.lte.${to}),and(override_date.gte.${from},override_date.lte.${to})`,
+      ),
+    db
+      .from("school_shift_anchors")
+      .select("person_id, anchor_week_start, anchor_shift, flip_interval_weeks, is_alternating")
+      .eq("family_id", familyId),
+    db
+      .from("external_calendar_events")
+      .select(
+        "id, family_id, title, local_date, start_time, end_time, is_all_day, location, ical_uid, visibility, owner_user_id",
+      )
+      .eq("family_id", familyId)
+      .gte("local_date", from)
+      .lte("local_date", to)
+      .order("local_date")
+      .order("start_time", { nullsFirst: true }),
+    db
+      .from("external_event_local")
+      .select("ical_uid, assigned_person_id")
+      .eq("family_id", familyId),
+    db
+      .from("tasks")
+      .select(TASK_COLUMNS)
+      .eq("family_id", familyId)
+      .not("due_date", "is", null)
+      .order("due_time", { nullsFirst: false })
+      .order("sort_order"),
+    db
+      .from("task_occurrences")
+      .select("task_id, occurrence_date, person_id, status, moved_to_date")
+      .eq("family_id", familyId)
+      .or(
+        `and(occurrence_date.gte.${addDays(from, -62)},occurrence_date.lte.${to}),and(moved_to_date.gte.${from},moved_to_date.lte.${to})`,
+      ),
+    db.from("task_assignees").select("task_id, person_id").eq("family_id", familyId),
+    db.from("lists").select("id, name").eq("family_id", familyId),
+    db.from("payments").select(PAYMENT_COLUMNS).eq("family_id", familyId),
+    db
+      .from("payment_overrides")
+      .select("payment_id, occurrence_date, action, override_date")
+      .eq("family_id", familyId),
+    db.from("payment_participants").select("payment_id, person_id").eq("family_id", familyId),
+    db.from("birthdays").select("id, name, birth_date").eq("family_id", familyId).order("name"),
+  ]);
+
+  return agendaAnswer({
+    now: new Date(),
+    appUrl,
+    callerId,
+    familyId,
+    from,
+    to,
+    personId,
+    members,
+    events,
+    eventParticipants: rows(eventParticipants),
+    activities: rows(activities),
+    schedule: rows(schedule),
+    participants: rows(participants),
+    overrides: rows(overrides),
+    anchors: rows(anchors),
+    external: rows(external),
+    externalLocal: rows(externalLocal),
+    tasks: rows(tasks),
+    taskOccurrences: rows(taskOccurrences),
+    taskAssignees: rows(taskAssignees),
+    lists: rows(lists),
+    payments: rows(payments),
+    paymentOverrides: rows(paymentOverrides),
+    paymentParticipants: rows(paymentParticipants),
+    birthdays: rows(birthdays),
+  });
+}
+
+/** What useGlobalSearch does: `ilike` on titles, 5 hits per kind, no expenses. */
+async function search({ db, callerId, appUrl }: Deps, familyId: string, query: string) {
+  const term = query.trim();
+  if (term.length < 2) throw new ToolError("query: give at least 2 characters.");
+  const pattern = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+  const PER_KIND = 5;
+
+  const [events, activities, payments, birthdays, lists, tasks, external] = await Promise.all([
+    db
+      .from("events")
+      .select("id, name, date, end_date, canceled_at")
+      .eq("family_id", familyId)
+      .ilike("name", pattern)
+      .order("date", { ascending: false })
+      .limit(PER_KIND),
+    db
+      .from("activities")
+      .select("id, name")
+      .eq("family_id", familyId)
+      .ilike("name", pattern)
+      .order("name")
+      .limit(PER_KIND),
+    db
+      .from("payments")
+      .select("name, amount, due_date, is_paid")
+      .eq("family_id", familyId)
+      .ilike("name", pattern)
+      .order("due_date", { ascending: false })
+      .limit(PER_KIND),
+    db
+      .from("birthdays")
+      .select("name, birth_date")
+      .eq("family_id", familyId)
+      .ilike("name", pattern)
+      .order("name")
+      .limit(PER_KIND),
+    db
+      .from("lists")
+      .select("id, name, scope, owner_id")
+      .eq("family_id", familyId)
+      .ilike("name", pattern)
+      .order("updated_at", { ascending: false })
+      .limit(PER_KIND),
+    db
+      .from("tasks")
+      .select("name, scope, owner_id, lists(name)")
+      .eq("family_id", familyId)
+      .ilike("name", pattern)
+      .order("updated_at", { ascending: false })
+      .limit(PER_KIND),
+    db
+      .from("external_calendar_events")
+      .select("title, local_date, visibility, owner_user_id")
+      .eq("family_id", familyId)
+      .ilike("title", pattern)
+      .order("local_date", { ascending: false })
+      .limit(PER_KIND),
+  ]);
+
+  return searchAnswer({
+    appUrl,
+    callerId,
+    query: term,
+    events: rows(events),
+    activities: rows(activities),
+    lists: rows(lists),
+    tasks: rows(tasks).map((t) => {
+      const parent = t.lists as { name: string } | { name: string }[] | null;
+      const listName = Array.isArray(parent) ? (parent[0]?.name ?? null) : (parent?.name ?? null);
+      return {
+        name: t.name as string,
+        scope: t.scope as string,
+        owner_id: t.owner_id as string | null,
+        list_name: listName,
+      };
+    }),
+    payments: rows(payments),
+    birthdays: rows(birthdays),
+    external: rows(external),
+  });
+}
+
+async function listTasks({ db, callerId, appUrl }: Deps, familyId: string, list?: string) {
+  const [members, allLists] = await Promise.all([
+    loadMembers(db, familyId),
+    loadLists(db, familyId),
+  ]);
+  const visibleLists = allLists.filter((l) => l.scope === "family" || l.owner_id === callerId);
+  const picked = list ? [resolveByName(visibleLists, list, "list")] : visibleLists;
+
+  const today = belgradeToday(new Date()).date;
+  let taskQuery = db
+    .from("tasks")
+    .select(TASK_COLUMNS)
+    .eq("family_id", familyId)
+    .eq("is_completed", false)
+    .order("sort_order")
+    .order("created_at");
+  if (list) taskQuery = taskQuery.eq("list_id", picked[0].id);
+
+  const [tasks, taskOccurrences, taskAssignees] = await Promise.all([
+    taskQuery,
+    db
+      .from("task_occurrences")
+      .select("task_id, occurrence_date, person_id, status, moved_to_date")
+      .eq("family_id", familyId)
+      .or(`occurrence_date.gte.${addDays(today, -62)},moved_to_date.gte.${today}`),
+    db.from("task_assignees").select("task_id, person_id").eq("family_id", familyId),
+  ]);
+
+  return tasksAnswer({
+    now: new Date(),
+    appUrl,
+    callerId,
+    members,
+    lists: picked,
+    withInbox: !list,
+    tasks: rows(tasks),
+    taskOccurrences: rows(taskOccurrences),
+    taskAssignees: rows(taskAssignees),
+  });
+}
+
+async function listExpenses({ db, appUrl }: Deps, familyId: string, from: string, to: string) {
+  assertRange(from, to, 366);
+  const [members, categories, latest, amounts] = await Promise.all([
+    loadMembers(db, familyId),
+    loadCategories(db, familyId),
+    db
+      .from("expenses")
+      .select(
+        "spent_on, amount, currency, original_amount, exchange_rate, category_id, person_id, note, merchant, source",
+      )
+      .eq("family_id", familyId)
+      .gte("spent_on", from)
+      .lte("spent_on", to)
+      .order("spent_on", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(EXPENSE_ROW_LIMIT + 1),
+    allPages<{ amount: number }>((start, end) =>
+      db
+        .from("expenses")
+        .select("amount")
+        .eq("family_id", familyId)
+        .gte("spent_on", from)
+        .lte("spent_on", to)
+        .order("id")
+        .range(start, end),
+    ),
+  ]);
+  return expensesAnswer({
+    appUrl,
+    from,
+    to,
+    members,
+    categories,
+    rows: rows(latest),
+    totalRsd: amounts.reduce((sum, e) => sum + Number(e.amount), 0),
+    count: amounts.length,
+  });
+}
+
+async function listPayments({ db, appUrl }: Deps, familyId: string) {
+  const [payments, overrides] = await Promise.all([
+    db.from("payments").select(PAYMENT_COLUMNS).eq("family_id", familyId).eq("is_paid", false),
+    db
+      .from("payment_overrides")
+      .select("payment_id, occurrence_date, action, override_date")
+      .eq("family_id", familyId),
+  ]);
+  return paymentsAnswer({
+    now: new Date(),
+    appUrl,
+    payments: rows(payments),
+    paymentOverrides: rows(overrides),
+  });
+}
+
+async function getBudgetMonth({ db, appUrl }: Deps, familyId: string, month: string) {
+  assertMonth(month, "month");
+  const from = `${month}-01`;
+  const to = addDays(addMonthStart(month), -1);
+
+  const [incomes, incomeEntries, expenses, payments, overrides, categories] = await Promise.all([
+    db.from("incomes").select("id, amount, active").eq("family_id", familyId),
+    db
+      .from("income_entries")
+      .select("month, amount, income_id")
+      .eq("family_id", familyId)
+      .eq("month", month),
+    allPages<{ spent_on: string; amount: number; category_id: string | null }>((start, end) =>
+      db
+        .from("expenses")
+        .select("spent_on, amount, category_id")
+        .eq("family_id", familyId)
+        .gte("spent_on", from)
+        .lte("spent_on", to)
+        .order("id")
+        .range(start, end),
+    ),
+    db.from("payments").select(PAYMENT_COLUMNS).eq("family_id", familyId),
+    db
+      .from("payment_overrides")
+      .select("payment_id, occurrence_date, action, override_date")
+      .eq("family_id", familyId),
+    loadCategories(db, familyId),
+  ]);
+
+  return budgetAnswer({
+    now: new Date(),
+    appUrl,
+    month,
+    incomes: rows(incomes),
+    incomeEntries: rows(incomeEntries),
+    expenses,
+    payments: rows(payments),
+    paymentOverrides: rows(overrides),
+    categories,
+  });
+}
+
+/** The first day of the month after a "YYYY-MM" month. */
+function addMonthStart(month: string): string {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
+}
+
+/** An error's class name, for logs: never its message, which can hold data. */
+function errorName(error: unknown): string {
+  if (error instanceof DataError) return error.message;
+  return error instanceof Error ? error.name : typeof error;
+}

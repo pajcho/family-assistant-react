@@ -8,6 +8,19 @@ major_version = 17
 [db.migrations]
 enabled = true
 
+# Local only: the OAuth 2.1 server that AI apps connect through (plan 019,
+# 6.1), and the address its consent page lives on. Prod auth settings change
+# in the dashboard, never with `supabase config push`, which would overwrite
+# them with these local values. `site_url` must be the exact origin the dev
+# server opens at, or the consent page finds no session.
+[auth]
+site_url = "http://localhost:5173"
+
+[auth.oauth_server]
+enabled = true
+authorization_url_path = "/oauth/consent"
+allow_dynamic_registration = true
+
 
 # subscribe-push is called from the client with a user JWT - keep the
 # default verify_jwt = true so RLS protects the upsert.
@@ -94,4 +107,12 @@ verify_jwt = true
 # notify-outbox is fired by pg_cron through pg_net, not by a user session -
 # same X-Cron-Secret pattern as send-due-pushes.
 [functions.notify-outbox]
+verify_jwt = false
+
+# mcp is the MCP server AI apps call (plan 019). It verifies every token
+# itself (withSupabase, then OAuth tokens only, then the session check), and
+# the gateway would otherwise reject the first, unauthenticated request of a
+# connection, the discovery request withOAuthProtectedResource answers with
+# the resource metadata and the WWW-Authenticate challenge.
+[functions.mcp]
 verify_jwt = false
