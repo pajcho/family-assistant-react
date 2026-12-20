@@ -52,6 +52,44 @@ The interface is in Serbian, with push reminders and realtime sync between famil
 - 📱 **PWA** - installs onto a phone, runs standalone, has a dark theme and
   a toast when a new version lands.
 
+## Connect an AI app (MCP)
+
+A family member can ask Claude or ChatGPT about the family's plans: what is on this week, which
+bills are due, what is left of the budget. The AI app acts as that one signed-in member and sees
+exactly what the member sees in the app. It reads the calendar, activities, tasks, payments,
+expenses and the budget; it cannot change or delete anything.
+
+First, a family admin turns on **Settings > Povezane aplikacije**. Then each member connects their
+own app with the server URL `https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/mcp` and
+signs in with their family account:
+
+- **Claude Code:** `claude mcp add --transport http family https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/mcp`,
+  then `/mcp` to sign in.
+- **The Claude app:** Customize > Connectors > Add > Add custom connector, paste the URL, Add, then
+  Connect. One connection serves web, desktop and mobile, and Claude Code for the same Claude
+  account. On Team and Enterprise plans an Owner adds the connector and members connect.
+- **ChatGPT** (Plus or Pro, web only): chatgpt.com/plugins > + > Add custom MCP server, paste the
+  URL, authentication OAuth, Create as a plugin. In a chat, type `@` and pick it.
+
+Each member sees their own connections in Settings > Povezane aplikacije and can remove any of
+them there.
+
+**When a connection ends:**
+
+- Access renews by itself while the app is in use.
+- "Ukloni pristup", "Odjavi se" (it signs out every device) and a deleted login cut the app off
+  at once.
+- ChatGPT: click "Update access" if the chat shows it. If it shows only an error, as it does
+  once an hour has passed since the connection ended, open chatgpt.com/plugins, open the app,
+  then Settings, Disconnect, then Connect.
+- Claude Code: `/mcp`, then Authenticate.
+- The Claude app: Customize > Connectors, open the connector, then Connect.
+- With the switch off, the app says so, and the same connections work again once a family admin
+  turns it back on.
+
+After a release that changes the tools, ChatGPT members reload them: "Refresh tools" on the app's
+Settings page at chatgpt.com/plugins, or delete and re-add the app.
+
 ## Developing in Amp orbs
 
 Fresh [Amp orbs](https://ampcode.com/docs/orbs) run [`.agents/setup`](.agents/setup) (Node 26,

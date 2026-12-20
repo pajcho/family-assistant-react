@@ -167,7 +167,7 @@ Settled; re-open one only with the maintainer.
 | 3. Dynamic client registration | On, behind the consent page's redirect allow list.                                                                                                                                | 06     |
 | 4. Write scope                 | No `mark_payment_paid`. The writes are section 7's.                                                                                                                               | 05     |
 
-## 4. Facts checked on 2026-12-18 and 2026-12-19 (re-verify, do not assume)
+## 4. Facts checked from 2026-12-18 to 2026-12-20 (re-verify, do not assume)
 
 Prod (`tiokicffpbzqgrsqrkgt`), from the dashboard and public GETs (ticket 04):
 
@@ -229,6 +229,11 @@ and 13):
   for a missing or bad token, 403 `session_not_found` or `user_not_found` once a
   revoke, a sign-out or a deleted login ended it. From an eu-west-1 function it
   took 63 to 490 ms (median 205 ms) in ticket 11, and 130 to 598 ms in ticket 14.
+- Checked on 2026-12-20: Auth v2.200.0 (what prod runs) refuses OAuth client
+  tokens on its own user routes: `PUT /user`, `/logout`, `/factors`,
+  `/user/identities`, `/reauthenticate` and `/user/oauth/grants`
+  (supabase/auth #2898 and #3005). Only `GET /user` and `GET /oauth/userinfo`
+  accept them.
 - "Odjavi se" calls `supabase.auth.signOut()` with the default global scope
   (`src/hooks/useAuth.tsx`). That deletes every session of the login, OAuth
   ones included, but keeps the consents. "Ukloni pristup" (`revokeGrant`)
