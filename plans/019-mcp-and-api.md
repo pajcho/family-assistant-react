@@ -669,9 +669,12 @@ at the first one that refuses:
    `/oauth/consent?authorization_id=<id>` instead of `/`. Never a generic
    `redirect` param: that is an open redirect.
 3. **Not a kid.** A kid session (`readKidClaims` from `src/types/kid.ts`):
-   `denyAuthorization(id, { skipBrowserRedirect: true })` and a refusal screen
-   whose `Zatvori` goes to the kid home. Never follow the redirect here: its
-   host is not checked yet.
+   `getAuthorizationDetails(id)`, then
+   `denyAuthorization(id, { skipBrowserRedirect: true })`, and a refusal screen
+   whose `Zatvori` goes to the kid home. The details call comes first: Auth
+   ties the request to the session there and answers 404 to a deny sent
+   before it (checked on 2026-12-20, Auth v2.197.0). Never follow the redirect
+   here: its host is not checked yet.
 4. **Details, once.** `getAuthorizationDetails(id)` exactly once per id, guarded
    against StrictMode's second effect. Only `{ redirect_url }` back means the
    member already approved this OAuth client (auto-approve): follow it only if

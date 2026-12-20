@@ -116,10 +116,15 @@ describe("ConsentScreen - before asking Auth", () => {
 
   it("denies a kid session without following the redirect", async () => {
     h.auth = { session: KID_SESSION, loading: false };
+    h.getDetails.mockResolvedValue(details("https://claude.ai/api/mcp/auth_callback"));
     render(<ConsentScreen authorizationId={ID} />);
     expect(screen.getByText("Dečiji nalog ne može da poveže AI aplikacije.")).toBeInTheDocument();
     await waitFor(() => expect(h.deny).toHaveBeenCalledWith(ID, { skipBrowserRedirect: true }));
-    expect(h.getDetails).not.toHaveBeenCalled();
+    // Auth answers 404 to a deny sent before the details call.
+    expect(h.getDetails).toHaveBeenCalledTimes(1);
+    expect(h.getDetails.mock.invocationCallOrder[0]).toBeLessThan(
+      h.deny.mock.invocationCallOrder[0],
+    );
     expect(h.assign).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Zatvori" }));

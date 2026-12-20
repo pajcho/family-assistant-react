@@ -19,7 +19,8 @@ import { isAllowedRedirect, isAllowedRedirectUrl, redirectHost } from "@/utils/o
  *
  *   1. The id has the shape Auth issues.
  *   2. A session; without one, the login page brings the member back.
- *   3. Not a kid: a kid session denies the request.
+ *   3. Not a kid: a kid session denies the request (after the details call,
+ *      without which Auth cannot find it).
  *   4. The details, asked once per id. An app the member approved before comes
  *      back as a redirect, followed only to an allowed address.
  *   5. A known AI app: its redirect URI passes the allow list, else the
@@ -64,14 +65,23 @@ export function ConsentScreen({ authorizationId }: { authorizationId: string | u
   return <MemberConsent authorizationId={authorizationId} email={session.user.email ?? null} />;
 }
 
-/** Denies the request once, without following its redirect: its host is not checked yet. */
+/**
+ * Denies the request once, without following its redirect: its host is not
+ * checked yet. Auth ties a request to the session on the details call and
+ * answers 404 to a deny sent before it, so the details come first.
+ */
 function KidRefusal({ authorizationId }: { authorizationId: string }) {
   const navigate = useNavigate();
   const denied = useRef(false);
   useEffect(() => {
     if (denied.current) return;
     denied.current = true;
-    void supabase.auth.oauth.denyAuthorization(authorizationId, { skipBrowserRedirect: true });
+    void (async () => {
+      const { error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
+      // Expired or already handled: nothing left to deny.
+      if (error) return;
+      await supabase.auth.oauth.denyAuthorization(authorizationId, { skipBrowserRedirect: true });
+    })();
   }, [authorizationId]);
 
   return (
