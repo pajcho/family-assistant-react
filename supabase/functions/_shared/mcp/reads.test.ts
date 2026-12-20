@@ -1,0 +1,608 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  type AgendaInput,
+  agendaAnswer,
+  birthdayFallsOn,
+  budgetAnswer,
+  expensesAnswer,
+  type ExpenseRow,
+  familyAnswer,
+  paymentsAnswer,
+  type PaymentRow,
+  tasksAnswer,
+  type TaskRow,
+} from "./reads.ts";
+
+const APP = "https://app.example/family/";
+// Sunday 2026-12-20, 10:00 in Belgrade.
+const NOW = new Date("2026-12-20T09:00:00Z");
+const FAMILY = "family-1";
+
+const members = [
+  { id: "nikola", first_name: "Nikola", last_name: "Pajić", has_login: true },
+  { id: "luka", first_name: "Luka", last_name: null, has_login: false },
+  { id: "mia", first_name: null, last_name: "Mia", has_login: false },
+];
+
+const hor = {
+  id: "hor",
+  family_id: FAMILY,
+  name: "Hor",
+  active_from: null,
+  active_to: null,
+  is_paused: false,
+  remind_minutes_before: null,
+  created_at: "2026-09-01T00:00:00Z",
+};
+// Mondays and Wednesdays 17:00-18:00.
+const horMonday = {
+  id: "hor-mon",
+  activity_id: "hor",
+  day_of_week: 0,
+  start_time: "17:00:00",
+  end_time: "18:00:00",
+  week_pattern: "every" as const,
+  recurrence_interval_weeks: 1,
+};
+const horWednesday = { ...horMonday, id: "hor-wed", day_of_week: 2 };
+
+function payment(over: Partial<PaymentRow>): PaymentRow {
+  return {
+    id: "p",
+    name: "Struja",
+    amount: 5000,
+    currency: "RSD",
+    original_amount: null,
+    due_date: "2026-12-22",
+    due_anchor_day: null,
+    recurrence_period: "one-time",
+    recurrence_interval: 1,
+    remaining_occurrences: null,
+    is_paid: false,
+    is_paused: false,
+    ...over,
+  };
+}
+
+function task(over: Partial<TaskRow>): TaskRow {
+  return {
+    id: "t",
+    name: "Task",
+    list_id: null,
+    scope: "family",
+    owner_id: "nikola",
+    due_date: null,
+    due_time: null,
+    category: null,
+    recurrence_period: null,
+    recurrence_interval: 1,
+    recurrence_weekdays: null,
+    recurrence_until: null,
+    completion_mode: "shared",
+    is_completed: false,
+    ...over,
+  };
+}
+
+function agendaInput(over: Partial<AgendaInput>): AgendaInput {
+  return {
+    now: NOW,
+    appUrl: APP,
+    callerId: "nikola",
+    familyId: FAMILY,
+    from: "2026-12-21",
+    to: "2026-12-23",
+    personId: null,
+    members,
+    events: [],
+    eventParticipants: [],
+    activities: [hor],
+    schedule: [horMonday, horWednesday],
+    participants: [
+      { activity_id: "hor", person_id: "luka" },
+      { activity_id: "hor", person_id: "mia" },
+    ],
+    overrides: [],
+    anchors: [],
+    external: [],
+    externalLocal: [],
+    tasks: [],
+    taskOccurrences: [],
+    taskAssignees: [],
+    lists: [],
+    payments: [],
+    paymentOverrides: [],
+    paymentParticipants: [],
+    birthdays: [],
+    ...over,
+  };
+}
+
+function day(answer: ReturnType<typeof agendaAnswer>, date: string) {
+  return answer.days.find((d) => d.date === date) as Record<string, unknown>;
+}
+
+describe("get_agenda", () => {
+  it("leads with today and links every day into the calendar", () => {
+    const answer = agendaAnswer(agendaInput({}));
+    expect(answer.today).toEqual({
+      date: "2026-12-20",
+      weekday: "Sunday",
+      time: "10:00",
+      time_zone: "Europe/Belgrade",
+    });
+    expect(day(answer, "2026-12-21")).toMatchObject({
+      weekday: "Monday",
+      link: "https://app.example/family/calendar?day=2026-12-21",
+    });
+    expect(answer.days.map((d) => d.date)).toEqual(["2026-12-21", "2026-12-22", "2026-12-23"]);
+  });
+
+  it("shows each person's termin with its change: cancelled, moved away and moved here", () => {
+    const answer = agendaAnswer(
+      agendaInput({
+        overrides: [
+          {
+            id: "o1",
+            schedule_id: "hor-mon",
+            person_id: "luka",
+            date: "2026-12-21",
+            action: "cancel",
+            override_start_time: null,
+            override_end_time: null,
+            override_date: null,
+            note: "Bolestan",
+          },
+          {
+            id: "o2",
+            schedule_id: "hor-mon",
+            person_id: "mia",
+            date: "2026-12-21",
+            action: "reschedule",
+            override_start_time: "16:00:00",
+            override_end_time: "17:30:00",
+            override_date: "2026-12-22",
+            note: null,
+          },
+        ],
+      }),
+    );
+    expect(day(answer, "2026-12-21").termins).toEqual([
+      {
+        activity: "Hor",
+        activity_id: "hor",
+        schedule_id: "hor-mon",
+        person: "Luka",
+        person_id: "luka",
+        time: "17:00-18:00",
+        change: { cancelled: true, note: "Bolestan" },
+      },
+      {
+        activity: "Hor",
+        activity_id: "hor",
+        schedule_id: "hor-mon",
+        person: "Mia",
+        person_id: "mia",
+        time: "17:00-18:00",
+        change: { moved_to: { date: "2026-12-22", time: "16:00-17:30" }, note: null },
+      },
+    ]);
+    expect(day(answer, "2026-12-22").termins_moved_here).toEqual([
+      {
+        activity: "Hor",
+        activity_id: "hor",
+        schedule_id: "hor-mon",
+        person: "Mia",
+        person_id: "mia",
+        time: "16:00-17:30",
+        moved_from: { date: "2026-12-21", time: "17:00-18:00" },
+      },
+    ]);
+    // Wednesday is untouched.
+    expect(day(answer, "2026-12-23").termins).toHaveLength(2);
+  });
+
+  it("slices a multi-day event: the start on its first day, the end on its last", () => {
+    const answer = agendaAnswer(
+      agendaInput({
+        events: [
+          {
+            id: "e1",
+            name: "Zimovanje",
+            date: "2026-12-21",
+            end_date: "2026-12-23",
+            start_time: "08:00:00",
+            end_time: "15:00:00",
+            canceled_at: null,
+            cancel_reason: null,
+            reschedule_reason: null,
+          },
+        ],
+      }),
+    );
+    const times = ["2026-12-21", "2026-12-22", "2026-12-23"].map(
+      (date) => (day(answer, date).events as { time: string }[])[0].time,
+    );
+    expect(times).toEqual(["from 08:00", "all day", "until 15:00"]);
+    expect((day(answer, "2026-12-22").events as object[])[0]).toMatchObject({
+      event_id: "e1",
+      first_day: "2026-12-21",
+      last_day: "2026-12-23",
+    });
+  });
+
+  it("keeps a filtered read to that member, says so, and keeps birthdays", () => {
+    const answer = agendaAnswer(
+      agendaInput({
+        personId: "luka",
+        payments: [
+          payment({ id: "mine", name: "Trening", due_date: "2026-12-22" }),
+          payment({ id: "nobody", name: "Struja", due_date: "2026-12-22" }),
+        ],
+        paymentParticipants: [{ payment_id: "mine", person_id: "luka" }],
+        birthdays: [{ id: "b1", name: "Baka", birth_date: "1950-12-22" }],
+      }),
+    );
+    expect(answer.only_for).toBe("Luka (other members are left out)");
+    expect(
+      (day(answer, "2026-12-21").termins as { person: string }[]).map((t) => t.person),
+    ).toEqual(["Luka"]);
+    expect(day(answer, "2026-12-22").payments_due).toEqual([
+      { name: "Trening", amount_rsd: 5000, repeats: "one-time" },
+    ]);
+    expect(day(answer, "2026-12-22").birthdays).toEqual([{ name: "Baka", turns: 76 }]);
+  });
+
+  it("never shows another member's private Google event, nor any description", () => {
+    const google = {
+      id: "g",
+      family_id: FAMILY,
+      local_date: "2026-12-21",
+      start_time: "09:00:00",
+      end_time: "10:00:00",
+      is_all_day: false,
+      location: "Ordinacija",
+      ical_uid: "uid",
+    };
+    const answer = agendaAnswer(
+      agendaInput({
+        external: [
+          { ...google, title: "Zubar", visibility: "family", owner_user_id: "luka" },
+          { ...google, id: "g2", title: "Tajna", visibility: "private", owner_user_id: "luka" },
+          { ...google, id: "g3", title: "Moje", visibility: "private", owner_user_id: "nikola" },
+        ],
+      }),
+    );
+    expect(day(answer, "2026-12-21").google_events).toEqual([
+      {
+        title: "Zubar",
+        time: "09:00-10:00",
+        location: "Ordinacija",
+        source: "google",
+        read_only: true,
+      },
+      {
+        title: "Moje",
+        time: "09:00-10:00",
+        location: "Ordinacija",
+        source: "google",
+        read_only: true,
+      },
+    ]);
+  });
+
+  it("lists due tasks with their list, and hides a personal task of someone else", () => {
+    const answer = agendaAnswer(
+      agendaInput({
+        lists: [{ id: "l1", name: "Kuća" }],
+        tasks: [
+          task({
+            id: "t1",
+            name: "Usisati",
+            list_id: "l1",
+            due_date: "2026-12-21",
+            due_time: "18:00:00",
+          }),
+          task({
+            id: "t2",
+            name: "Tuđe",
+            scope: "personal",
+            owner_id: "luka",
+            due_date: "2026-12-21",
+          }),
+        ],
+        taskAssignees: [{ task_id: "t1", person_id: "luka" }],
+      }),
+    );
+    expect(day(answer, "2026-12-21").tasks_due).toEqual([
+      { title: "Usisati", due_time: "18:00", list: "Kuća", assignees: ["Luka"] },
+    ]);
+  });
+});
+
+it("puts a Feb 29 birthday on Feb 28 in other years, as the app does", () => {
+  expect(birthdayFallsOn("2016-02-29", "2027-02-28")).toBe(true);
+  expect(birthdayFallsOn("2016-02-29", "2028-02-28")).toBe(false);
+  expect(birthdayFallsOn("2016-02-29", "2028-02-29")).toBe(true);
+});
+
+describe("get_family", () => {
+  it("names the caller, shows only the lists they see, and describes the schedules", () => {
+    const answer = familyAnswer({
+      now: NOW,
+      appUrl: APP,
+      callerId: "nikola",
+      members,
+      activities: [{ ...hor, is_paused: true }],
+      schedule: [horWednesday, { ...horMonday, week_pattern: "A", recurrence_interval_weeks: 2 }],
+      participants: [{ activity_id: "hor", person_id: "luka" }],
+      lists: [
+        { id: "l1", name: "Kupovina", scope: "family", owner_id: "luka", smart_sort_enabled: true },
+        {
+          id: "l2",
+          name: "Moje",
+          scope: "personal",
+          owner_id: "nikola",
+          smart_sort_enabled: false,
+        },
+        {
+          id: "l3",
+          name: "Lukino",
+          scope: "personal",
+          owner_id: "luka",
+          smart_sort_enabled: false,
+        },
+      ],
+      categories: [{ id: "c1", name: "Hrana", monthly_limit: 60000 }],
+      currencies: ["RSD", "EUR"],
+    });
+    expect(answer.you).toEqual({ id: "nikola", name: "Nikola" });
+    expect(answer.members).toEqual([
+      { id: "nikola", name: "Nikola", has_login: true },
+      { id: "luka", name: "Luka", has_login: false },
+      { id: "mia", name: "Mia", has_login: false },
+    ]);
+    expect(answer.activities[0]).toEqual({
+      id: "hor",
+      name: "Hor",
+      paused: true,
+      attendees: ["Luka"],
+      schedules: [
+        {
+          schedule_id: "hor-mon",
+          weekday: "Monday",
+          time: "17:00-18:00",
+          every_weeks: 2,
+          school_shift: "only in the attendee's morning-shift weeks",
+        },
+        { schedule_id: "hor-wed", weekday: "Wednesday", time: "17:00-18:00" },
+      ],
+    });
+    expect(answer.lists.map((l) => l.name)).toEqual(["Kupovina", "Moje"]);
+    expect(answer.lists[0]).toMatchObject({
+      shopping: true,
+      link: "https://app.example/family/tasks/l1",
+    });
+    expect(answer.links).toEqual({
+      calendar_day: "https://app.example/family/calendar?day=YYYY-MM-DD",
+      tasks_without_list: "https://app.example/family/tasks/inbox",
+      expenses: "https://app.example/family/money?tab=expenses",
+      payments: "https://app.example/family/money?tab=payments",
+    });
+  });
+});
+
+describe("list_tasks", () => {
+  it("shows open tasks per list and in the Inbox, with the next date of a recurring one", () => {
+    const answer = tasksAnswer({
+      now: NOW,
+      appUrl: APP,
+      callerId: "nikola",
+      members,
+      lists: [
+        {
+          id: "l1",
+          name: "Kupovina",
+          scope: "family",
+          owner_id: "nikola",
+          smart_sort_enabled: true,
+        },
+      ],
+      withInbox: true,
+      tasks: [
+        task({ id: "t1", name: "Mleko", list_id: "l1", category: "dairy" }),
+        task({ id: "t2", name: "Hleb", list_id: "l1", is_completed: true }),
+        task({
+          id: "t3",
+          name: "Smeće",
+          due_date: "2026-12-01",
+          recurrence_period: "weekly",
+          recurrence_weekdays: [1],
+        }),
+        task({ id: "t4", name: "Tuđe", scope: "personal", owner_id: "luka" }),
+      ],
+      taskOccurrences: [],
+      taskAssignees: [{ task_id: "t3", person_id: "luka" }],
+    });
+    expect(answer.lists).toEqual([
+      {
+        id: "l1",
+        name: "Kupovina",
+        shopping: true,
+        link: "https://app.example/family/tasks/l1",
+        open_tasks: [{ title: "Mleko", department: "dairy" }],
+      },
+    ]);
+    expect(answer.without_list).toEqual({
+      link: "https://app.example/family/tasks/inbox",
+      open_tasks: [
+        {
+          title: "Smeće",
+          due_date: "2026-12-22",
+          assignees: ["Luka"],
+          repeats: "weekly on Tuesday",
+        },
+      ],
+    });
+  });
+});
+
+describe("list_expenses", () => {
+  const expense = (i: number): ExpenseRow => ({
+    spent_on: "2026-12-01",
+    amount: 100 + i,
+    currency: "RSD",
+    original_amount: null,
+    exchange_rate: null,
+    category_id: "c1",
+    person_id: "luka",
+    note: null,
+    merchant: null,
+    source: "manual",
+  });
+
+  it("cuts the rows at 200, says so, and keeps the total of the whole range", () => {
+    const rows = Array.from({ length: 201 }, (_, i) => expense(i));
+    const answer = expensesAnswer({
+      appUrl: APP,
+      from: "2026-01-01",
+      to: "2026-12-31",
+      members,
+      categories: [{ id: "c1", name: "Hrana", monthly_limit: null }],
+      rows,
+      totalRsd: 1_000_000,
+      count: 4000,
+    });
+    expect(answer.truncated).toBe(true);
+    expect(answer.expenses).toHaveLength(200);
+    expect(answer.total_rsd).toBe(1_000_000);
+    expect(answer.expenses[0]).toEqual({
+      date: "2026-12-01",
+      amount_rsd: 100,
+      category: "Hrana",
+      person: "Luka",
+      note: null,
+      source: "manual",
+    });
+  });
+
+  it("gives the original currency and rate of a foreign expense", () => {
+    const answer = expensesAnswer({
+      appUrl: APP,
+      from: "2026-12-01",
+      to: "2026-12-31",
+      members,
+      categories: [],
+      rows: [
+        {
+          ...expense(0),
+          amount: 11717,
+          currency: "EUR",
+          original_amount: 100,
+          exchange_rate: 117.17,
+        },
+      ],
+      totalRsd: 11717,
+      count: 1,
+    });
+    expect(answer.truncated).toBeUndefined();
+    expect(answer.expenses[0]).toMatchObject({
+      amount_rsd: 11717,
+      currency: "EUR",
+      original_amount: 100,
+      rate: 117.17,
+    });
+  });
+});
+
+describe("list_payments", () => {
+  it("lists unpaid payments soonest first, flags the overdue, skips cancelled and paid ones", () => {
+    const answer = paymentsAnswer({
+      now: NOW,
+      appUrl: APP,
+      payments: [
+        payment({
+          id: "late",
+          name: "Internet",
+          due_date: "2026-12-10",
+          recurrence_period: "monthly",
+        }),
+        payment({ id: "moved", name: "Vrtić", due_date: "2026-12-15" }),
+        payment({ id: "cancelled", name: "Teretana", due_date: "2026-12-28" }),
+        payment({ id: "paid", name: "Kirija", is_paid: true }),
+      ],
+      paymentOverrides: [
+        {
+          payment_id: "moved",
+          occurrence_date: "2026-12-15",
+          action: "reschedule",
+          override_date: "2026-12-29",
+        },
+        {
+          payment_id: "cancelled",
+          occurrence_date: "2026-12-28",
+          action: "cancel",
+          override_date: null,
+        },
+      ],
+    });
+    expect(answer.unpaid).toEqual([
+      {
+        name: "Internet",
+        amount_rsd: 5000,
+        due_date: "2026-12-10",
+        overdue: true,
+        repeats: "monthly",
+      },
+      {
+        name: "Vrtić",
+        amount_rsd: 5000,
+        due_date: "2026-12-29",
+        overdue: false,
+        repeats: "one-time",
+      },
+    ]);
+  });
+});
+
+describe("get_budget_month", () => {
+  it("gives the Budget page's numbers for the month", () => {
+    const answer = budgetAnswer({
+      now: NOW,
+      appUrl: APP,
+      month: "2026-12",
+      incomes: [
+        { id: "salary", amount: 200000, active: true },
+        { id: "rent", amount: 50000, active: true },
+      ],
+      incomeEntries: [{ month: "2026-12", amount: 200000, income_id: "salary" }],
+      expenses: [
+        { spent_on: "2026-12-02", amount: 30000, category_id: "food" },
+        { spent_on: "2026-11-30", amount: 99999, category_id: "food" },
+      ],
+      payments: [payment({ id: "p1", amount: 7000, due_date: "2026-12-28" })],
+      paymentOverrides: [],
+      categories: [{ id: "food", name: "Hrana", monthly_limit: 60000 }],
+    });
+    expect(answer).toMatchObject({
+      month: "2026-12",
+      tracks_income: true,
+      income_confirmed_rsd: 200000,
+      income_expected_rsd: 50000,
+      spent_rsd: 30000,
+      remaining_rsd: 170000,
+      projected_unpaid_rsd: 7000,
+      projected_remaining_rsd: 213000,
+      by_category: [
+        {
+          category: "Hrana",
+          category_id: "food",
+          spent_rsd: 30000,
+          limit_rsd: 60000,
+          used_percent: 50,
+        },
+      ],
+    });
+  });
+});
