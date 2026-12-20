@@ -505,7 +505,7 @@ describe("cancel_event and restore_event", () => {
       cancelEventResult({ event: lunch, reason: "bolesni smo", today: TODAY, appUrl: APP }),
     ).toEqual({
       done: 'Otkazan događaj „Ručak kod bake Đurđe", nedelja 20. decembra, 12:00-14:00. Ostaje u kalendaru kao otkazan i može da se vrati. Razlog: bolesni smo.',
-      fix_in_app: `${APP}/calendar?day=2026-12-20`,
+      fix_in_app: `${APP}/events`,
       event_id: lunch.id,
     });
     expect(() => planCancelEvent({ ...lunch, canceled_at: "x" }, undefined, now)).toThrow(
@@ -689,7 +689,7 @@ describe("cancel_termin and move_termin", () => {
       }),
     ).toEqual({
       done: "Otkazan termin: Hor - Luca, nedelja 20. decembra 10:00-11:30. Razlog: Pomeren zbog slave, novi termin još nije poznat. U redovan termin se vraća u aplikaciji.",
-      fix_in_app: `${APP}/calendar?day=2026-12-20`,
+      fix_in_app: `${APP}/activities?day=2026-12-20`,
       termin: {
         activity: "Hor",
         person: "Luca",

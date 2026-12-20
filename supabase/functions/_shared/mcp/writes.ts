@@ -650,7 +650,9 @@ export function cancelEventResult(input: {
   const { event, today } = input;
   return {
     done: `Otkazan događaj „${event.name}", ${eventWhen(event, today)}. Ostaje u kalendaru kao otkazan i može da se vrati.${because(input.reason)}`,
-    fix_in_app: appLinks(input.appUrl).day(event.date),
+    // Not the day: the Kalendar leaves a cancelled event out, the events list
+    // shows it struck through, and its sheet has "Vrati događaj".
+    fix_in_app: appLinks(input.appUrl).events,
     event_id: event.id,
   };
 }
@@ -905,7 +907,9 @@ export function cancelTerminResult(input: {
   const { setup, rule, date } = input;
   return {
     done: `Otkazan termin: ${setup.activity.name} - ${setup.person.name}, ${srDate(date, setup.today)} ${ruleTimes(rule)}.${because(input.values.note)}${replacedText(input.replaced)} U redovan termin se vraća u aplikaciji.`,
-    fix_in_app: appLinks(input.appUrl).day(date),
+    // Not the day: the Kalendar leaves a cancelled termin out, the Aktivnosti
+    // week shows it as a ghost, which opens "Vrati u redovan termin".
+    fix_in_app: appLinks(input.appUrl).activityWeek(date),
     termin: terminKey(setup, rule, date),
   };
 }

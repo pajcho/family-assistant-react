@@ -183,11 +183,17 @@ function timeText(start: string | null | undefined, end: string | null | undefin
   return "all day";
 }
 
-/** Links into the app (plan 019, section 4, "Links"): a day, a list, the Inbox, a money tab. */
+/**
+ * Links into the app (plan 019, section 4, "Links"): a day, a list, the Inbox,
+ * a money tab, and the two pages that still show a cancelled item, which the
+ * Kalendar leaves out: the events list and the Aktivnosti week of a date.
+ */
 export function appLinks(appUrl: string) {
   const base = appUrl.replace(/\/+$/, "");
   return {
     day: (date: string) => `${base}/calendar?day=${date}`,
+    events: `${base}/events`,
+    activityWeek: (date: string) => `${base}/activities?day=${date}`,
     list: (listId: string) => `${base}/tasks/${listId}`,
     inbox: `${base}/tasks/inbox`,
     expenses: `${base}/money?tab=expenses`,

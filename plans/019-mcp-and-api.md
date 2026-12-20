@@ -449,7 +449,12 @@ Logic in the client that the server mirrors:
 - **Links.** No route opens a single record. The app opens a day
   (`/calendar?day=YYYY-MM-DD`), a list (`/tasks/<listId>`), the tasks with no
   list (`/tasks/inbox`) and a money tab (`/money?tab=expenses`,
-  `/money?tab=payments`).
+  `/money?tab=payments`). The Kalendar leaves cancelled events and termins
+  out, so a cancel links to the page that still shows one: the events list
+  (`/events`, struck through, with "Vrati događaj") and the Aktivnosti week
+  that holds a date (`/activities?day=YYYY-MM-DD`, a ghost that opens "Vrati u
+  redovan termin"). The browser checks of PR 3 found this; the first draft
+  linked both to the day.
 
 ## 5. PR 1 - guards (release 1, ships alone and early)
 
@@ -1281,7 +1286,7 @@ Examples from the ticket 09 prototype, the shape and wording to match:
   event_id: c0a17be8-77fe-40b4-8bdd-766122718db8
 - cancel_event:
   done: Otkazan događaj „Ručak kod bake Đurđe", nedelja 20. decembra, 12:00-14:00. Ostaje u kalendaru kao otkazan i može da se vrati. Razlog: bolesni smo.
-  fix_in_app: https://pajcho.github.io/family-assistant-react/calendar?day=2026-12-20
+  fix_in_app: https://pajcho.github.io/family-assistant-react/events
   event_id: 603185cd-e99f-40e7-a62a-f74a6b086f00
 - restore_event:
   done: Vraćen događaj „Takmičenje horova", subota 26. decembra, 09:00-13:00. Više nije otkazan.
@@ -1289,7 +1294,7 @@ Examples from the ticket 09 prototype, the shape and wording to match:
   event_id: 06f6640a-28e4-4c93-b109-9a1d818ef88b
 - cancel_termin:
   done: Otkazan termin: Hor - Luca, nedelja 20. decembra 10:00-11:30. Razlog: Pomeren zbog slave, novi termin još nije poznat. U redovan termin se vraća u aplikaciji.
-  fix_in_app: https://pajcho.github.io/family-assistant-react/calendar?day=2026-12-20
+  fix_in_app: https://pajcho.github.io/family-assistant-react/activities?day=2026-12-20
   termin: {"activity":"Hor","person":"Luca","date":"2026-12-20","schedule_id":"b63098cf-60ac-41c1-b276-f6cbeee2dc44","person_id":"054d1490-947f-491b-b262-3eaef96e0dcb"}
 - move_termin over that cancel:
   done: Pomeren termin: Hor - Luca, nedelja 20. decembra 10:00-11:30, sada je ponedeljak 21. decembra 17:00-18:30. (zamenjena ranija izmena: otkazano)
