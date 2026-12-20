@@ -24,7 +24,9 @@
 //
 // Env: SUPABASE_URL and SUPABASE_PUBLISHABLE_KEYS (injected), MCP_REQUEST_SECRET
 // (the header secret, also in Vault as `mcp_request_secret`) and APP_URL (the
-// web app's address, for links).
+// web app's address, for links). Locally SUPABASE_URL is http://kong:8000, and
+// @supabase/server fetches signing keys only over https or loopback, so a
+// local env file also sets SUPABASE_JWKS (plan 019, 11.3).
 //
 // The gateway's JWT check is off for this function (config.toml): the first
 // request of a connection carries no token, and step 2 checks every token.

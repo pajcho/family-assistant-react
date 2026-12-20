@@ -1726,14 +1726,27 @@ ones.
 1. CLI 2.117.0 or later. The scratch stack runs the new config;
    `supabase functions serve` gets `APP_URL=http://localhost:5173` and a
    throwaway `MCP_REQUEST_SECRET`, and the same value goes into the scratch
-   Vault (`vault.create_secret`).
+   Vault (`vault.create_secret`). Two more things only a local run needs
+   (found on 2026-12-20 with CLI 2.122.1):
+   - An asymmetric signing key, so user tokens carry a `kid` that
+     `@supabase/server` can check: `signing_keys_path = "./signing_keys.json"`
+     under `[auth]` in the scratch `config.toml`, that file holding `[]`, then
+     `supabase gen signing-key --algorithm ES256 --workdir <scratch>`.
+   - `SUPABASE_JWKS` in the `functions serve` env file, holding the JSON the
+     scratch `/auth/v1/.well-known/jwks.json` returns. Inside the stack
+     `SUPABASE_URL` is `http://kong:8000`, and `@supabase/server` fetches keys
+     only over https or loopback.
 2. `curl -si -X POST <scratch API>/functions/v1/mcp` with no token answers 401
    with a `WWW-Authenticate` that names the resource metadata;
    `curl <scratch API>/functions/v1/mcp/oauth-protected-resource` names
    `<scratch API>/auth/v1` as the authorization server.
 3. The app on `pnpm dev` (port 5173) against the scratch stack is the consent
    page. MCP Inspector (`npx -y @modelcontextprotocol/inspector`, Streamable
-   HTTP) runs the sign-in and consent flow with a demo family.
+   HTTP) runs the sign-in and consent flow with a demo family. Inspector 2.x
+   keeps OAuth tokens in the macOS keychain unless it starts with
+   `MCP_INSPECTOR_SECRET_STORE=memory`. Local Auth answers the RFC 8414
+   path-insert discovery URL with 404; MCP SDK clients fall back to
+   `/auth/v1/.well-known/openid-configuration`, which answers.
 4. `claude mcp add --transport http family-local <scratch API>/functions/v1/mcp`,
    then `/mcp` to sign in (a real terminal). Ask for the members, this week's
    agenda and this month's budget, and compare every number with the app, same
