@@ -25,7 +25,12 @@
 --     That covers `bump_receipt_import_rate` (refuses) and
 --     `purge_expired_completed_tasks` (nobody but `postgres` may run it).
 --
--- Release 2 (PR 2 and PR 3) adds its own branches below.
+-- Release 2 adds its own branches. PR 2 (20261220122211_connected_apps_switch.sql):
+--   - `families.connected_apps_enabled` exists, NOT NULL, default false;
+--   - the header exception sits only on the write set (plan 019, 7.1): no
+--     "Connected apps" insert, update or delete policy mentions
+--     `private.is_mcp_request()` outside it, and every pair in it does. The
+--     set is empty until PR 3 fills `write_set`.
 
 WITH rls_tables AS (
   SELECT c.oid, c.relname
@@ -49,6 +54,11 @@ deny_list (name) AS (
     'google_connections', 'google_calendars', 'google_sync_preferences',
     'receipt_import_rate'
   ])
+),
+-- The table and command pairs where `mcp`'s header lets a connected app
+-- write ('a' insert, 'w' update; never 'd'). Empty until PR 3 (plan 019, 7.1).
+write_set (relname, cmd) AS (
+  SELECT NULL::text, NULL::text WHERE false
 )
 SELECT 'table without RLS: ' || c.relname AS problem
 FROM pg_class c
@@ -148,5 +158,43 @@ WHERE n.nspname = 'public'
     SELECT 1 FROM pg_depend d
     WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
   )
+
+UNION ALL
+SELECT 'families.connected_apps_enabled is missing, nullable or not default false'
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM pg_attribute a
+  JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+  WHERE a.attrelid = to_regclass('public.families')
+    AND a.attname = 'connected_apps_enabled'
+    AND NOT a.attisdropped
+    AND a.attnotnull
+    AND pg_get_expr(d.adbin, d.adrelid) = 'false'
+)
+
+UNION ALL
+SELECT 'policy "' || p.polname || '" on ' || c.relname
+       || ' lets mcp''s header write outside the write set'
+FROM pg_policy p
+JOIN pg_class c ON c.oid = p.polrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND p.polname IN ('Connected apps: inserts', 'Connected apps: updates', 'Connected apps: deletes')
+  AND concat_ws(' ', pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
+      LIKE '%is_mcp_request%'
+  AND (p.polcmd = 'd' OR NOT EXISTS (
+    SELECT 1 FROM write_set w WHERE w.relname = c.relname::text AND w.cmd = p.polcmd::text
+  ))
+
+UNION ALL
+SELECT 'write set: ' || w.relname || ' (' || w.cmd || ') has no header exception'
+FROM write_set w
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_policy p
+  WHERE p.polrelid = to_regclass('public.' || w.relname)
+    AND p.polcmd::text = w.cmd
+    AND p.polname IN ('Connected apps: inserts', 'Connected apps: updates')
+    AND pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%is_mcp_request%'
+)
 
 ORDER BY 1;
