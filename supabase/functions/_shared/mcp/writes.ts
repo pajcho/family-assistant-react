@@ -26,7 +26,15 @@ import {
   type ShiftAnchorRow,
 } from "../agenda.ts";
 import { convertToRsd } from "../money.ts";
-import { assertDate, assertTime, daysBetween, hhmm, minutesOf, timeOf } from "./dates.ts";
+import {
+  assertDate,
+  assertTime,
+  daysBetween,
+  hhmm,
+  minutesOf,
+  TIME_ZONE,
+  timeOf,
+} from "./dates.ts";
 import { type Named, resolveByName } from "./names.ts";
 import { appLinks, type ListRow, type MemberRow, memberName } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
@@ -738,7 +746,7 @@ export function findTermin(setup: TerminSetup, args: TerminArgs): ScheduleRuleRo
   const firing = activity.is_paused
     ? []
     : byDayAndStart(setup.rules).filter((rule) =>
-        matchesRuleOnDate(activity, rule, setup.anchor, date),
+        matchesRuleOnDate(activity, rule, setup.anchor, date, TIME_ZONE),
       );
   const times = firing.map((rule) => hhmm(rule.start_time)).join(", ");
   let candidates = firing;
@@ -795,7 +803,7 @@ function terminBlocker(setup: TerminSetup, date: string): string {
   }
 
   const rule = sameDay[0];
-  if (!matchesRuleOnDate(activity, { ...rule, week_pattern: "every" }, anchor, date)) {
+  if (!matchesRuleOnDate(activity, { ...rule, week_pattern: "every" }, anchor, date, TIME_ZONE)) {
     const weeks = Math.max(1, Math.floor(rule.recurrence_interval_weeks || 1));
     return `${activity.name} je svake ${weeks === 2 ? "druge" : `${weeks}.`} nedelje, a ta nedelja nije na redu.`;
   }
@@ -814,7 +822,10 @@ function nextTermins(setup: TerminSetup, after: string, count: number): string[]
   for (let i = 1; i <= NEXT_TERMIN_DAYS && found.length < count; i++) {
     const date = addDays(after, i);
     for (const rule of rules) {
-      if (found.length < count && matchesRuleOnDate(setup.activity, rule, setup.anchor, date)) {
+      if (
+        found.length < count &&
+        matchesRuleOnDate(setup.activity, rule, setup.anchor, date, TIME_ZONE)
+      ) {
         found.push(`${srDate(date)} ${ruleTimes(rule)}`);
       }
     }
