@@ -153,8 +153,8 @@ function GrantsCard() {
         title={pending?.kind === "all" ? "Ukloniti sve pristupe?" : "Ukloniti pristup?"}
         message={
           pending?.kind === "one"
-            ? `${pending.grant.client.name} više neće moći da čita podatke porodice. Da bi opet radila, poveži je ponovo iz nje same.`
-            : "Nijedna AI aplikacija više neće moći da čita podatke porodice. Da bi neka opet radila, poveži je ponovo iz nje same."
+            ? `${pending.grant.client.name} više neće imati pristup podacima porodice. Da bi opet radila, poveži je ponovo iz nje same.`
+            : "Nijedna AI aplikacija više neće imati pristup podacima porodice. Da bi neka opet radila, poveži je ponovo iz nje same."
         }
         confirmLabel={pending?.kind === "all" ? "Ukloni sve" : "Ukloni pristup"}
         loading={isRemoving}

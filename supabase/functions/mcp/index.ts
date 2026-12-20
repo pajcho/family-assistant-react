@@ -1155,7 +1155,7 @@ async function addTasks(
       ? await secondStep("task_assignees", db.from("task_assignees").insert(assignments))
       : false;
   }
-  return addTasksResult({ list, tasks, assigneesSaved, today: today(), appUrl });
+  return addTasksResult({ list, tasks, assigneesSaved, callerId, today: today(), appUrl });
 }
 
 /** `useCreateExpense`, with the rate the expense form would fetch. */
@@ -1211,7 +1211,7 @@ async function fetchRate(authorization: string, currency: string, date: string):
     console.error("mcp: exchange-rate failed", errorName(error));
   }
   throw new MemberRefusal(
-    `Kurs za ${currency} trenutno nije dostupan, pa trošak nije dodat. Pokušaj ponovo kasnije, ili ga zapiši u RSD.`,
+    `Kurs za ${currency} trenutno nije dostupan. Pokušaj ponovo kasnije, ili zapiši trošak u RSD.`,
   );
 }
 

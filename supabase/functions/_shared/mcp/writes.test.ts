@@ -123,7 +123,7 @@ describe("add_event", () => {
       appUrl: APP,
     });
     expect(done).toBe(
-      'Dodat događaj „Bazen", utorak 22. decembra, ceo dan. Događaj je dodat, ali bez učesnika (Luca, Bianca): dodaj ih u aplikaciji. Ostali članovi dobijaju obaveštenje.',
+      'Dodat događaj „Bazen", utorak 22. decembra, ceo dan. Učesnici (Luca, Bianca) nisu sačuvani: dodaj ih u aplikaciji. Ostali članovi dobijaju obaveštenje.',
     );
   });
 
@@ -204,7 +204,14 @@ describe("add_tasks", () => {
     expect(tasks[0].row).not.toHaveProperty("scope");
     expect(tasks[0].row.list_id).toBe(SHOPPING.id);
     expect(
-      addTasksResult({ list: SHOPPING, tasks, assigneesSaved: true, today: TODAY, appUrl: APP }),
+      addTasksResult({
+        list: SHOPPING,
+        tasks,
+        assigneesSaved: true,
+        callerId: NIKOLA.id,
+        today: TODAY,
+        appUrl: APP,
+      }),
     ).toEqual({
       done: 'Dodato u listu „Kupovina": Mleko; Jaja.',
       fix_in_app: `${APP}/tasks/${SHOPPING.id}`,
@@ -223,7 +230,14 @@ describe("add_tasks", () => {
     expect(tasks[0]).toMatchObject({ scope: "personal", assignees: [NIKOLA] });
     expect(tasks[0].row.scope).toBe("personal");
     expect(
-      addTasksResult({ list: null, tasks, assigneesSaved: true, today: TODAY, appUrl: APP }),
+      addTasksResult({
+        list: null,
+        tasks,
+        assigneesSaved: true,
+        callerId: NIKOLA.id,
+        today: TODAY,
+        appUrl: APP,
+      }),
     ).toEqual({
       done: "Dodato u Inbox: Platiti račun za struju (rok: ponedeljak 21. decembra) [Nikola]. Vidiš ga samo ti.",
       fix_in_app: `${APP}/tasks/inbox`,
@@ -241,13 +255,20 @@ describe("add_tasks", () => {
     });
     expect(tasks[0]).toMatchObject({ scope: "family", assignees: [JELENA] });
     expect(
-      addTasksResult({ list: null, tasks, assigneesSaved: true, today: TODAY, appUrl: APP }).done,
+      addTasksResult({
+        list: null,
+        tasks,
+        assigneesSaved: true,
+        callerId: NIKOLA.id,
+        today: TODAY,
+        appUrl: APP,
+      }).done,
     ).toBe(
-      "Dodato u Inbox: Zakazati servis bojlera (rok: petak 25. decembra) [Jelena]. Vidi ga cela porodica. Ostali članovi dobijaju obaveštenje.",
+      "Dodato u Inbox: Zakazati servis bojlera (rok: petak 25. decembra) [Jelena]. Vidi ga cela porodica. Obaveštenje dobija Jelena.",
     );
   });
 
-  it("says which tasks push, and what was not saved", () => {
+  it("says who gets the push, and what was not saved", () => {
     const tasks = prepareAddTasks({
       items: [
         { title: "Ja", due_date: "2026-12-21", due_time: "9:30" },
@@ -261,9 +282,49 @@ describe("add_tasks", () => {
     });
     expect(tasks[0].row.due_time).toBe("09:30");
     expect(
-      addTasksResult({ list: null, tasks, assigneesSaved: false, today: TODAY, appUrl: APP }).done,
+      addTasksResult({
+        list: null,
+        tasks,
+        assigneesSaved: false,
+        callerId: NIKOLA.id,
+        today: TODAY,
+        appUrl: APP,
+      }).done,
     ).toBe(
-      "Dodato u Inbox: Ja (rok: ponedeljak 21. decembra u 09:30); Svi (rok: utorak 22. decembra); Bez roka. Oni dodeljeni samo tebi su privatni. Osobe (Nikola, Luca) nisu dodeljene: dodeli ih u aplikaciji. Za one sa rokom ostali članovi dobijaju obaveštenje.",
+      "Dodato u Inbox: Ja (rok: ponedeljak 21. decembra u 09:30); Svi (rok: utorak 22. decembra); Bez roka. Zadaci dodeljeni samo tebi su privatni. Osobe (Nikola, Luca) nisu dodeljene: dodeli ih u aplikaciji. Ostali članovi dobijaju obaveštenje.",
+    );
+  });
+
+  it("names who gets the push: the assignees with a due date, never the caller", () => {
+    const plan = (items: { title: string; due_date?: string; assignees?: string[] }[]) =>
+      prepareAddTasks({
+        items,
+        list: SHOPPING,
+        callerId: NIKOLA.id,
+        members: MEMBERS,
+        maxSortOrder: 0,
+      });
+    const done = (items: Parameters<typeof plan>[0]) =>
+      addTasksResult({
+        list: SHOPPING,
+        tasks: plan(items),
+        assigneesSaved: true,
+        callerId: NIKOLA.id,
+        today: TODAY,
+        appUrl: APP,
+      }).done;
+    expect(
+      done([
+        { title: "Kupiti kartu", due_date: "2026-12-22", assignees: ["Luca", "Nikola"] },
+        { title: "Kupiti cveće", due_date: "2026-12-23", assignees: ["Bianca"] },
+        { title: "Kupiti hleb", assignees: ["Jelena"] },
+      ]),
+    ).toContain(". Obaveštenje dobijaju Luca i Bianca.");
+    expect(done([{ title: "Kupiti kartu", due_date: "2026-12-22", assignees: ["Nikola"] }])).toBe(
+      'Dodato u listu „Kupovina": Kupiti kartu (rok: utorak 22. decembra) [Nikola].',
+    );
+    expect(done([{ title: "Kupiti kartu", due_date: "2026-12-22" }])).toContain(
+      "Ostali članovi dobijaju obaveštenje.",
     );
   });
 

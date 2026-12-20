@@ -1123,13 +1123,14 @@ Rules for every write:
   of `replaceEventParticipants` and `replaceTaskAssignees`: on a new row it
   matches nothing, and DELETE is denied anyway. If the second insert fails, the
   first stays. The result is then not an error, so the AI app does not add it
-  again: its `done` says what was saved and what was not, for example "Događaj
-  je dodat, ali bez učesnika.".
+  again: its `done` says what was saved and what was not, for example
+  "Učesnici (Luca, Bianca) nisu sačuvani: dodaj ih u aplikaciji.".
 - Every result returns `done`, one Serbian sentence the AI app relays: what was
   written, the weekday and date in words, times, people, the reason, what only
-  the app can undo, who sees a task, and "Ostali članovi dobijaju
-  obaveštenje." when the write pushes to the other members (a new event, a
-  family task with a due date). Then `fix_in_app`, the link where the member
+  the app can undo, who sees a task, and who gets a push: "Ostali članovi
+  dobijaju obaveštenje." for a new event or a family task with a due date and
+  no assignee, "Obaveštenje dobija Jelena." for one with assignees (never the
+  caller). Then `fix_in_app`, the link where the member
   fixes or deletes it, and the id of what was written (the AI app uses an
   `event_id` from an add to move that event in the next turn).
 - A refusal the member must hear is a Serbian `isError` that ends with "Ništa
@@ -1317,7 +1318,7 @@ Examples from the ticket 09 prototype, the shape and wording to match:
   fix_in_app: https://pajcho.github.io/family-assistant-react/tasks/inbox
   count: 1
 - add_tasks, Inbox, for someone else:
-  done: Dodato u Inbox: Zakazati servis bojlera (rok: petak 25. decembra) [Jelena]. Vidi ga cela porodica. Ostali članovi dobijaju obaveštenje.
+  done: Dodato u Inbox: Zakazati servis bojlera (rok: petak 25. decembra) [Jelena]. Vidi ga cela porodica. Obaveštenje dobija Jelena.
   fix_in_app: https://pajcho.github.io/family-assistant-react/tasks/inbox
   count: 1
 - add_expense:

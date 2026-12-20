@@ -70,7 +70,10 @@ const MONTHS = [
   "decembra",
 ];
 
-/** Said when a write pushes to the other members: a new event, a family task with a due date. */
+/**
+ * Said when a write pushes to every other member: a new event, or a family
+ * task with a due date and no assignee.
+ */
 export const PUSHED = " Ostali članovi dobijaju obaveštenje.";
 
 /**
@@ -287,7 +290,7 @@ export function addEventResult(input: {
       ? ""
       : input.participantsSaved
         ? ` Učesnici: ${names}.`
-        : ` Događaj je dodat, ali bez učesnika (${names}): dodaj ih u aplikaciji.`;
+        : ` Učesnici (${names}) nisu sačuvani: dodaj ih u aplikaciji.`;
   const past = eventLastDay(event) < today ? " Pažnja: datum je u prošlosti." : "";
   return {
     done: `Dodat događaj „${event.name}", ${eventWhen(event, today)}.${who}${past}${PUSHED}`,
@@ -414,6 +417,8 @@ export function addTasksResult(input: {
   tasks: PlannedTask[];
   /** False when the tasks landed but their assignees did not. */
   assigneesSaved: boolean;
+  /** The member who asked: their own tasks never push to them. */
+  callerId: string;
   today: string;
   appUrl: string;
 }) {
@@ -438,21 +443,27 @@ export function addTasksResult(input: {
     : personal === tasks.length
       ? ` Vidiš ${it} samo ti.`
       : personal > 0
-        ? " Oni dodeljeni samo tebi su privatni."
+        ? " Zadaci dodeljeni samo tebi su privatni."
         : ` Vidi ${it} cela porodica.`;
   const assigned = uniqueById(tasks.flatMap((t) => t.assignees)).map((a) => a.name);
   const unsaved =
     !assigneesSaved && assigned.length > 0
       ? ` Osobe (${assigned.join(", ")}) nisu dodeljene: dodeli ih u aplikaciji.`
       : "";
-  // `notify_on_task_create` fires for a family task with a due date only.
-  const pushed = tasks.filter((t) => t.scope === "family" && t.row.due_date).length;
-  const push =
-    pushed === 0
-      ? ""
-      : pushed === tasks.length
-        ? PUSHED
-        : " Za one sa rokom ostali članovi dobijaju obaveštenje.";
+  // Who the push reaches (`notify_on_task_create`, then notify-outbox): a
+  // family task with a due date goes to its assignees, or to every other
+  // member when it has none, and never to the caller. Assignees that did not
+  // save leave the task with none.
+  const pushing = tasks.filter((t) => t.scope === "family" && t.row.due_date);
+  const toEveryone = pushing.some((t) => !assigneesSaved || t.assignees.length === 0);
+  const named = uniqueById(pushing.flatMap((t) => t.assignees))
+    .filter((a) => a.id !== input.callerId)
+    .map((a) => a.name);
+  const push = toEveryone
+    ? PUSHED
+    : named.length > 0
+      ? ` Obaveštenje ${named.length === 1 ? "dobija" : "dobijaju"} ${srList(named)}.`
+      : "";
 
   return {
     done: `Dodato ${where}: ${tasks.map(describe).join("; ")}.${privacy}${unsaved}${push}`,
