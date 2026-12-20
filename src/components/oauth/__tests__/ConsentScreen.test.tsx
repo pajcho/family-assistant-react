@@ -142,7 +142,7 @@ describe("ConsentScreen - the request", () => {
     expect(screen.getByText(/traži pristup kao/)).toHaveTextContent(
       "Claude (claude.ai) traži pristup kao Nikola.",
     );
-    expect(screen.getByText(/Ništa ne može da menja/)).toBeInTheDocument();
+    expect(screen.getByText(/Nikad ne može ništa da obriše/)).toBeInTheDocument();
   });
 
   it("follows an earlier approval to an allowed address", async () => {
