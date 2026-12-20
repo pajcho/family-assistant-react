@@ -9,7 +9,8 @@
 // verified the caller's JWT before we were invoked. We take the caller's id from
 // the JWT `sub`, load their profile with the service role and require `is_admin`
 // AND that the target shares the caller's `family_id` - exactly the check
-// manage-family-login does. The body can never reach another family.
+// manage-family-login does. The body can never reach another family. A
+// connected app's token is refused with 403 before the profile is loaded.
 //
 // The synthetic auth user this creates is the whole security model (see
 // src/types/kid.ts): a generated `@porodica.local` address nobody ever sees, NO

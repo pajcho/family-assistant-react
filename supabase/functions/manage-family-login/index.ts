@@ -9,7 +9,8 @@
 // platform verifies the signature first - default verify_jwt = true). We then
 // load the caller's profile with the service role and require `is_admin` AND
 // that the target member shares the caller's `family_id`. The body can't be
-// used to act on another family or to self-elevate.
+// used to act on another family or to self-elevate. A connected app's token is
+// refused with 403 before the profile is loaded.
 //
 // create:  admin.createUser → then RE-KEY the member's `profiles.id` to the
 //          new auth user's id so all their history (activities / timetable /

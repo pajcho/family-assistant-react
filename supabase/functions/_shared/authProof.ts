@@ -85,11 +85,11 @@ export function isKidToken(claims: AccessTokenClaims | null): boolean {
 }
 
 /**
- * Is this a connected app's token (an AI client the user let in through the
- * Supabase OAuth server)? It is an ordinary user token, `role: authenticated`
- * and the member's own `sub`, so only its `client_id` tells it apart. The
- * database applies the same test in `public.is_oauth_client()`
- * (20261219220818_ai_token_guards.sql).
+ * Is this a connected app's token (CONTEXT.md: an AI app a member connected
+ * through the Supabase OAuth server)? It is an ordinary user token,
+ * `role: authenticated` and the member's own `sub`, so only its `client_id`
+ * tells it apart. The database applies the same test in
+ * `public.is_oauth_client()` (20261219220818_ai_token_guards.sql).
  */
 export function isOAuthClientToken(claims: AccessTokenClaims | null): boolean {
   return typeof claims?.client_id === "string" && claims.client_id !== "";
