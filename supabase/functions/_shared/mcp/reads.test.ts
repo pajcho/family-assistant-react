@@ -10,6 +10,7 @@ import {
   familyAnswer,
   paymentsAnswer,
   type PaymentRow,
+  searchAnswer,
   tasksAnswer,
   type TaskRow,
 } from "./reads.ts";
@@ -176,7 +177,12 @@ describe("get_agenda", () => {
         person: "Luka",
         person_id: "luka",
         time: "17:00-18:00",
-        change: { cancelled: true, note: "Bolestan" },
+        // Not the day's link: the Kalendar leaves a cancelled termin out.
+        change: {
+          cancelled: true,
+          note: "Bolestan",
+          link: "https://app.example/family/activities?day=2026-12-21",
+        },
       },
       {
         activity: "Hor",
@@ -229,6 +235,35 @@ describe("get_agenda", () => {
       event_id: "e1",
       first_day: "2026-12-21",
       last_day: "2026-12-23",
+    });
+  });
+
+  it("links a cancelled event to the events list, which still shows it", () => {
+    const answer = agendaAnswer(
+      agendaInput({
+        events: [
+          {
+            id: "e1",
+            name: "Ručak kod bake",
+            date: "2026-12-21",
+            end_date: null,
+            start_time: "12:00:00",
+            end_time: "14:00:00",
+            canceled_at: "2026-12-20T08:00:00Z",
+            cancel_reason: "Bolesni smo",
+            reschedule_reason: null,
+          },
+        ],
+      }),
+    );
+    expect(day(answer, "2026-12-21")).toMatchObject({
+      link: "https://app.example/family/calendar?day=2026-12-21",
+      events: [
+        {
+          event_id: "e1",
+          cancelled: { reason: "Bolesni smo", link: "https://app.example/family/events" },
+        },
+      ],
     });
   });
 
@@ -325,6 +360,53 @@ it("puts a Feb 29 birthday on Feb 28 in other years, as the app does", () => {
   expect(birthdayFallsOn("2016-02-29", "2027-02-28")).toBe(true);
   expect(birthdayFallsOn("2016-02-29", "2028-02-28")).toBe(false);
   expect(birthdayFallsOn("2016-02-29", "2028-02-29")).toBe(true);
+});
+
+describe("search", () => {
+  it("links a cancelled event to the events list and the others to their day", () => {
+    const answer = searchAnswer({
+      appUrl: APP,
+      callerId: "nikola",
+      query: "sastanak",
+      events: [
+        {
+          id: "e1",
+          name: "Roditeljski sastanak",
+          date: "2026-12-23",
+          end_date: null,
+          canceled_at: null,
+        },
+        {
+          id: "e2",
+          name: "Sastanak kod direktora",
+          date: "2026-12-28",
+          end_date: null,
+          canceled_at: "2026-12-20T08:00:00Z",
+        },
+      ],
+      activities: [],
+      lists: [],
+      tasks: [],
+      payments: [],
+      birthdays: [],
+      external: [],
+    });
+    expect(answer.events).toEqual([
+      {
+        event_id: "e1",
+        title: "Roditeljski sastanak",
+        date: "2026-12-23",
+        link: "https://app.example/family/calendar?day=2026-12-23",
+      },
+      {
+        event_id: "e2",
+        title: "Sastanak kod direktora",
+        date: "2026-12-28",
+        cancelled: true,
+        link: "https://app.example/family/events",
+      },
+    ]);
+  });
 });
 
 describe("get_family", () => {

@@ -450,7 +450,8 @@ Logic in the client that the server mirrors:
   (`/calendar?day=YYYY-MM-DD`), a list (`/tasks/<listId>`), the tasks with no
   list (`/tasks/inbox`) and a money tab (`/money?tab=expenses`,
   `/money?tab=payments`). The Kalendar leaves cancelled events and termins
-  out, so a cancel links to the page that still shows one: the events list
+  out, so a cancel, and a cancelled event or termin that `get_agenda` or
+  `search` shows, links to the page that still shows it: the events list
   (`/events`, struck through, with "Vrati događaj") and the Aktivnosti week
   that holds a date (`/activities?day=YYYY-MM-DD`, a ghost that opens "Vrati u
   redovan termin"). The browser checks of PR 3 found this; the first draft
@@ -977,10 +978,11 @@ What each read returns, and how to build it:
   section 10).
 - **`get_agenda`**: at most 31 days, else an English error. It leads with
   `today`. Per day: `link` (`/calendar?day=`); events (`event_id`, title, first
-  and last day, times, participants, `cancelled` with its reason,
-  `reschedule_reason`); termins per person (activity and its id,
-  `schedule_id`, person and id, original date and times, and `change`: none,
-  cancelled with its note, or moved with the new date, times and note);
+  and last day, times, participants, `cancelled` with its reason and the
+  events list link, `reschedule_reason`); termins per person (activity and its
+  id, `schedule_id`, person and id, original date and times, and `change`:
+  none, cancelled with its note and the Aktivnosti week link, or moved with
+  the new date, times and note);
   mirrored Google events (title, times, location, marked as coming from Google,
   never the description: whoever sends an invite writes it); tasks due (one-time
   and recurring, with list and assignees); payments due; birthdays. With
@@ -991,7 +993,8 @@ What each read returns, and how to build it:
   both. `send-due-pushes/plan.test.ts` must stay green without edits.
 - **`search`**: what `useGlobalSearch` does, `ilike` on titles of activities,
   events, payments, birthdays, lists and tasks, and mirrored Google events by
-  title only; 5 hits per kind; no expenses.
+  title only; 5 hits per kind; no expenses. An event links to its day, a
+  cancelled one to the events list.
 - **`list_tasks`**: open tasks per list and in the Inbox (no list): title, due
   date and time, assignees, department, repeat. RLS already hides what the
   member cannot see in the app.
