@@ -15,6 +15,7 @@ import {
   findTermin,
   moveEventResult,
   moveTerminResult,
+  type OverrideValues,
   parseMoveTo,
   planCancelEvent,
   planCancelTermin,
@@ -702,7 +703,9 @@ describe("cancel_termin and move_termin", () => {
 
   it("moves over a cancel and names the change it replaced, as in the plan", () => {
     const to = parseMoveTo({ new_date: "2026-12-21", new_start_time: "17:00" }, "");
-    const values = planMoveTermin(rule(), terminDate, to, undefined);
+    // The cancel's note is no reason for the move, and it has no times to keep.
+    const cancel = planCancelTermin("Pomeren zbog slave, novi termin još nije poznat.");
+    const values = planMoveTermin(rule(), terminDate, to, undefined, cancel);
     expect(values).toEqual({
       action: "reschedule",
       override_start_time: "17:00",
@@ -722,6 +725,70 @@ describe("cancel_termin and move_termin", () => {
       "Pomeren termin: Hor - Luca, nedelja 20. decembra 10:00-11:30, sada je ponedeljak 21. decembra 17:00-18:30. (zamenjena ranija izmena: otkazano)",
     );
     expect(result.fix_in_app).toBe(`${APP}/calendar?day=2026-12-21`);
+  });
+
+  describe("over an earlier move", () => {
+    // The termin as the app or an earlier call left it: Monday 17:00-19:00,
+    // longer than its usual 90 minutes. Times come back from the database as HH:MM:SS.
+    const earlier: OverrideValues = {
+      action: "reschedule",
+      override_start_time: "17:00:00",
+      override_end_time: "19:00:00",
+      override_date: "2026-12-21",
+      note: "zbog slave",
+    };
+
+    it("keeps the moved day, the move's length and its note for a new time", () => {
+      const to = parseMoveTo({ new_start_time: "18:00" }, "");
+      const values = planMoveTermin(rule(), terminDate, to, undefined, earlier);
+      expect(values).toEqual({
+        action: "reschedule",
+        override_start_time: "18:00",
+        override_end_time: "20:00",
+        override_date: "2026-12-21",
+        note: "zbog slave",
+      });
+      expect(
+        moveTerminResult({
+          setup: setup(),
+          rule: rule(),
+          date: terminDate,
+          values,
+          replaced: "reschedule",
+          appUrl: APP,
+        }).done,
+      ).toBe(
+        "Pomeren termin: Hor - Luca, nedelja 20. decembra 10:00-11:30, sada je ponedeljak 21. decembra 18:00-20:00. Razlog: zbog slave. (zamenjena ranija izmena: pomereno)",
+      );
+    });
+
+    it("keeps the moved times for a new day", () => {
+      const to = parseMoveTo({ new_date: "2026-12-22" }, "");
+      expect(planMoveTermin(rule(), terminDate, to, undefined, earlier)).toEqual({
+        action: "reschedule",
+        override_start_time: "17:00",
+        override_end_time: "19:00",
+        override_date: "2026-12-22",
+        note: "zbog slave",
+      });
+    });
+
+    it("takes a new reason over the old note", () => {
+      const to = parseMoveTo({ new_start_time: "18:00" }, "");
+      expect(planMoveTermin(rule(), terminDate, to, "trener kasni", earlier).note).toBe(
+        "trener kasni",
+      );
+    });
+
+    it("still leaves putting it back to the usual time to the app", () => {
+      const to = parseMoveTo(
+        { new_date: terminDate, new_start_time: "10:00", new_end_time: "11:30" },
+        "",
+      );
+      expect(() => planMoveTermin(rule(), terminDate, to, undefined, earlier)).toThrow(
+        "That is the termin's usual date and time, so there is nothing to move.",
+      );
+    });
   });
 
   it("writes both times always, and a date only when the day changes", () => {
