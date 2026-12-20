@@ -847,23 +847,30 @@ export function planCancelTermin(reason: string | undefined): OverrideValues {
 }
 
 /**
- * What move_termin upserts, as "Pomeri" does: both times always (what is not
- * given comes from the termin, a new start keeps its length), and a date only
- * when the day changes.
+ * What move_termin upserts, as "Pomeri" does: both times always, and a date
+ * only when the day is not the usual one. What the call leaves out comes from
+ * the termin as it is now, where the app's form starts: an earlier move
+ * (`current`) keeps its day, times and note, anything else the usual slot. A
+ * new start keeps the length.
  */
 export function planMoveTermin(
   rule: ScheduleRuleRow,
   date: string,
   to: MoveTo,
   reason: string | undefined,
+  current: OverrideValues | null = null,
 ): OverrideValues {
   const usualStart = hhmm(rule.start_time) as string;
   const usualEnd = hhmm(rule.end_time) as string;
-  const newDate = to.date ?? date;
-  const start = to.start ?? usualStart;
-  let end = to.end ?? usualEnd;
+  // A cancel has no day, times or reason for the move to keep.
+  const moved = current?.action === "reschedule" ? current : null;
+  const nowStart = hhmm(moved?.override_start_time) ?? usualStart;
+  const nowEnd = hhmm(moved?.override_end_time) ?? usualEnd;
+  const newDate = to.date ?? moved?.override_date ?? date;
+  const start = to.start ?? nowStart;
+  let end = to.end ?? nowEnd;
   if (to.start && !to.end) {
-    const length = minutesOf(usualEnd) - minutesOf(usualStart);
+    const length = minutesOf(nowEnd) - minutesOf(nowStart);
     const endMinutes = minutesOf(start) + length;
     if (endMinutes > 23 * 60 + 59) {
       throw new ToolError(
@@ -885,7 +892,7 @@ export function planMoveTermin(
     override_start_time: start,
     override_end_time: end,
     override_date: newDate !== date ? newDate : null,
-    note: cleanText(reason),
+    note: reason === undefined ? (moved?.note ?? null) : cleanText(reason),
   };
 }
 

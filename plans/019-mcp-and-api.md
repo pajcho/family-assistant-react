@@ -1266,12 +1266,15 @@ What each write does on the server:
   - Then UPSERT `activity_overrides` on `(schedule_id, date, person_id)` as
     `useUpsertActivityOverride` does. Cancel: `action: 'cancel'`, `note` from
     `reason`. Move: `action: 'reschedule'`, `override_start_time` and
-    `override_end_time` always (missing ones filled from the termin, a new start
-    keeps the length, the end after the start), `override_date` only when the
-    day changes, `note` from `reason`. A move needs a new date or time, else an
-    English error.
+    `override_end_time` always (missing ones filled from the termin as it is
+    now, a new start keeps the length, the end after the start),
+    `override_date` only when the day is not the usual one, `note` from
+    `reason`. A move needs a new date or time, else an English error.
   - A second call on the same termin updates its row (a cancel becomes a move,
-    a new time, a new note), and `done` names the change it replaced.
+    a new time, a new note), and `done` names the change it replaced. Like the
+    app's "Pomeri" form, a move over an earlier move starts from it: what the
+    call leaves out keeps the moved day, times and note. A move over a cancel
+    starts from the usual slot, and the cancel's note does not carry over.
   - No push.
 
 ### 7.4 Write results

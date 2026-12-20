@@ -110,6 +110,7 @@ import {
   moveTerminResult,
   namedMembers,
   noSuchEvent,
+  type OverrideValues,
   parseMoveTo,
   planCancelEvent,
   planCancelTermin,
@@ -1338,18 +1339,21 @@ async function changeTermin(
   };
   const rule = findTermin(setup, args);
   const date = args.date;
-  const values = to ? planMoveTermin(rule, date, to, args.reason) : planCancelTermin(args.reason);
-
+  // The termin's change, if it has one: a move starts from it, and `done`
+  // names what this call replaced.
   const existing = row(
     await db
       .from("activity_overrides")
-      .select("action")
+      .select("action, override_start_time, override_end_time, override_date, note")
       .eq("family_id", familyId)
       .eq("schedule_id", rule.id)
       .eq("date", date)
       .eq("person_id", person.id)
       .maybeSingle(),
-  ) as { action: "cancel" | "reschedule" } | null;
+  ) as OverrideValues | null;
+  const values = to
+    ? planMoveTermin(rule, date, to, args.reason, existing)
+    : planCancelTermin(args.reason);
   insertedId(
     await db
       .from("activity_overrides")
