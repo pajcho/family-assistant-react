@@ -7,7 +7,8 @@
 -- and no migration turns it on.
 --
 -- Nothing else is needed:
---   - UPDATE on `families` is admin-only already ("Admins can update family").
+--   - UPDATE on `families` is admin-only already ("Admins can update own
+--     family").
 --   - 20261219220818_ai_token_guards.sql keeps a connected app's token from
 --     writing `families` at all.
 --   - `families` is on the realtime broadcast, so Settings shows a change live.
