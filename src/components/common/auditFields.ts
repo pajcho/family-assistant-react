@@ -168,6 +168,7 @@ export const AUDIT_FIELDS: Record<string, Record<string, AuditFieldSpec>> = {
     end_time: f("Završava", time),
     canceled_at: f("Otkazano", timestampFlag),
     cancel_reason: f("Razlog otkazivanja", text),
+    reschedule_reason: f("Razlog pomeranja", text),
     remind_minutes_before: f("Podsetnik", reminder("minutes")),
   },
   expenses: {

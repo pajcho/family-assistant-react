@@ -8,6 +8,7 @@ import { useExpenseCategories } from "@/hooks/useExpenseCategories";
 import { useFamilyMembers } from "@/hooks/useFamilyMembers";
 import { useListsWithTasks } from "@/hooks/useTasks";
 import type { AuditLogEntry } from "@/types/database";
+import { VIA_CONNECTED_APP } from "@/utils/connectedAppMark";
 import { formatDate, formatDateTime } from "@/utils/date";
 import { getDisplayName } from "@/utils/identity";
 
@@ -145,9 +146,14 @@ export function AuditTimeline({ entityType, entityId }: AuditTimelineProps) {
                     {/* Name and time as a byline, never "Marija je promenila":
                         Serbian past participles are gendered and the app does
                         not know a member's gender. What changed goes below, as
-                        noun phrases that need no agreement. */}
+                        noun phrases that need no agreement. A change a
+                        connected app (AI app) made says so after the name,
+                        with no app name: those are self-declared. */}
                     <p className="text-[13px]">
                       <span className="font-semibold">{name}</span>
+                      {entry.via_client_id ? (
+                        <span className="text-muted-foreground"> · {VIA_CONNECTED_APP}</span>
+                      ) : null}
                       <span className="text-muted-foreground"> · {timeOf(entry.created_at)}</span>
                     </p>
 
