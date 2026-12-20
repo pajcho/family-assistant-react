@@ -73,17 +73,10 @@
 -- "Users can update own profile" reads the caller's own row through definer
 -- helpers now (section 5), with the same result for everyone.
 --
--- THE RULE FOR TOMORROW (also in AGENTS.md):
---   - every new table in `public` gets RLS and the four "Connected apps"
---     policies (supabase/tests/connected_apps_catalog.sql and
---     supabase/tests/connected_apps_verification.sql fail without them);
---   - a policy that needs a value from its own table gets it from a SECURITY
---     DEFINER helper: a sub-select on its own table fails (section 5);
---   - a new table that holds a secret also gets "Connected apps: no reads";
---   - a new SECURITY DEFINER function that writes refuses
---     `public.is_oauth_client()`, unless the maintainer allowlists it;
---   - a new view is `security_invoker`, or filters out
---     `public.is_oauth_client()` itself.
+-- THE RULE FOR TOMORROW. Every later migration that adds a table, policy, view
+-- or SECURITY DEFINER function keeps connected apps out the way this one does.
+-- The rule itself is in AGENTS.md, not here: an applied migration never
+-- changes, and the rule will.
 
 -- ---------------------------------------------------------------------------
 -- 1. Is this a connected app's token?

@@ -458,7 +458,8 @@ exist.
 Create it with `supabase migration new ai_token_guards` (never invent the
 filename). House style: a long English header comment, like
 `20260809110000_profiles_self_update_guard.sql`, that explains why an AI token
-gets nothing on its own, why the header exists, and the rule in item 8.
+gets nothing on its own, why the header exists, and where the rule in item 8
+lives.
 
 1. **`public.is_oauth_client()`:** `LANGUAGE sql STABLE`, SECURITY INVOKER,
    `SET search_path = ''`, body
@@ -564,14 +565,16 @@ gets nothing on its own, why the header exists, and the rule in item 8.
      (pg_cron runs it as `postgres`, so the job keeps working). Check the same
      for every function in the section 4 inventory and list the results in the
      PR description.
-8. **The rule for tomorrow** (in the header comment and in AGENTS.md, 5.3):
-   every new table in `public` gets RLS and the four policies (the verification
-   script and the catalog query fail without them); a new table that holds a
-   secret joins the deny list; a policy that needs a value from its own table
-   gets it from a SECURITY DEFINER helper, never from a sub-select on that table
-   (item 4); a new SECURITY DEFINER function that writes refuses
-   `public.is_oauth_client()` unless the maintainer allowlists it; a new view is
-   `security_invoker`, or filters out `public.is_oauth_client()`.
+8. **The rule for tomorrow** (in AGENTS.md, 5.3; the header comment only
+   points there, since an applied migration never changes): every new table in
+   `public` gets RLS and the four policies (the verification script and the
+   catalog query fail without them); a new table that holds a secret joins the
+   deny list; a policy that needs a value from its own table gets it from a
+   SECURITY DEFINER helper, never from a sub-select on that table (item 4);
+   every new SECURITY DEFINER function `authenticated` can run refuses
+   `public.is_oauth_client()`, unless the maintainer reviews it and adds it to
+   the catalog query's reviewed list; a new view is `security_invoker`, or
+   filters out `public.is_oauth_client()`.
 
 What this changes:
 
