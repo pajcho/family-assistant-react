@@ -1468,7 +1468,15 @@ before):
    (the ticket 10 stub deployed with `--use-api`). A POST with no token answers 401 with a
    `WWW-Authenticate` that names the resource metadata, and the metadata names
    the prod Auth issuer (11.3's two `curl` checks, on the prod URL).
-6. Merge PR 2, then PR 3 after a rebase on `main` and green CI. Confirm the live
+6. Deploy `send-due-pushes` from PR 3's branch the same way. PR 2 moves its
+   termin rules into `_shared/agenda.ts` and counts an every-N-weeks termin
+   from the week its activity was created in, in the family's time zone, as
+   the app does; the digest and the termin reminders read them. Its
+   invocations keep answering 200 once a minute (the `minute-tick` cron), with
+   no error in its logs, and the next digest and termin reminders arrive as
+   before. Any change: roll it back as 9.5 says, and STOP. The rehearsal only
+   deploys it: the test project has no Vault rows for the cron.
+7. Merge PR 2, then PR 3 after a rebase on `main` and green CI. Confirm the live
    bundle the house way (a string only the new code has, traced through the
    chunk graph; `gh workflow run deploy.yml --ref main` as `pajcho` if Pages
    flakes). Settings > Povezane aplikacije shows the switch off and an empty
@@ -1477,20 +1485,20 @@ before):
 
 Go-live:
 
-7. Authentication > OAuth Server: on, authorization path `/oauth/consent`,
+8. Authentication > OAuth Server: on, authorization path `/oauth/consent`,
    dynamic registration on.
-8. Start one flow from Claude Code with the prod URL. The browser must land on
+9. Start one flow from Claude Code with the prod URL. The browser must land on
    `https://pajcho.github.io/family-assistant-react/oauth/consent?authorization_id=...`.
    If the base path is dropped: OAuth Server off, STOP. With the family switch
    still off, the page refuses and says a family admin turns connected apps on,
    which is a check too.
-9. Turn the switch on for the owner's family.
-10. Connect Claude Code, ChatGPT, and the Claude app if the rehearsal passed
+10. Turn the switch on for the owner's family.
+11. Connect Claude Code, ChatGPT, and the Claude app if the rehearsal passed
     it, and run the prod smoke (11.5).
-11. Tell the partner, who connects from the README.
-12. Watch for a few days: the `mcp` logs (errors, userinfo time) and the Nano
+12. Tell the partner, who connects from the README.
+13. Watch for a few days: the `mcp` logs (errors, userinfo time) and the Nano
     instance's CPU and disk IO in the dashboard.
-13. Clean up: delete the test project and restore `score-tracker` if wanted;
+14. Clean up: delete the test project and restore `score-tracker` if wanted;
     remove the test connections from ChatGPT, Claude and Codex.
 
 ### 9.5 Rollback ladder (any time after go-live, smallest step first)
@@ -1504,6 +1512,9 @@ Go-live:
   itself is untouched. When it goes back on, an AI app that tried to refresh in
   between needs a reconnect (Disconnect, then Connect in ChatGPT; `/mcp` in
   Claude Code).
+- **The digest or termin reminders:** redeploy `send-due-pushes` as it was
+  before PR 2 (`main` before the merge, then the commit before PR 2's squash
+  commit) with the `git archive` recipe in 9.2. AI apps are not touched.
 - Migrations stay: without a writing `mcp` they do nothing. A new migration
   undoes one only if the migration itself is the problem.
 
@@ -1807,7 +1818,7 @@ The owner connects Claude Code, the Claude app (web) and ChatGPT (web):
   chatgpt.com/plugins, and ask ChatGPT about the change. The result sets the
   README line for releases that change tools (6.7).
 
-### 11.5 Prod smoke (owner, 9.4 step 10)
+### 11.5 Prod smoke (owner, 9.4 step 11)
 
 - `get_family`; last month's expense total equals the app's.
 - Every write once, then the test records fixed or deleted in the app. The
