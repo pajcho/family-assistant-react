@@ -132,20 +132,29 @@ display the forbidden characters in order to explain what they are.
   keeps connected apps (`CONTEXT.md`) out, the way
   `supabase/migrations/20261219220818_ai_token_guards.sql` does:
   - A new table in `public` gets RLS plus the four restrictive "Connected
-    apps" policies, and a table that holds a secret also gets "Connected apps:
-    no reads".
+    apps" policies. A table that holds a secret also gets "Connected apps: no
+    reads", and its name goes into both test deny lists: the `deny_list` CTE
+    in `supabase/tests/connected_apps_catalog.sql` and `pg_temp.deny_list()`
+    in `supabase/tests/connected_apps_verification.sql`.
   - A policy that needs a value from its own table gets it from a definer
-    helper such as `public.auth_user_family_id()`. A sub-select on its own
-    table fails with "infinite recursion detected in policy" once the
-    "Connected apps" policies are on that table.
+    helper such as `public.auth_user_family_id()`. Once the "Connected apps"
+    policies are on a table, a sub-select that reaches that table again fails
+    with "infinite recursion detected in policy", whether it sits in a policy
+    on that table or comes back to it through another table's policy. The
+    catalog query spots only the first case; only the verification script,
+    run locally, catches the second, through its write sweep and INSERT plans.
   - A definer function `authenticated` can run raises first thing when
     `public.is_oauth_client()` is true, or the maintainer reviews it and adds
-    it to the list in `supabase/tests/connected_apps_catalog.sql`.
+    it to the reviewed list in `supabase/tests/connected_apps_catalog.sql`.
+    Either way its name goes on the exact list in section 8 of
+    `supabase/tests/connected_apps_verification.sql`: that check fails on
+    every new definer function, even one that refuses connected apps.
   - A view is `security_invoker`, or filters out `public.is_oauth_client()`
     itself.
 
-  `supabase/tests/connected_apps_catalog.sql` returns no rows when every guard
-  is in place.
+  Done when `supabase/tests/connected_apps_catalog.sql` returns no rows and
+  `supabase/tests/connected_apps_verification.sql`, run against a local
+  database, ends with "All checks passed.".
 
 ## Agent skills
 
