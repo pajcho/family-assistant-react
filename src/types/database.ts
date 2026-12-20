@@ -5,6 +5,9 @@ export interface Family {
    *  DB CHECK `families_rsd_always_enabled`). Disabling one never touches
    *  existing rows, it only narrows the choice for NEW entries. */
   enabled_currencies: string[];
+  /** Whether members may use connected AI apps (plan 019). Off by default; a
+   *  family admin turns it on in Settings > Povezane aplikacije. */
+  connected_apps_enabled: boolean;
   created_at: string;
   updated_at: string;
 }

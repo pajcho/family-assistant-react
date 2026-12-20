@@ -11,6 +11,7 @@ import {
   DevicePhoneMobileIcon,
   GlobeAltIcon,
   PencilSquareIcon,
+  SparklesIcon,
   Squares2X2Icon,
   UserGroupIcon,
 } from "@heroicons/react/24/outline";
@@ -21,6 +22,7 @@ import { CalendarTab } from "@/components/calendar/CalendarTab";
 import { CurrenciesCard } from "@/components/family/CurrenciesCard";
 import { FamilyTab } from "@/components/family/FamilyTab";
 import { AccentRow, MemberAvatarStyleRow, ThemeRow } from "@/components/settings/AppearanceSection";
+import { ConnectedAppsSection } from "@/components/settings/ConnectedAppsSection";
 import { NotificationsSection } from "@/components/settings/NotificationsSection";
 import { ProfileSection } from "@/components/settings/ProfileSection";
 import {
@@ -33,6 +35,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useFamilyMembers } from "@/hooks/useFamilyMembers";
 import { useGoogleCalendar } from "@/hooks/useGoogleCalendar";
+import { useConnectedAppsSwitch } from "@/hooks/useConnectedAppsSwitch";
 import { useEnabledCurrencies } from "@/hooks/useCurrencySettings";
 import { useProfile } from "@/hooks/useProfile";
 import { useSchoolShiftAnchors } from "@/hooks/useSchoolShifts";
@@ -54,7 +57,13 @@ import { serbianPlural } from "@/utils/plural";
  * working exactly as before).
  */
 
-export type SettingsSection = "profile" | "family" | "currencies" | "notifications" | "calendar";
+export type SettingsSection =
+  | "profile"
+  | "family"
+  | "currencies"
+  | "notifications"
+  | "calendar"
+  | "connected-apps";
 
 const SECTION_TITLES: Record<SettingsSection, string> = {
   profile: "Lični podaci",
@@ -62,6 +71,7 @@ const SECTION_TITLES: Record<SettingsSection, string> = {
   currencies: "Valute",
   notifications: "Obaveštenja",
   calendar: "Google kalendar",
+  "connected-apps": "Povezane aplikacije",
 };
 
 export function SettingsScreen({
@@ -125,6 +135,7 @@ export function SettingsScreen({
           {section === "currencies" ? <CurrenciesCard /> : null}
           {section === "notifications" ? <NotificationsSection /> : null}
           {section === "calendar" ? <CalendarTab /> : null}
+          {section === "connected-apps" ? <ConnectedAppsSection /> : null}
         </div>
       </AppScreen>
     );
@@ -145,6 +156,7 @@ function SettingsHub({ onOpenSection }: { onOpenSection: (next: SettingsSection)
   const { connections } = useGoogleCalendar();
   const { openShortcuts } = useAppCommands();
   const { byPersonId: schoolAnchors } = useSchoolShiftAnchors();
+  const { enabled: connectedAppsOn } = useConnectedAppsSwitch();
   const navigate = useNavigate();
 
   const identity = {
@@ -267,6 +279,18 @@ function SettingsHub({ onOpenSection }: { onOpenSection: (next: SettingsSection)
             )
           }
           onClick={() => onOpenSection("calendar")}
+        />
+      </SettingsGroup>
+
+      <SettingsGroupTitle>AI aplikacije</SettingsGroupTitle>
+      <SettingsGroup>
+        <SettingsRow
+          icon={SparklesIcon}
+          tone="info"
+          label="Povezane aplikacije"
+          hint="Claude i ChatGPT čitaju podatke porodice"
+          value={connectedAppsOn ? <SettingsPill tone="pos">Uključeno</SettingsPill> : "Isključeno"}
+          onClick={() => onOpenSection("connected-apps")}
         />
       </SettingsGroup>
 
