@@ -27,7 +27,9 @@
 -- last line, "All checks passed.", appears only when every check did.
 --
 -- PR 2 and PR 3 of plan 019 add their sections before the ROLLBACK: PR 2 adds
--- section 9, the family switch.
+-- section 9, the family switch; PR 3 adds section 10, the writes through mcp
+-- and the connected-app mark, and section 6 expects the header to open the
+-- write set of 20261220134827_connected_app_writes.sql.
 
 \set ON_ERROR_STOP on
 \pset tuples_only on
@@ -93,6 +95,19 @@ LANGUAGE sql AS $$
     'notification_log', 'notification_outbox', 'notification_preferences',
     'google_connections', 'google_calendars', 'google_sync_preferences',
     'receipt_import_rate'
+  ]
+$$;
+
+-- The write set of plan 019 (7.1), 20261220134827_connected_app_writes.sql:
+-- the INSERTs and UPDATEs mcp's header lets a connected app make, as
+-- '<table> insert' and '<table> update'. No DELETE is ever in it.
+CREATE FUNCTION pg_temp.write_set()
+RETURNS text[]
+LANGUAGE sql AS $$
+  SELECT ARRAY[
+    'activity_overrides insert', 'event_participants insert', 'events insert',
+    'expenses insert', 'task_assignees insert', 'tasks insert',
+    'activity_overrides update', 'events update', 'lists update'
   ]
 $$;
 
@@ -288,11 +303,17 @@ $$;
 
 -- The writes of a connected app's token that were not refused: one entry per
 -- UPDATE or DELETE that touched a row, and per INSERT that did not fail on
--- RLS. With `named` true, an INSERT must fail on "Connected apps: inserts"
--- itself. Without mcp's header the family's own policies already fail first,
--- because their sub-select on `profiles` sees no rows; with the header they
--- pass, and the named policy is the only thing left in the way.
-CREATE FUNCTION pg_temp.writes_that_got_through(sweep jsonb, ins jsonb, named boolean)
+-- RLS, leaving out the '<table> insert|update' keys in `allowed`. With `named`
+-- true, an INSERT must fail on "Connected apps: inserts" itself. Without mcp's
+-- header the family's own policies already fail first, because their
+-- sub-select on `profiles` sees no rows; with the header they pass, and the
+-- named policy is the only thing left in the way.
+CREATE FUNCTION pg_temp.writes_that_got_through(
+  sweep jsonb,
+  ins jsonb,
+  named boolean,
+  allowed text[] DEFAULT '{}'
+)
 RETURNS text
 LANGUAGE sql AS $$
   SELECT string_agg(x, '; ' ORDER BY x)
@@ -300,12 +321,14 @@ LANGUAGE sql AS $$
     SELECT e.key || ' ' || w.key || ': ' || w.value AS x
     FROM jsonb_each(sweep) e, jsonb_each_text(e.value) w
     WHERE w.value <> 'rows 0' AND w.value NOT LIKE '42501 %'
+      AND e.key || ' ' || w.key <> ALL (allowed)
     UNION ALL
     SELECT i.key || ' insert: ' || i.value
     FROM jsonb_each_text(ins) i
     WHERE i.value NOT LIKE '42501 new row violates row-level security policy '
       || CASE WHEN named THEN '"Connected apps: inserts" ' ELSE '%' END
       || 'for table "' || i.key || '"'
+      AND i.key || ' insert' <> ALL (allowed)
   ) problems
 $$;
 
@@ -725,9 +748,23 @@ SELECT pg_temp.check('with the header: the deny-list tables and google_connectio
 SELECT pg_temp.check('with the header: another family''s expenses and events stay invisible',
   (SELECT count(*) FROM public.expenses WHERE family_id::text = pg_temp.id('other_fam')) = 0
   AND (SELECT count(*) FROM public.events WHERE family_id::text = pg_temp.id('other_fam')) = 0);
-SELECT pg_temp.check('with the header: still no UPDATE or DELETE touches a row, and every INSERT fails on "Connected apps: inserts"',
-  pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true) IS NULL,
-  pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true));
+-- 20261220134827_connected_app_writes.sql opens INSERT and UPDATE with the
+-- header on the write set, and nowhere else: UPDATE on tasks or expenses and
+-- INSERT on lists or payments stay refused, and no DELETE touches a row.
+SELECT pg_temp.check('with the header: outside the write set no UPDATE or DELETE touches a row, and INSERT fails on "Connected apps: inserts"',
+  pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true, pg_temp.write_set()) IS NULL,
+  pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true, pg_temp.write_set()));
+SELECT pg_temp.check('with the header: every INSERT of the write set inserts its row',
+  NOT EXISTS (
+    SELECT 1 FROM jsonb_each_text(:'mcp_inserts'::jsonb) i
+    WHERE i.key || ' insert' = ANY (pg_temp.write_set()) AND i.value <> 'rows 1'
+  ),
+  (SELECT string_agg(i.key || ': ' || i.value, '; ' ORDER BY i.key) FROM jsonb_each_text(:'mcp_inserts'::jsonb) i
+   WHERE i.key || ' insert' = ANY (pg_temp.write_set()) AND i.value <> 'rows 1'));
+SELECT pg_temp.check('with the header: UPDATE reaches the family''s events and lists',
+  (:'mcp_sweep'::jsonb #>> '{events,update}') ~ '^rows [1-9]'
+  AND (:'mcp_sweep'::jsonb #>> '{lists,update}') ~ '^rows [1-9]',
+  concat_ws('; ', :'mcp_sweep'::jsonb #>> '{events,update}', :'mcp_sweep'::jsonb #>> '{lists,update}'));
 SELECT pg_temp.check('with the header: bump_receipt_import_rate() still refuses',
   :'mcp_bump' = '42501 Connected apps cannot import receipts.', :'mcp_bump');
 
@@ -847,6 +884,202 @@ SELECT pg_temp.become('the admin, app session', :'admin');
 SELECT pg_temp.try(:'flip_switch') AS admin_flip \gset
 SELECT pg_temp.check('the admin''s own session can change it, so the two checks above are not vacuous',
   :'admin_flip' = 'rows 1', :'admin_flip');
+
+-- ===========================================================================
+-- 10. Writes through mcp, and the connected-app mark (PR 3,
+--     20261220134827_connected_app_writes.sql)
+-- ===========================================================================
+-- The member writes the way mcp's write tools do (plan 019, 7.3), each write
+-- kept so the next one and the history can be checked; the admin edits in
+-- the app. NULLs are coalesced to '<null>' before \gset, which would leave a
+-- NULL column's variable unset.
+\echo ''
+\echo '=== 10. Writes through mcp and the connected-app mark ==='
+
+SET LOCAL ROLE authenticated;
+
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('auth.uid() is the member', auth.uid()::text = :'member');
+SELECT pg_temp.check('before: the member is not the list''s last editor, so the bump check below is not vacuous',
+  (SELECT updated_by_id IS DISTINCT FROM :'member'::uuid FROM public.lists WHERE id = :'list'));
+
+-- add_event: the event, then its participants.
+INSERT INTO public.events (family_id, name, date, start_time, end_time)
+VALUES (:'fam', 'Connected apps check, added', current_date + 7, '18:00', '19:00')
+RETURNING id AS ai_event,
+          coalesce(created_by_id::text, '<null>') AS ai_event_created_by,
+          coalesce(updated_by_id::text, '<null>') AS ai_event_updated_by
+\gset
+INSERT INTO public.event_participants (event_id, family_id, person_id)
+VALUES (:'ai_event', :'fam', :'kid_profile');
+SELECT pg_temp.check('add_event: an event added through mcp has the member as its author',
+  :'ai_event_created_by' = :'member' AND :'ai_event_updated_by' = :'member',
+  :'ai_event_created_by' || ', ' || :'ai_event_updated_by');
+
+-- add_tasks: one into the family list, one into the Inbox private to the
+-- member, each with its assignee.
+INSERT INTO public.tasks (list_id, name, sort_order)
+VALUES (:'list', 'Connected apps check, added', 1)
+RETURNING id AS ai_task \gset
+INSERT INTO public.task_assignees (task_id, family_id, person_id)
+VALUES (:'ai_task', :'fam', :'kid_profile');
+SELECT pg_temp.check('add_tasks: a task added to a list through mcp bumps that list',
+  (SELECT updated_by_id::text FROM public.lists WHERE id = :'list') = :'member');
+
+INSERT INTO public.tasks (name, scope, sort_order)
+VALUES ('Connected apps check, Inbox', 'personal', 1)
+RETURNING id AS ai_inbox_task,
+          coalesce(family_id::text, '<null>') AS ai_inbox_family,
+          coalesce(owner_id::text, '<null>') AS ai_inbox_owner
+\gset
+INSERT INTO public.task_assignees (task_id, family_id, person_id)
+VALUES (:'ai_inbox_task', :'fam', :'member');
+SELECT pg_temp.check('add_tasks: an Inbox task added through mcp gets the member''s family and the member as its owner',
+  :'ai_inbox_family' = :'fam' AND :'ai_inbox_owner' = :'member',
+  :'ai_inbox_family' || ', ' || :'ai_inbox_owner');
+
+-- add_expense: a foreign amount, converted and frozen.
+WITH added AS (
+  INSERT INTO public.expenses (family_id, amount, spent_on, source, currency, original_amount, exchange_rate)
+  VALUES (:'fam', 11730.4, current_date, 'manual', 'EUR', 100, 117.304)
+  RETURNING created_by_id
+)
+SELECT pg_temp.check('add_expense: an expense added through mcp has the member as its author',
+  count(*) = 1 AND bool_and(created_by_id::text = :'member'))
+FROM added;
+
+-- move_event, cancel_event, restore_event.
+WITH moved AS (
+  UPDATE public.events
+  SET date = date + 1, start_time = '18:30', end_time = '19:30',
+      reschedule_reason = 'Connected apps check'
+  WHERE id = :'ai_event'
+  RETURNING updated_by_id
+)
+SELECT pg_temp.check('move_event: an event moves through mcp, with its reason',
+  count(*) = 1 AND bool_and(updated_by_id::text = :'member'))
+FROM moved;
+WITH canceled AS (
+  UPDATE public.events SET canceled_at = now(), cancel_reason = 'Connected apps check'
+  WHERE id = :'ai_event'
+  RETURNING 1
+)
+SELECT pg_temp.check('cancel_event: an event is cancelled through mcp', count(*) = 1) FROM canceled;
+WITH restored AS (
+  UPDATE public.events SET canceled_at = NULL, cancel_reason = NULL
+  WHERE id = :'ai_event'
+  RETURNING 1
+)
+SELECT pg_temp.check('restore_event: a cancelled event comes back through mcp', count(*) = 1) FROM restored;
+
+-- cancel_termin, then move_termin over it: the upsert useUpsertActivityOverride
+-- makes, twice on one termin. The first also tries to set the mark by hand.
+INSERT INTO public.activity_overrides
+  (schedule_id, person_id, family_id, date, action, override_start_time, override_end_time, override_date, note, via_client_id)
+VALUES (:'schedule', :'kid_profile', :'fam', current_date + 7, 'cancel', NULL, NULL, NULL, 'Connected apps check', 'not-a-real-client')
+ON CONFLICT (schedule_id, date, person_id) DO UPDATE SET
+  schedule_id = EXCLUDED.schedule_id, person_id = EXCLUDED.person_id, family_id = EXCLUDED.family_id,
+  date = EXCLUDED.date, action = EXCLUDED.action, override_start_time = EXCLUDED.override_start_time,
+  override_end_time = EXCLUDED.override_end_time, override_date = EXCLUDED.override_date, note = EXCLUDED.note
+RETURNING id AS ai_override,
+          coalesce(via_client_id, '<null>') AS ai_override_mark,
+          coalesce(created_by_id::text, '<null>') AS ai_override_created_by,
+          coalesce(updated_by_id::text, '<null>') AS ai_override_updated_by
+\gset
+SELECT pg_temp.check('cancel_termin: the termin change carries the connected app''s mark from the token and the member as its author',
+  :'ai_override_mark' = 'test-client'
+  AND :'ai_override_created_by' = :'member' AND :'ai_override_updated_by' = :'member',
+  :'ai_override_mark' || ', ' || :'ai_override_created_by' || ', ' || :'ai_override_updated_by');
+
+INSERT INTO public.activity_overrides
+  (schedule_id, person_id, family_id, date, action, override_start_time, override_end_time, override_date, note)
+VALUES (:'schedule', :'kid_profile', :'fam', current_date + 7, 'reschedule', '18:00', '19:00', current_date + 8, NULL)
+ON CONFLICT (schedule_id, date, person_id) DO UPDATE SET
+  schedule_id = EXCLUDED.schedule_id, person_id = EXCLUDED.person_id, family_id = EXCLUDED.family_id,
+  date = EXCLUDED.date, action = EXCLUDED.action, override_start_time = EXCLUDED.override_start_time,
+  override_end_time = EXCLUDED.override_end_time, override_date = EXCLUDED.override_date, note = EXCLUDED.note
+RETURNING id AS ai_override_again, action AS ai_override_action,
+          coalesce(via_client_id, '<null>') AS ai_override_again_mark
+\gset
+SELECT pg_temp.check('move_termin: a second change of the same termin updates its one row, and a cancel becomes a move',
+  :'ai_override_again' = :'ai_override' AND :'ai_override_action' = 'reschedule'
+  AND :'ai_override_again_mark' = 'test-client'
+  AND (SELECT count(*) FROM public.activity_overrides
+       WHERE schedule_id = :'schedule' AND person_id = :'kid_profile' AND date = current_date + 7) = 1,
+  :'ai_override_action' || ', ' || :'ai_override_again_mark');
+
+-- The admin edits the same termin in the app, and tries to keep the mark.
+SELECT pg_temp.become('the admin, app session', :'admin');
+UPDATE public.activity_overrides SET note = 'Changed in the app', via_client_id = 'test-client'
+WHERE id = :'ai_override'
+RETURNING coalesce(via_client_id, '<null>') AS app_override_mark,
+          coalesce(created_by_id::text, '<null>') AS app_override_created_by,
+          coalesce(updated_by_id::text, '<null>') AS app_override_updated_by
+\gset
+SELECT pg_temp.check('an app edit of the termin change clears the mark and names the admin as the last editor',
+  :'app_override_mark' = '<null>'
+  AND :'app_override_created_by' = :'member' AND :'app_override_updated_by' = :'admin',
+  :'app_override_mark' || ', ' || :'app_override_created_by' || ', ' || :'app_override_updated_by');
+
+-- An app edit of the event the member added through mcp, for the history.
+UPDATE public.events SET notes = 'Changed in the app' WHERE id = :'ai_event';
+
+-- An app session never runs the Vault read on a write either: the header
+-- exception sits behind `NOT is_oauth_client()` in the write set's policies.
+SAVEPOINT app_write_plans;
+SELECT pg_temp.initplan_loops(
+         format('INSERT INTO public.events (family_id, name, date) VALUES (%L, %L, current_date)',
+                pg_temp.id('fam'), 'Connected apps check, plan'),
+         'is_mcp_request') AS app_insert_mcp_loops,
+       pg_temp.initplan_loops(
+         format('UPDATE public.events SET name = name WHERE id = %L', pg_temp.id('event')),
+         'is_mcp_request') AS app_update_mcp_loops
+\gset
+ROLLBACK TO SAVEPOINT app_write_plans;
+SELECT pg_temp.check('app session, INSERT into events: the is_mcp_request InitPlan is never executed',
+  cardinality(:'app_insert_mcp_loops'::bigint[]) > 0 AND 0 = ALL (:'app_insert_mcp_loops'::bigint[]),
+  :'app_insert_mcp_loops');
+SELECT pg_temp.check('app session, UPDATE of events: the is_mcp_request InitPlan is never executed',
+  cardinality(:'app_update_mcp_loops'::bigint[]) > 0 AND 0 = ALL (:'app_update_mcp_loops'::bigint[]),
+  :'app_update_mcp_loops');
+
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SAVEPOINT mcp_write_plans;
+SELECT pg_temp.initplan_loops(
+         format('INSERT INTO public.events (family_id, name, date) VALUES (%L, %L, current_date)',
+                pg_temp.id('fam'), 'Connected apps check, plan'),
+         'is_mcp_request') AS mcp_insert_mcp_loops
+\gset
+ROLLBACK TO SAVEPOINT mcp_write_plans;
+SELECT pg_temp.check('through mcp, the same INSERT does run it, so the check above is not vacuous',
+  1 = ANY (:'mcp_insert_mcp_loops'::bigint[]), :'mcp_insert_mcp_loops');
+
+-- The history, read as postgres.
+RESET ROLE;
+
+SELECT pg_temp.check('the history of the event added through mcp marks the connected app',
+  (SELECT via_client_id FROM public.audit_log
+   WHERE entity_type = 'events' AND entity_id = :'ai_event' AND action = 'create') = 'test-client');
+SELECT pg_temp.check('the history of the move records reschedule_reason and the new date, marked with the connected app',
+  EXISTS (
+    SELECT 1 FROM public.audit_log
+    WHERE entity_type = 'events' AND entity_id = :'ai_event' AND action = 'update'
+      AND changes ? 'reschedule_reason' AND changes ? 'date' AND via_client_id = 'test-client'
+  ));
+SELECT pg_temp.check('the history of the task and the expense added through mcp marks the connected app',
+  (SELECT via_client_id FROM public.audit_log
+   WHERE entity_type = 'tasks' AND entity_id = :'ai_task' AND action = 'create') = 'test-client'
+  AND EXISTS (
+    SELECT 1 FROM public.audit_log
+    WHERE entity_type = 'expenses' AND action = 'create' AND family_id = :'fam'
+      AND actor_id = :'member' AND via_client_id = 'test-client'
+  ));
+SELECT pg_temp.check('the history of the app edit has no mark',
+  EXISTS (
+    SELECT 1 FROM public.audit_log
+    WHERE entity_type = 'events' AND entity_id = :'ai_event' AND action = 'update'
+      AND changes ? 'notes' AND actor_id = :'admin' AND via_client_id IS NULL
+  ));
 
 RESET ROLE;
 ROLLBACK;

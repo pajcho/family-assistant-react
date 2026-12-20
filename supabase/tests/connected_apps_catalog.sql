@@ -29,8 +29,14 @@
 --   - `families.connected_apps_enabled` exists, NOT NULL, default false;
 --   - the header exception sits only on the write set (plan 019, 7.1): no
 --     "Connected apps" insert, update or delete policy mentions
---     `private.is_mcp_request()` outside it, and every pair in it does. The
---     set is empty until PR 3 fills `write_set`.
+--     `private.is_mcp_request()` outside it, and every pair in it has it, after
+--     `NOT is_oauth_client()` (an update policy in USING and WITH CHECK alike).
+-- PR 3 (20261220134827_connected_app_writes.sql) fills `write_set`, and:
+--   - `audit_log.via_client_id` and `activity_overrides.created_by_id`,
+--     `updated_by_id` and `via_client_id` exist;
+--   - `audit_columns('events')` records `reschedule_reason`;
+--   - `log_audit_change()` writes `via_client_id`;
+--   - `activity_overrides` has its two actor triggers and its mark trigger.
 
 WITH rls_tables AS (
   SELECT c.oid, c.relname
@@ -56,9 +62,12 @@ deny_list (name) AS (
   ])
 ),
 -- The table and command pairs where `mcp`'s header lets a connected app
--- write ('a' insert, 'w' update; never 'd'). Empty until PR 3 (plan 019, 7.1).
+-- write ('a' insert, 'w' update; never 'd'), plan 019 7.1. `lists` is there
+-- only because adding a task bumps its list.
 write_set (relname, cmd) AS (
-  SELECT NULL::text, NULL::text WHERE false
+  VALUES ('events', 'a'), ('event_participants', 'a'), ('tasks', 'a'),
+         ('task_assignees', 'a'), ('expenses', 'a'), ('activity_overrides', 'a'),
+         ('events', 'w'), ('activity_overrides', 'w'), ('lists', 'w')
 )
 SELECT 'table without RLS: ' || c.relname AS problem
 FROM pg_class c
@@ -194,7 +203,50 @@ WHERE NOT EXISTS (
   WHERE p.polrelid = to_regclass('public.' || w.relname)
     AND p.polcmd::text = w.cmd
     AND p.polname IN ('Connected apps: inserts', 'Connected apps: updates')
-    AND pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%is_mcp_request%'
+    AND pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%NOT%is_oauth_client%OR%is_mcp_request%'
+    AND (w.cmd = 'a'
+         OR pg_get_expr(p.polqual, p.polrelid) LIKE '%NOT%is_oauth_client%OR%is_mcp_request%')
+)
+
+UNION ALL
+SELECT 'column ' || x.tab || '.' || x.col || ' is missing'
+FROM (VALUES ('audit_log', 'via_client_id'),
+             ('activity_overrides', 'created_by_id'),
+             ('activity_overrides', 'updated_by_id'),
+             ('activity_overrides', 'via_client_id')) AS x (tab, col)
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_attribute a
+  WHERE a.attrelid = to_regclass('public.' || x.tab)
+    AND a.attname = x.col
+    AND NOT a.attisdropped
+)
+
+UNION ALL
+SELECT 'audit_columns(''events'') does not record reschedule_reason'
+WHERE NOT ('reschedule_reason' = ANY (public.audit_columns('events')))
+
+UNION ALL
+SELECT 'log_audit_change() does not write via_client_id'
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.proname = 'log_audit_change'
+    AND p.prosrc LIKE '%via_client_id%'
+)
+
+UNION ALL
+-- tgtype: ROW 1 + BEFORE 2, plus INSERT 4 and/or UPDATE 16.
+SELECT 'activity_overrides is missing its trigger ' || x.tgname
+FROM (VALUES ('set_audit_actor', 'public.set_audit_actor()', 7),
+             ('update_audit_actor', 'public.update_audit_actor()', 19),
+             ('set_via_client_id', 'public.set_via_client_id()', 23)) AS x (tgname, fn, tgtype)
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_trigger t
+  WHERE t.tgrelid = to_regclass('public.activity_overrides')
+    AND t.tgname = x.tgname
+    AND t.tgfoid = to_regprocedure(x.fn)
+    AND t.tgtype = x.tgtype
+    AND t.tgenabled <> 'D'
 )
 
 ORDER BY 1;
