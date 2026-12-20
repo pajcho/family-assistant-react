@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { EyeIcon, EyeSlashIcon, UserGroupIcon } from "@heroicons/react/24/outline";
@@ -9,23 +9,40 @@ import { Label } from "@/components/ui/label";
 import { IosInstallHint } from "@/components/common/IosInstallHint";
 
 export const Route = createFileRoute("/login")({
+  // The one search param the login page knows: an AI app's consent request
+  // (plan 019, 6.3), which brings the member back to `/oauth/consent` after
+  // sign-in. Never a generic redirect target: that would be an open redirect.
+  validateSearch: (search: Record<string, unknown>): { authorization_id?: string } => ({
+    authorization_id:
+      typeof search.authorization_id === "string" ? search.authorization_id : undefined,
+  }),
   component: LoginPage,
 });
 
 function LoginPage() {
   const { signIn, session, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const { authorization_id: authorizationId } = Route.useSearch();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  /** Where a signed-in member goes: back to an AI app's consent, or home. */
+  const goOn = useCallback(
+    () =>
+      authorizationId
+        ? navigate({ to: "/oauth/consent", search: { authorization_id: authorizationId } })
+        : navigate({ to: "/" }),
+    [authorizationId, navigate],
+  );
+
   useEffect(() => {
     if (!authLoading && session) {
-      void navigate({ to: "/" });
+      void goOn();
     }
-  }, [authLoading, session, navigate]);
+  }, [authLoading, session, goOn]);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -37,7 +54,7 @@ function LoginPage() {
       setErrorMessage(error.message || "Greška pri prijavi.");
       return;
     }
-    await navigate({ to: "/" });
+    await goOn();
   }
 
   return (
