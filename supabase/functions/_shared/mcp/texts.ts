@@ -4,8 +4,8 @@
 // instructions, each tool's title, description and argument descriptions, and
 // the refusals a member sees. The instructions and the tool texts were tested
 // in ticket 09 of the MCP map (23 real sentences, 126 runs) and approved by the
-// owner, so they are copied from plan 019 (sections 6.5 and 6.6) word for
-// word. Change one only with a new test round.
+// owner, so they are copied from plan 019 (sections 6.5, 6.6 and 7.3) word
+// for word. Change one only with a new test round.
 
 export const SERVER_NAME = "family-assistant";
 
@@ -101,3 +101,107 @@ export const READ_TOOL_TEXTS = {
 } as const satisfies Record<string, ToolText>;
 
 export type ReadToolName = keyof typeof READ_TOOL_TEXTS;
+
+// ──── The write tools (plan 019, 7.3) ────
+
+/** The by-name rule every name argument repeats, as tested in ticket 09. */
+const BY_NAME = "by name as get_family shows it (diacritics optional), or by id.";
+
+const WHY = "Why, in the member's words.";
+
+/**
+ * Item fields of `add_tasks` are keyed `items.<field>`. An argument with no
+ * description in 7.3 has none here either.
+ */
+export const WRITE_TOOL_TEXTS = {
+  add_event: {
+    title: "Dodaj događaj",
+    description:
+      "Add an event to the family calendar: a one-off happening on a date, or over several days, that members attend. A 'rođendan' at someone's place, or a party someone goes to, is an event (a title like \"Rođendan kod Anje\"), never a birthday. Times are HH:MM, 24h; no times means all day. Write only what the member asked for in this chat.",
+    args: {
+      title: "Short title in the member's words.",
+      date: "YYYY-MM-DD, the first day.",
+      end_date: "Last day, only for an event over several days.",
+      start_time: "HH:MM",
+      end_time: "HH:MM",
+      participants: `Family members who attend: ${BY_NAME}`,
+    },
+  },
+  add_tasks: {
+    title: "Dodaj zadatke ili stavke za kupovinu",
+    description:
+      'Add tasks, or shopping items: a shopping item is a task in a shopping list such as "Kupovina". Put them in an existing list, or in no list (the app\'s Inbox). Never creates a list. A task with no list is private to you and assigned to you, as in the app, unless it is assigned to someone else: then the whole family sees it. At most 50 items per call. Write only what the member asked for in this chat.',
+    args: {
+      list: `An existing list: ${BY_NAME} Leave out for no list.`,
+      items: "1 to 50 items.",
+      "items.due_date": "YYYY-MM-DD",
+      "items.due_time": "HH:MM, needs due_date",
+      "items.assignees": `Members who should do it: ${BY_NAME}`,
+    },
+  },
+  add_expense: {
+    title: "Dodaj trošak",
+    description:
+      "Record money a member already spent, never a bill from list_payments (the app makes that expense when the bill is marked paid). A foreign amount is converted to RSD at that day's rate. Pick one of the family's expense categories (get_family); never invent one, ask if none fits. An expense cannot be changed or deleted here: the member does that in the app. Write only what the member asked for in this chat.",
+    args: {
+      amount: "In the currency below.",
+      currency: "RSD unless the member says otherwise.",
+      spent_on: "YYYY-MM-DD, defaults to today.",
+      category: `An expense category: ${BY_NAME}`,
+      person: `Who spent it: ${BY_NAME} Only if the member says.`,
+      note: "What it was for, e.g. the shop.",
+    },
+  },
+  move_event: {
+    title: "Pomeri događaj",
+    description:
+      "Move an existing event to a new date or time. Needs new_date or a new time: if the member did not say when, ask; if they do not know yet, cancel the event with the reason instead. What is not given keeps its value, a new start keeps the length, and an event over several days keeps its days. Find event_id with get_agenda or search. One event per call. Write only what the member asked for in this chat.",
+    args: {
+      new_date: "YYYY-MM-DD",
+      new_start_time: "HH:MM",
+      new_end_time: "HH:MM",
+      reason: WHY,
+    },
+  },
+  cancel_event: {
+    title: "Otkaži događaj",
+    description:
+      "Cancel an existing event. It stays in the calendar marked as cancelled, with the reason, and restore_event brings it back. One event per call; before cancelling several things, list them and ask once. Write only what the member asked for in this chat.",
+    args: { reason: WHY },
+  },
+  restore_event: {
+    title: "Vrati otkazani događaj",
+    description:
+      "Undo the cancellation of an event: it shows as planned again. Write only what the member asked for in this chat.",
+    args: {},
+  },
+  move_termin: {
+    title: "Pomeri termin",
+    description:
+      'Move one termin (one person\'s occurrence of an activity on one date) to another date or time, the app\'s "Pomeri". One person per call. If several members attend the activity and the member named none, ask whose termin it is first, even when they say the activity itself is off ("hor je otkazan"); never choose for them. Needs new_date or a new time: if the member did not say when, ask; if they do not know yet, use cancel_termin with the reason. A termin has at most one change: this turns a cancelled termin into a moved one. Refused, with the reason and the next termins, when the activity does not meet that day. Write only what the member asked for in this chat.',
+    args: {
+      activity: `The activity: ${BY_NAME}`,
+      person: `The one member whose termin it is: ${BY_NAME}`,
+      date: "The termin's usual date, YYYY-MM-DD.",
+      start_time: "Only when the activity meets twice that day.",
+      new_date: "YYYY-MM-DD",
+      new_start_time: "HH:MM",
+      new_end_time: "HH:MM",
+      reason: WHY,
+    },
+  },
+  cancel_termin: {
+    title: "Otkaži termin",
+    description:
+      'Cancel one termin (one person\'s occurrence of an activity on one date), the app\'s "Otkaži ovaj termin". One person per call. If several members attend the activity and the member named none, ask whose termin it is first, even when they say the activity itself is off ("hor je otkazan"); never choose for them. Refused, with the reason and the next termins, when the activity does not meet that day. Only the app puts a termin back to normal. Write only what the member asked for in this chat.',
+    args: {
+      activity: `The activity: ${BY_NAME}`,
+      person: `The one member whose termin it is: ${BY_NAME}`,
+      date: "The termin's usual date, YYYY-MM-DD.",
+      start_time: "Only when the activity meets twice that day.",
+      reason: WHY,
+    },
+  },
+} as const satisfies Record<string, ToolText>;
+
+export type WriteToolName = keyof typeof WRITE_TOOL_TEXTS;

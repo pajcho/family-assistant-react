@@ -8,8 +8,11 @@
 // policies give an AI token nothing (20261219220818_ai_token_guards.sql).
 //
 // This file is the I/O shell. What can be pure lives in _shared/mcp/ (the
-// texts, the refusals, names, dates and the read answers) and in
-// _shared/agenda.ts and _shared/money.ts, all tested by vitest.
+// texts, the refusals, names, dates, the read answers and the write rules) and
+// in _shared/agenda.ts and _shared/money.ts, all tested by vitest. Writes go
+// through the same client and header as reads; migration B
+// (20261220134827_connected_app_writes.sql) opens exactly the tables and
+// operations they use, and no tool ever deletes.
 //
 // Every request, in this order:
 //   1. withOAuthProtectedResource answers the resource metadata request and
@@ -24,7 +27,8 @@
 //
 // Env: SUPABASE_URL and SUPABASE_PUBLISHABLE_KEYS (injected), MCP_REQUEST_SECRET
 // (the header secret, also in Vault as `mcp_request_secret`) and APP_URL (the
-// web app's address, for links). Locally SUPABASE_URL is http://kong:8000, and
+// web app's address, for links). `add_expense` calls the `exchange-rate`
+// function with the caller's own token, never with the header. Locally SUPABASE_URL is http://kong:8000, and
 // @supabase/server fetches signing keys only over https or loopback, so a
 // local env file also sets SUPABASE_JWKS (plan 019, 11.3).
 //
@@ -43,7 +47,7 @@ import {
 } from "npm:@supabase/server@1.10.0";
 import { z } from "npm:zod@4.6.7";
 
-import { addDays } from "../_shared/agenda.ts";
+import { type ActivityRow, addDays, type ShiftAnchorRow } from "../_shared/agenda.ts";
 import { type AccessTokenClaims, isKidToken, isOAuthClientToken } from "../_shared/authProof.ts";
 import { assertMonth, assertRange, belgradeToday } from "../_shared/mcp/dates.ts";
 import { resolveByName } from "../_shared/mcp/names.ts";
@@ -72,15 +76,55 @@ import {
   type SwitchCheck,
   switchRefusal,
 } from "../_shared/mcp/refusals.ts";
-import { errorResult, okResult, ToolError, type ToolResult } from "../_shared/mcp/results.ts";
+import {
+  errorResult,
+  MemberRefusal,
+  okResult,
+  ToolError,
+  type ToolResult,
+} from "../_shared/mcp/results.ts";
 import {
   READ_TOOL_TEXTS,
   type ReadToolName,
   SERVER_INSTRUCTIONS,
   SERVER_NAME,
   SERVER_TITLE,
+  type ToolText,
   UNAVAILABLE,
+  WRITE_TOOL_TEXTS,
+  type WriteToolName,
 } from "../_shared/mcp/texts.ts";
+import {
+  type AddEventArgs,
+  addEventResult,
+  type AddExpenseArgs,
+  addExpenseResult,
+  addTasksResult,
+  assertEventId,
+  cancelEventResult,
+  cancelTerminResult,
+  expenseColumns,
+  findTermin,
+  type MoveEventArgs,
+  moveEventResult,
+  moveTerminResult,
+  namedMembers,
+  noSuchEvent,
+  parseMoveTo,
+  planCancelEvent,
+  planCancelTermin,
+  planMoveEvent,
+  planMoveTermin,
+  planRestoreEvent,
+  prepareAddEvent,
+  prepareAddExpense,
+  prepareAddTasks,
+  resolveTaskList,
+  restoreEventResult,
+  type StoredEvent,
+  type TaskItemArgs,
+  type TerminSetup,
+} from "../_shared/mcp/writes.ts";
 
 const SERVER_VERSION = "1.0.0";
 
@@ -194,6 +238,7 @@ async function handle(req: Request, ctx: Ctx, log: RequestLog): Promise<Response
         callerId,
         familyId,
         appUrl: Deno.env.get("APP_URL") ?? "",
+        authorization: req.headers.get("authorization") ?? "",
       }),
     { onerror: (error) => console.error("mcp: request failed", errorName(error)) },
   );
@@ -264,9 +309,25 @@ interface Deps {
   /** Set for tool calls; the switch read found it. */
   familyId: string | null;
   appUrl: string;
+  /** The caller's own `Authorization` header, for `exchange-rate`. */
+  authorization: string;
 }
 
 const READ_ANNOTATIONS = { readOnlyHint: true, openWorldHint: false };
+/** A write that adds a new record: nothing existing changes. */
+const ADD_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+/** A write that changes one existing record. */
+const CHANGE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+};
 /** OpenAI's half of the "Update access" trigger: the tool needs an OAuth token. */
 const TOOL_META = { securitySchemes: [{ type: "oauth2", scopes: [] }] };
 
@@ -328,15 +389,134 @@ function buildServer(deps: Deps): McpServer {
     (family, args) => getBudgetMonth(deps, family, args.month),
   );
 
+  const w = WRITE_TOOL_TEXTS;
+
+  writeTool(
+    server,
+    deps,
+    "add_event",
+    "add",
+    z.object({
+      title: z.string().describe(w.add_event.args.title),
+      date: z.string().describe(w.add_event.args.date),
+      end_date: z.string().optional().describe(w.add_event.args.end_date),
+      start_time: z.string().optional().describe(w.add_event.args.start_time),
+      end_time: z.string().optional().describe(w.add_event.args.end_time),
+      participants: z.array(z.string()).optional().describe(w.add_event.args.participants),
+      note: z.string().optional(),
+    }),
+    (family, args) => addEvent(deps, family, args),
+  );
+
+  writeTool(
+    server,
+    deps,
+    "add_tasks",
+    "add",
+    z.object({
+      list: z.string().optional().describe(w.add_tasks.args.list),
+      items: z
+        .array(
+          z.object({
+            title: z.string(),
+            due_date: z.string().optional().describe(w.add_tasks.args["items.due_date"]),
+            due_time: z.string().optional().describe(w.add_tasks.args["items.due_time"]),
+            assignees: z.array(z.string()).optional().describe(w.add_tasks.args["items.assignees"]),
+          }),
+        )
+        .describe(w.add_tasks.args.items),
+    }),
+    (family, args) => addTasks(deps, family, args.items, args.list),
+  );
+
+  writeTool(
+    server,
+    deps,
+    "add_expense",
+    "add",
+    z.object({
+      amount: z.number().describe(w.add_expense.args.amount),
+      currency: z.enum(["RSD", "EUR", "USD"]).optional().describe(w.add_expense.args.currency),
+      spent_on: z.string().optional().describe(w.add_expense.args.spent_on),
+      category: z.string().describe(w.add_expense.args.category),
+      person: z.string().optional().describe(w.add_expense.args.person),
+      note: z.string().optional().describe(w.add_expense.args.note),
+    }),
+    (family, args) => addExpense(deps, family, args),
+  );
+
+  writeTool(
+    server,
+    deps,
+    "move_event",
+    "change",
+    z.object({
+      event_id: z.string(),
+      new_date: z.string().optional().describe(w.move_event.args.new_date),
+      new_start_time: z.string().optional().describe(w.move_event.args.new_start_time),
+      new_end_time: z.string().optional().describe(w.move_event.args.new_end_time),
+      reason: z.string().optional().describe(w.move_event.args.reason),
+    }),
+    (family, args) => moveEvent(deps, family, args.event_id, args),
+  );
+
+  writeTool(
+    server,
+    deps,
+    "cancel_event",
+    "change",
+    z.object({
+      event_id: z.string(),
+      reason: z.string().optional().describe(w.cancel_event.args.reason),
+    }),
+    (family, args) => cancelEvent(deps, family, args.event_id, args.reason),
+  );
+
+  writeTool(
+    server,
+    deps,
+    "restore_event",
+    "change",
+    z.object({ event_id: z.string() }),
+    (family, args) => restoreEvent(deps, family, args.event_id),
+  );
+
+  writeTool(
+    server,
+    deps,
+    "move_termin",
+    "change",
+    z.object({
+      activity: z.string().describe(w.move_termin.args.activity),
+      person: z.string().describe(w.move_termin.args.person),
+      date: z.string().describe(w.move_termin.args.date),
+      start_time: z.string().optional().describe(w.move_termin.args.start_time),
+      new_date: z.string().optional().describe(w.move_termin.args.new_date),
+      new_start_time: z.string().optional().describe(w.move_termin.args.new_start_time),
+      new_end_time: z.string().optional().describe(w.move_termin.args.new_end_time),
+      reason: z.string().optional().describe(w.move_termin.args.reason),
+    }),
+    (family, args) => changeTermin(deps, family, args, "move"),
+  );
+
+  writeTool(
+    server,
+    deps,
+    "cancel_termin",
+    "change",
+    z.object({
+      activity: z.string().describe(w.cancel_termin.args.activity),
+      person: z.string().describe(w.cancel_termin.args.person),
+      date: z.string().describe(w.cancel_termin.args.date),
+      start_time: z.string().optional().describe(w.cancel_termin.args.start_time),
+      reason: z.string().optional().describe(w.cancel_termin.args.reason),
+    }),
+    (family, args) => changeTermin(deps, family, args, "cancel"),
+  );
+
   return server;
 }
 
-/**
- * Registers one read tool. Its answer is the JSON `run` returns; a ToolError
- * becomes the English refusal the AI app fixes its call by, and anything else
- * is logged by name only and answered with UNAVAILABLE, so no database detail
- * reaches the AI app.
- */
 function readTool<S extends z.ZodObject>(
   server: McpServer,
   deps: Deps,
@@ -344,7 +524,38 @@ function readTool<S extends z.ZodObject>(
   inputSchema: S,
   run: (familyId: string, args: z.infer<S>) => Promise<unknown>,
 ): void {
-  const text = READ_TOOL_TEXTS[name];
+  registerTool(server, deps, name, READ_TOOL_TEXTS[name], READ_ANNOTATIONS, inputSchema, run);
+}
+
+/** A write tool: an add, or a change to one existing record. */
+function writeTool<S extends z.ZodObject>(
+  server: McpServer,
+  deps: Deps,
+  name: WriteToolName,
+  kind: "add" | "change",
+  inputSchema: S,
+  run: (familyId: string, args: z.infer<S>) => Promise<unknown>,
+): void {
+  const annotations = kind === "add" ? ADD_ANNOTATIONS : CHANGE_ANNOTATIONS;
+  registerTool(server, deps, name, WRITE_TOOL_TEXTS[name], annotations, inputSchema, run);
+}
+
+/**
+ * Registers one tool. Its answer is the JSON `run` returns; a ToolError
+ * becomes the refusal the AI app reads (English to fix its call by, or a
+ * Serbian MemberRefusal for the member), and anything else is logged by name
+ * only and answered with UNAVAILABLE, so no database detail reaches the AI
+ * app.
+ */
+function registerTool<S extends z.ZodObject>(
+  server: McpServer,
+  deps: Deps,
+  name: string,
+  text: ToolText,
+  annotations: typeof READ_ANNOTATIONS | typeof ADD_ANNOTATIONS,
+  inputSchema: S,
+  run: (familyId: string, args: z.infer<S>) => Promise<unknown>,
+): void {
   // The SDK types the callback from the schema's type, which a generic `S`
   // leaves unresolved: register the schema as a plain object schema, and give
   // `run` its own type back with the cast below.
@@ -355,7 +566,7 @@ function readTool<S extends z.ZodObject>(
       title: text.title,
       description: text.description,
       inputSchema: schema,
-      annotations: READ_ANNOTATIONS,
+      annotations,
       _meta: TOOL_META,
     },
     async (args): Promise<ToolResult> => {
@@ -833,6 +1044,325 @@ async function getBudgetMonth({ db, appUrl }: Deps, familyId: string, month: str
     paymentOverrides: rows(overrides),
     categories,
   });
+}
+
+// ──── The write tools ────
+
+/** The id of the row an insert returned. */
+function insertedId(result: Result<{ id: string }>): string {
+  const inserted = row(result);
+  if (!inserted) throw new DataError("insert returned no row");
+  return inserted.id;
+}
+
+/**
+ * The second half of a two-step write, as the hooks make them (plan 019,
+ * 7.3). If it fails, the first half stays and the answer says what was not
+ * saved instead of an error, so the AI app does not add the record again.
+ */
+async function secondStep(
+  table: string,
+  write: PromiseLike<{ error: { code?: string } | null }>,
+): Promise<boolean> {
+  try {
+    const { error } = await write;
+    if (!error) return true;
+    console.error(`mcp: ${table} insert failed`, error.code ?? "unknown");
+  } catch (error) {
+    console.error(`mcp: ${table} insert failed`, errorName(error));
+  }
+  return false;
+}
+
+function today(): string {
+  return belgradeToday(new Date()).date;
+}
+
+/** `useCreateEvent`, then `replaceEventParticipants` without its delete. */
+async function addEvent({ db, appUrl }: Deps, familyId: string, args: AddEventArgs) {
+  const members = namedMembers(await loadMembers(db, familyId));
+  const { event, participants } = prepareAddEvent(args, members);
+  const eventId = insertedId(
+    await db
+      .from("events")
+      .insert({ family_id: familyId, ...event })
+      .select("id")
+      .single(),
+  );
+  const participantsSaved =
+    participants.length === 0 ||
+    (await secondStep(
+      "event_participants",
+      db
+        .from("event_participants")
+        .insert(
+          participants.map((p) => ({ event_id: eventId, family_id: familyId, person_id: p.id })),
+        ),
+    ));
+  return addEventResult({
+    event,
+    eventId,
+    participants,
+    participantsSaved,
+    today: today(),
+    appUrl,
+  });
+}
+
+/** `useCreateTask` per item, then `replaceTaskAssignees` without its delete. */
+async function addTasks(
+  { db, callerId, appUrl }: Deps,
+  familyId: string,
+  items: TaskItemArgs[],
+  listName?: string,
+) {
+  const [members, lists] = await Promise.all([loadMembers(db, familyId), loadLists(db, familyId)]);
+  const list = listName ? resolveTaskList(lists, listName, callerId) : null;
+
+  // The hook's sort_order rule: after the highest one in the list, or among
+  // the tasks with no list.
+  const inList = db.from("tasks").select("sort_order").eq("family_id", familyId);
+  const scoped = list ? inList.eq("list_id", list.id) : inList.is("list_id", null);
+  const last = rows(await scoped.order("sort_order", { ascending: false }).limit(1));
+  const maxSortOrder = Number(last[0]?.sort_order ?? 0);
+
+  const tasks = prepareAddTasks({
+    items,
+    list,
+    callerId,
+    members: namedMembers(members),
+    maxSortOrder,
+  });
+  const inserted = rows(
+    await db
+      .from("tasks")
+      .insert(tasks.map((t) => t.row))
+      .select("id, sort_order"),
+  );
+  // Each item has its own sort_order, which ties the returned ids to the items.
+  const idBySortOrder = new Map(inserted.map((t) => [Number(t.sort_order), t.id as string]));
+  const assignments = tasks.flatMap((t) =>
+    t.assignees.map((a) => ({
+      task_id: idBySortOrder.get(t.row.sort_order),
+      family_id: familyId,
+      person_id: a.id,
+    })),
+  );
+  let assigneesSaved = true;
+  if (assignments.length > 0) {
+    assigneesSaved = assignments.every((a) => a.task_id)
+      ? await secondStep("task_assignees", db.from("task_assignees").insert(assignments))
+      : false;
+  }
+  return addTasksResult({ list, tasks, assigneesSaved, today: today(), appUrl });
+}
+
+/** `useCreateExpense`, with the rate the expense form would fetch. */
+async function addExpense(
+  { db, appUrl, authorization }: Deps,
+  familyId: string,
+  args: AddExpenseArgs,
+) {
+  const day = today();
+  const [members, categories] = await Promise.all([
+    loadMembers(db, familyId),
+    loadCategories(db, familyId),
+  ]);
+  const planned = prepareAddExpense(args, {
+    categories,
+    members: namedMembers(members),
+    today: day,
+  });
+  const rate =
+    planned.currency === "RSD"
+      ? null
+      : await fetchRate(authorization, planned.currency, planned.spentOn);
+  const columns = expenseColumns(planned, rate);
+  insertedId(
+    await db
+      .from("expenses")
+      .insert({ family_id: familyId, ...columns })
+      .select("id")
+      .single(),
+  );
+  return addExpenseResult({ planned, columns, today: day, appUrl });
+}
+
+const RATE_TIMEOUT_MS = 10_000;
+
+/**
+ * That day's NBS rate from `exchange-rate`, asked with the member's own token
+ * as the expense form asks for it (the header secret stays here). Without a
+ * rate nothing is written.
+ */
+async function fetchRate(authorization: string, currency: string, date: string): Promise<number> {
+  try {
+    const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/exchange-rate`, {
+      method: "POST",
+      headers: { Authorization: authorization, "Content-Type": "application/json" },
+      body: JSON.stringify({ currency, date }),
+      signal: AbortSignal.timeout(RATE_TIMEOUT_MS),
+    });
+    const body = (await response.json().catch(() => null)) as { rate?: unknown } | null;
+    if (response.ok && typeof body?.rate === "number" && body.rate > 0) return body.rate;
+    console.error("mcp: exchange-rate answered", response.status);
+  } catch (error) {
+    console.error("mcp: exchange-rate failed", errorName(error));
+  }
+  throw new MemberRefusal(
+    `Kurs za ${currency} trenutno nije dostupan, pa trošak nije dodat. Pokušaj ponovo kasnije, ili ga zapiši u RSD.`,
+  );
+}
+
+const EVENT_COLUMNS = "id, name, date, end_date, start_time, end_time, canceled_at";
+
+/** The family's event `eventId` names. A mirrored Google event is not one. */
+async function loadEvent(db: Db, familyId: string, eventId: string): Promise<StoredEvent> {
+  const id = assertEventId(eventId);
+  const found = row(
+    await db
+      .from("events")
+      .select(EVENT_COLUMNS)
+      .eq("family_id", familyId)
+      .eq("id", id)
+      .maybeSingle(),
+  );
+  if (!found) throw noSuchEvent(eventId);
+  return found as StoredEvent;
+}
+
+/** `useUpdateEvent` with the columns the event dialog sends. */
+async function updateEvent(
+  db: Db,
+  familyId: string,
+  eventId: string,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const updated = rows(
+    await db.from("events").update(patch).eq("family_id", familyId).eq("id", eventId).select("id"),
+  );
+  // A policy can turn an update into a no-op without an error.
+  if (updated.length !== 1) throw new DataError("event update matched no row");
+}
+
+async function moveEvent(
+  { db, appUrl }: Deps,
+  familyId: string,
+  eventId: string,
+  args: MoveEventArgs,
+) {
+  const before = await loadEvent(db, familyId, eventId);
+  const move = planMoveEvent(before, args);
+  await updateEvent(db, familyId, before.id, { ...move });
+  return moveEventResult({ before, move, today: today(), appUrl });
+}
+
+async function cancelEvent(
+  { db, appUrl }: Deps,
+  familyId: string,
+  eventId: string,
+  reason?: string,
+) {
+  const event = await loadEvent(db, familyId, eventId);
+  const patch = planCancelEvent(event, reason, new Date());
+  await updateEvent(db, familyId, event.id, patch);
+  return cancelEventResult({ event, reason: patch.cancel_reason, today: today(), appUrl });
+}
+
+async function restoreEvent({ db, appUrl }: Deps, familyId: string, eventId: string) {
+  const event = await loadEvent(db, familyId, eventId);
+  await updateEvent(db, familyId, event.id, planRestoreEvent(event));
+  return restoreEventResult({ event, today: today(), appUrl });
+}
+
+interface TerminChangeArgs {
+  activity: string;
+  person: string;
+  date: string;
+  start_time?: string;
+  new_date?: string;
+  new_start_time?: string;
+  new_end_time?: string;
+  reason?: string;
+}
+
+/**
+ * move_termin and cancel_termin: find the termin by the agenda's rule check,
+ * then `useUpsertActivityOverride`'s upsert, one change per termin.
+ */
+async function changeTermin(
+  { db, appUrl }: Deps,
+  familyId: string,
+  args: TerminChangeArgs,
+  kind: "move" | "cancel",
+) {
+  // A move's new date and times are checked before anything is read.
+  const to =
+    kind === "move"
+      ? parseMoveTo(args, "if they do not know yet, use cancel_termin with the reason.")
+      : null;
+  const [members, activities] = await Promise.all([
+    loadMembers(db, familyId),
+    db.from("activities").select(ACTIVITY_COLUMNS).eq("family_id", familyId).order("name"),
+  ]);
+  const named = namedMembers(members);
+  const activity = resolveByName(rows(activities) as ActivityRow[], args.activity, "activity");
+  const person = resolveByName(named, args.person, "member");
+
+  const [rules, participants, anchor] = await Promise.all([
+    db
+      .from("activity_schedule")
+      .select(SCHEDULE_COLUMNS)
+      .eq("family_id", familyId)
+      .eq("activity_id", activity.id),
+    db
+      .from("activity_participants")
+      .select("person_id")
+      .eq("family_id", familyId)
+      .eq("activity_id", activity.id),
+    db
+      .from("school_shift_anchors")
+      .select("person_id, anchor_week_start, anchor_shift, flip_interval_weeks, is_alternating")
+      .eq("family_id", familyId)
+      .eq("person_id", person.id)
+      .maybeSingle(),
+  ]);
+  const attending = new Set(rows(participants).map((p) => p.person_id as string));
+  const setup: TerminSetup = {
+    activity,
+    rules: rows(rules),
+    attendees: named.filter((m) => attending.has(m.id)),
+    person,
+    anchor: (row(anchor) as ShiftAnchorRow | null) ?? undefined,
+    today: today(),
+  };
+  const rule = findTermin(setup, args);
+  const date = args.date;
+  const values = to ? planMoveTermin(rule, date, to, args.reason) : planCancelTermin(args.reason);
+
+  const existing = row(
+    await db
+      .from("activity_overrides")
+      .select("action")
+      .eq("family_id", familyId)
+      .eq("schedule_id", rule.id)
+      .eq("date", date)
+      .eq("person_id", person.id)
+      .maybeSingle(),
+  ) as { action: "cancel" | "reschedule" } | null;
+  insertedId(
+    await db
+      .from("activity_overrides")
+      .upsert(
+        { schedule_id: rule.id, person_id: person.id, family_id: familyId, date, ...values },
+        { onConflict: "schedule_id,date,person_id" },
+      )
+      .select("id")
+      .single(),
+  );
+  const replaced = existing?.action ?? null;
+  const input = { setup, rule, date, values, replaced, appUrl };
+  return to ? moveTerminResult(input) : cancelTerminResult(input);
 }
 
 /** The first day of the month after a "YYYY-MM" month. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { assertDate, assertMonth, assertRange, belgradeToday } from "./dates.ts";
+import { assertDate, assertMonth, assertRange, assertTime, belgradeToday } from "./dates.ts";
 import { SERVER_INSTRUCTIONS } from "./texts.ts";
 
 describe("belgradeToday", () => {
@@ -24,6 +24,15 @@ describe("date arguments", () => {
       'from: "2026-02-29" is not a date. Use YYYY-MM-DD.',
     );
     expect(() => assertDate("21.12.2026", "to")).toThrow("Use YYYY-MM-DD.");
+  });
+
+  it("accepts 24h times and gives them back as HH:MM", () => {
+    expect(assertTime("9:30", "start_time")).toBe("09:30");
+    expect(assertTime("23:59", "start_time")).toBe("23:59");
+    expect(() => assertTime("24:00", "end_time")).toThrow(
+      'end_time: "24:00" is not a time. Use HH:MM, 24h.',
+    );
+    expect(() => assertTime("5pm", "end_time")).toThrow("Use HH:MM, 24h.");
   });
 
   it("accepts only YYYY-MM months", () => {
