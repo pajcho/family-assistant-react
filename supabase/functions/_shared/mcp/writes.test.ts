@@ -647,6 +647,21 @@ describe("finding a termin", () => {
     );
   });
 
+  it("counts every-N weeks from the Belgrade day the activity was made, with no active_from", () => {
+    // Made Monday 30 November at 00:30 in Belgrade, still Sunday 29 November in
+    // UTC. The weeks of 30 November, 14 December... are on; in UTC they would
+    // be those of 23 November, 7 December... This pins all three rule checks
+    // (the finder, the refusal's reason and its next termins) to TIME_ZONE.
+    const biweekly = setup({
+      activity: activity({ created_at: "2026-11-29T23:30:00Z" }),
+      rules: [rule({ recurrence_interval_weeks: 2 })],
+    });
+    expect(findTermin(biweekly, { date: "2026-12-20" }).id).toBe(rule().id);
+    expect(() => findTermin(biweekly, { date: "2026-12-13" })).toThrow(
+      "Hor je svake druge nedelje, a ta nedelja nije na redu. Sledeći termini: nedelja 20. decembra 10:00-11:30, nedelja 3. januara 10:00-11:30.",
+    );
+  });
+
   it("refuses a member who does not attend", () => {
     expect(() => findTermin(setup({ person: JELENA }), { date: "2026-12-20" })).toThrow(
       "Jelena ne ide na aktivnost Hor. Na nju idu: Luca, Bianca. Ništa nije promenjeno.",
