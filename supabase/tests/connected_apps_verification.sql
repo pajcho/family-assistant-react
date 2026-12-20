@@ -829,6 +829,8 @@ SELECT format('UPDATE public.families SET connected_apps_enabled = NOT connected
               pg_temp.id('fam')) AS flip_switch
 \gset
 
+SET LOCAL ROLE authenticated;
+
 SELECT pg_temp.become('the member, app session', :'member');
 SELECT pg_temp.check('auth.uid() is the member', auth.uid()::text = :'member');
 SELECT pg_temp.try(:'flip_switch') AS member_flip \gset
