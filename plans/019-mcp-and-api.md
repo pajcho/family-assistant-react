@@ -796,7 +796,10 @@ Every request, in this order:
 4. Read the body text once and parse the JSON-RPC method and id. Later, hand
    `createMcpHandler` a fresh `new Request(req.url, { method, headers, body: text })`,
    never the original request. A body that does not parse goes to the handler
-   as is, which answers `-32700`.
+   as is, which answers `-32700`. A body that is a JSON array is a batch:
+   refuse it right here. MCP dropped batching in 2025-06-18, but the SDK still
+   runs a batch of up to 100 messages, and steps 5 and 7 look at one message,
+   so a `tools/call` inside a batch would get past them.
 5. The session check: `GET ${SUPABASE_URL}/auth/v1/oauth/userinfo` with the
    caller's `Authorization` header and a 5 s timeout.
 6. The user client: supabase-js `createClient` with `SUPABASE_URL`, the
@@ -815,6 +818,7 @@ What `mcp` answers when a check fails:
 | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | Token missing, expired or bad (step 2)                                                                                  | HTTP 401 with `WWW-Authenticate`                                                       | the same                                               |
 | Not an OAuth token, or a kid token (step 3)                                                                             | HTTP 403                                                                               | the same                                               |
+| A batch: the body is a JSON array, whatever it holds (step 4)                                                           | HTTP 400, a JSON-RPC error `-32600`                                                    | the same                                               |
 | Session ended: userinfo 401 or 403 (step 5)                                                                             | HTTP 200, an `isError` result with `SESSION_ENDED` and `_meta["mcp/www_authenticate"]` | HTTP 401 with `WWW-Authenticate`                       |
 | Auth unavailable: userinfo answers anything else, such as 404 `feature_disabled` (OAuth server off), a 5xx or a timeout | HTTP 200, an `isError` result with `UNAVAILABLE`                                       | passes                                                 |
 | Switch off (step 7)                                                                                                     | HTTP 200, an `isError` result with `SWITCH_OFF`                                        | passes (`initialize`, `server/discover`, `tools/list`) |
