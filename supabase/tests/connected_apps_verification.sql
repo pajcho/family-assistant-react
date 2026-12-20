@@ -768,11 +768,14 @@ SELECT pg_temp.check('neither authenticated nor anon can run purge_expired_compl
   AND NOT has_function_privilege('anon', 'public.purge_expired_completed_tasks()', 'EXECUTE')
   AND has_function_privilege('postgres', 'public.purge_expired_completed_tasks()', 'EXECUTE'));
 
--- The definer functions in public that authenticated can run, as reviewed in
--- plan 019 (section 4). A new one fails this check until someone has looked
--- at it: a writer must refuse public.is_oauth_client() (as
--- bump_receipt_import_rate does), anything else needs the maintainer's OK.
--- Keep this list in step with the one in connected_apps_catalog.sql.
+-- Every definer function in public that authenticated can run, as reviewed in
+-- plan 019 (section 4). Each one refuses public.is_oauth_client() first
+-- thing, as bump_receipt_import_rate does, or the maintainer reviews it and
+-- adds it to the reviewed list in connected_apps_catalog.sql. Either way its
+-- name goes here, and a new one fails this check until it is. The two lists
+-- differ on purpose: this one holds every such function,
+-- bump_receipt_import_rate included; the catalog's holds only the reviewed
+-- ones that do not refuse.
 WITH actual AS (
   SELECT p.proname::text AS name
   FROM pg_proc p
