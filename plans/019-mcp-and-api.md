@@ -1817,6 +1817,11 @@ The owner connects Claude Code, the Claude app (web) and ChatGPT (web):
   enough), click "Refresh tools" on the app's Settings page at
   chatgpt.com/plugins, and ask ChatGPT about the change. The result sets the
   README line for releases that change tools (6.7).
+- **The README:** with the matrix recorded, rewrite the lines it settles in
+  `README.md`: the Claude app's reconnect line (line 86 today) from "When a
+  connection ends", and ChatGPT's tool reload (lines 90-91 today) from
+  "Refresh tools", plus any other reconnect line a result contradicts. Commit
+  it to PR 3's branch, so it merges with release 2.
 
 ### 11.5 Prod smoke (owner, 9.4 step 11)
 
