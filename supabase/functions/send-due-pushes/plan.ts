@@ -469,7 +469,12 @@ function planDigest(
   );
   // One entry per (rule, participant) - the same granularity the agenda lists,
   // so two kids at the same practice read as two items in both places.
-  const activityCount = resolveActivityOccurrences(idx.activities, familyId, targetDate).length;
+  const activityCount = resolveActivityOccurrences(
+    idx.activities,
+    familyId,
+    targetDate,
+    pref.timezone,
+  ).length;
   // One entry per (task, occurrence) - a recurring chore counts once for the
   // day, however many people it is assigned to, which is how the Danas screen
   // draws it. A personal task counts for its owner alone.
@@ -636,9 +641,9 @@ function planActivityReminders(input: DispatchInput, idx: Index): PlannedClaim[]
   const aidx = idx.activities;
   if (aidx.familyIds.size === 0) return [];
 
-  // Pick a "family timezone" for the day-of-week / override lookups. Any auth
-  // user's tz works because we assume family members share a locale; falls
-  // back to Belgrade so kid-only activities still resolve.
+  // Pick a "family timezone" for the day-of-week, override and every-N-weeks
+  // lookups. Any auth user's tz works because we assume family members share a
+  // locale; falls back to Belgrade so kid-only activities still resolve.
   const familyTz = (familyId: string): string => {
     for (const p of idx.profilesByFamily.get(familyId) ?? []) {
       const tz = idx.tzByUser.get(p.id);
@@ -649,8 +654,9 @@ function planActivityReminders(input: DispatchInput, idx: Index): PlannedClaim[]
 
   const out: PlannedClaim[] = [];
   for (const familyId of aidx.familyIds) {
-    const familyToday = localDateISO(familyTz(familyId), input.now);
-    for (const occ of resolveActivityOccurrences(aidx, familyId, familyToday)) {
+    const tz = familyTz(familyId);
+    const familyToday = localDateISO(tz, input.now);
+    for (const occ of resolveActivityOccurrences(aidx, familyId, familyToday, tz)) {
       // Activities without an offset still count towards a digest, they just
       // have no reminder of their own.
       const remindMinutes = occ.activity.remind_minutes_before;

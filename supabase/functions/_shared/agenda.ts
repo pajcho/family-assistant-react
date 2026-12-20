@@ -7,7 +7,7 @@
 // resolver is `resolveBlocksInRange` in src/utils/activity.ts; Deno cannot
 // import across the frontend boundary, so the rules are restated here once and
 // both functions read this copy, which keeps the push job and the AI app from
-// drifting apart.
+// drifting apart. agenda.parity.test.ts keeps this copy and the app's in step.
 //
 // Pure: no Supabase client, no Deno globals, so vitest runs it as is (see
 // send-due-pushes/plan.test.ts, which exercises it through `planDispatch`).
@@ -198,8 +198,16 @@ export interface RuleTermin {
   override: ActivityOverrideRow | null;
 }
 
-/** Pass 1: every (rule, participant) whose rule fires on `date`. */
-export function ruleTerminsOn(aidx: ActivityIndex, familyId: string, date: string): RuleTermin[] {
+/**
+ * Pass 1: every (rule, participant) whose rule fires on `date`, a day in the
+ * time zone `tz`.
+ */
+export function ruleTerminsOn(
+  aidx: ActivityIndex,
+  familyId: string,
+  date: string,
+  tz: string,
+): RuleTermin[] {
   const out: RuleTermin[] = [];
   for (const rule of aidx.rulesByFamily.get(familyId) ?? []) {
     const activity = aidx.activityById.get(rule.activity_id);
@@ -208,7 +216,9 @@ export function ruleTerminsOn(aidx: ActivityIndex, familyId: string, date: strin
     if (!persons || persons.length === 0) continue;
 
     for (const personId of persons) {
-      if (!matchesRuleOnDate(activity, rule, aidx.anchorByPerson.get(personId), date)) continue;
+      if (!matchesRuleOnDate(activity, rule, aidx.anchorByPerson.get(personId), date, tz)) {
+        continue;
+      }
       const override = aidx.overrideByKey.get(activityOverrideKey(rule.id, date, personId)) ?? null;
       out.push({ activity, rule, personId, date, override });
     }
@@ -292,9 +302,10 @@ export interface ActivityOccurrence {
 }
 
 /**
- * Every weekly-activity occurrence a family actually has on `date`: cancelled
- * and moved-away termins are dropped, same-day reschedules take their new
- * start, and termins moved here from another day are added.
+ * Every weekly-activity occurrence a family actually has on `date`, a day in
+ * the time zone `tz`: cancelled and moved-away termins are dropped, same-day
+ * reschedules take their new start, and termins moved here from another day
+ * are added.
  *
  * Shared by the digest (which counts them) and the reminder path (which fires
  * on the ones carrying `remind_minutes_before`), so the two can never drift.
@@ -303,10 +314,11 @@ export function resolveActivityOccurrences(
   aidx: ActivityIndex,
   familyId: string,
   date: string,
+  tz: string,
 ): ActivityOccurrence[] {
   const out: ActivityOccurrence[] = [];
 
-  for (const t of ruleTerminsOn(aidx, familyId, date)) {
+  for (const t of ruleTerminsOn(aidx, familyId, date, tz)) {
     if (t.override?.action === "cancel") continue;
     if (movedAway(t.override, date)) continue; // shows up on its new day via pass 2
     const startTime = sameDayReschedule(t.override, date)?.start ?? t.rule.start_time.slice(0, 5);
@@ -338,15 +350,17 @@ export function activityOverrideKey(scheduleId: string, date: string, personId: 
 }
 
 /**
- * Returns true if `rule` fires on `localDate` for the person owning
- * `shiftAnchor`, ignoring any override row (override application happens after
- * this check so a cancel can still see the underlying "would have fired" state).
+ * Returns true if `rule` fires on `localDate` (a day in the time zone `tz`)
+ * for the person owning `shiftAnchor`, ignoring any override row (override
+ * application happens after this check so a cancel can still see the
+ * underlying "would have fired" state).
  */
 export function matchesRuleOnDate(
   activity: ActivityRow,
   rule: ScheduleRuleRow,
   shiftAnchor: ShiftAnchorRow | undefined,
   localDate: string,
+  tz: string,
 ): boolean {
   // Day-of-week
   if (rule.day_of_week !== mondayFirstDowFor(localDate)) return false;
@@ -355,12 +369,11 @@ export function matchesRuleOnDate(
   if (activity.active_from && localDate < activity.active_from) return false;
   if (activity.active_to && localDate > activity.active_to) return false;
 
-  // Every-N-weeks modulo against the activity's anchor (Monday of active_from
-  // or created_at).
+  // Every-N-weeks modulo against the activity's anchor week.
   const interval = Math.max(1, Math.floor(rule.recurrence_interval_weeks || 1));
   if (interval > 1) {
-    const anchorSource = (activity.active_from ?? activity.created_at).slice(0, 10);
-    const diff = weeksBetweenMondays(mondayOfWeek(anchorSource), mondayOfWeek(localDate));
+    const anchorMonday = mondayOfWeek(activityAnchorDate(activity, tz));
+    const diff = weeksBetweenMondays(anchorMonday, mondayOfWeek(localDate));
     if (diff < 0 || diff % interval !== 0) return false;
   }
 
@@ -373,6 +386,18 @@ export function matchesRuleOnDate(
   }
 
   return true;
+}
+
+/**
+ * The day the every-N-weeks count starts from: `active_from` when the activity
+ * has a season, else the day it was created on in `tz`. The app reads
+ * `created_at` in the device's time zone (`getWeekStart` in
+ * src/utils/activity.ts). The UTC date would put an activity created just
+ * after midnight on a Monday into the week before, and its termins on the
+ * other weeks (agenda.parity.test.ts).
+ */
+function activityAnchorDate(activity: ActivityRow, tz: string): string {
+  return activity.active_from ?? localDateISO(tz, new Date(activity.created_at));
 }
 
 export function deriveShiftForWeek(

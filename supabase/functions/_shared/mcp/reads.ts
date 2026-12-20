@@ -47,7 +47,7 @@ import {
   paymentOverrideKey,
   paymentOverridesByKey,
 } from "../money.ts";
-import { belgradeToday, eachDay, hhmm, weekdayName, weekdayOf } from "./dates.ts";
+import { belgradeToday, eachDay, hhmm, TIME_ZONE, weekdayName, weekdayOf } from "./dates.ts";
 
 // ──── Rows, as the shell selects them ────
 
@@ -455,7 +455,7 @@ export function agendaAnswer(input: AgendaInput) {
         };
       });
 
-    const termins = ruleTerminsOn(aidx, input.familyId, date)
+    const termins = ruleTerminsOn(aidx, input.familyId, date, TIME_ZONE)
       .filter((t) => forPerson([t.personId]))
       .map((t) => ({
         activity: t.activity.name,
