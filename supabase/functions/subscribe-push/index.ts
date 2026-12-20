@@ -10,10 +10,16 @@
 // RLS does the access check - the function runs under the caller's JWT,
 // so the `INSERT/UPDATE` is rejected if `user_id` doesn't match
 // `auth.uid()`. No service-role usage here; that's reserved for the
-// future cron job that sends pushes.
+// future cron job that sends pushes. A connected app's token is refused
+// before anything else.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import {
+  CONNECTED_APP_REFUSAL,
+  decodeAccessTokenClaims,
+  isOAuthClientToken,
+} from "../_shared/authProof.ts";
 import { publishableKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
@@ -38,6 +44,12 @@ Deno.serve(async (req) => {
 
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) return json({ error: "missing_auth_header" }, 401);
+  // A connected app's token could otherwise subscribe its own endpoint to
+  // this member's push notifications. verify_jwt is on, so the platform has
+  // already checked the token and its claims can be read as they are.
+  if (isOAuthClientToken(decodeAccessTokenClaims(authHeader.replace(/^Bearer\s+/i, "")))) {
+    return json({ error: CONNECTED_APP_REFUSAL }, 403);
+  }
 
   const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", publishableKey(), {
     global: { headers: { Authorization: authHeader } },

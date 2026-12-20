@@ -4,6 +4,7 @@ import {
   checkPasswordProof,
   decodeAccessTokenClaims,
   isKidToken,
+  isOAuthClientToken,
   REAUTH_MAX_AGE_SECONDS,
 } from "./authProof.ts";
 
@@ -55,6 +56,22 @@ describe("isKidToken", () => {
     expect(isKidToken(null)).toBe(false);
     // Only the literal boolean counts - a string is not a kid claim.
     expect(isKidToken({ app_metadata: { kid: "true" } })).toBe(false);
+  });
+});
+
+describe("isOAuthClientToken", () => {
+  it("spots a connected app's token by its client_id", () => {
+    const claims = decodeAccessTokenClaims(
+      token({ sub: "user-1", session_id: "session-a", client_id: "client-1" }),
+    );
+    expect(isOAuthClientToken(claims)).toBe(true);
+  });
+
+  it("lets the app's own sessions through", () => {
+    expect(isOAuthClientToken({ sub: "user-1", session_id: "session-a" })).toBe(false);
+    expect(isOAuthClientToken({ app_metadata: { kid: true } })).toBe(false);
+    expect(isOAuthClientToken({ client_id: "" })).toBe(false);
+    expect(isOAuthClientToken(null)).toBe(false);
   });
 });
 

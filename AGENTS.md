@@ -128,6 +128,33 @@ display the forbidden characters in order to explain what they are.
   second (`date -u +%Y%m%d%H%M%S`, e.g. `20261026123105_expense_extras.sql`),
   never a rounded value like `...120000`. Several agents often write
   migrations in parallel, and rounded timestamps collide.
+- A migration that adds a table, policy, view or SECURITY DEFINER function
+  keeps connected apps (`CONTEXT.md`) out, the way
+  `supabase/migrations/20261219220818_ai_token_guards.sql` does:
+  - A new table in `public` gets RLS plus the four restrictive "Connected
+    apps" policies. A table that holds a secret also gets "Connected apps: no
+    reads", and its name goes into both test deny lists: the `deny_list` CTE
+    in `supabase/tests/connected_apps_catalog.sql` and `pg_temp.deny_list()`
+    in `supabase/tests/connected_apps_verification.sql`.
+  - A policy that needs a value from its own table gets it from a definer
+    helper such as `public.auth_user_family_id()`. Once the "Connected apps"
+    policies are on a table, a sub-select that reaches that table again fails
+    with "infinite recursion detected in policy", whether it sits in a policy
+    on that table or comes back to it through another table's policy. The
+    catalog query spots only the first case; only the verification script,
+    run locally, catches the second, through its write sweep and INSERT plans.
+  - A definer function `authenticated` can run raises first thing when
+    `public.is_oauth_client()` is true, or the maintainer reviews it and adds
+    it to the reviewed list in `supabase/tests/connected_apps_catalog.sql`.
+    Either way its name goes on the exact list in section 8 of
+    `supabase/tests/connected_apps_verification.sql`: that check fails on
+    every new definer function, even one that refuses connected apps.
+  - A view is `security_invoker`, or filters out `public.is_oauth_client()`
+    itself.
+
+  Done when `supabase/tests/connected_apps_catalog.sql` returns no rows and
+  `supabase/tests/connected_apps_verification.sql`, run against a local
+  database, ends with "All checks passed.".
 
 ## Agent skills
 

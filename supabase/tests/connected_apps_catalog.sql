@@ -1,0 +1,152 @@
+-- Catalog check for the connected apps guards (plan 019, 11.1).
+--
+-- One read-only query with no psql commands, so it runs as is in the Supabase
+-- SQL editor as well as through psql. It answers one row per problem and NO
+-- ROWS when every guard is in place. It is the prod check after each migration
+-- push (plan 019, 9.2 step 2 and 9.4 step 2): a row is a STOP.
+--
+--   docker exec -i <db container> psql -U postgres -d postgres -X -q \
+--     -f - < supabase/tests/connected_apps_catalog.sql
+--
+-- What it checks, all from 20261219220818_ai_token_guards.sql:
+--   - every table in `public` has RLS;
+--   - every such table has the four RESTRICTIVE "Connected apps" policies for
+--     `authenticated`, each built on `public.is_oauth_client()`, the read one
+--     with the `private.is_mcp_request()` header exception;
+--   - every deny-list table also has "Connected apps: no reads";
+--   - no policy reads its own table through a sub-select. Once the guards put
+--     a sub-select into every table's policies, Postgres rejects that as
+--     "infinite recursion detected in policy" (section 5 of the migration);
+--   - `private.is_mcp_request()` exists and is SECURITY DEFINER;
+--   - every view `authenticated` can read is `security_invoker`, or filters
+--     out `public.is_oauth_client()` itself (google_connections_safe does);
+--   - every SECURITY DEFINER function in `public` that `authenticated` can run
+--     refuses `public.is_oauth_client()`, or is on the reviewed list below.
+--     That covers `bump_receipt_import_rate` (refuses) and
+--     `purge_expired_completed_tasks` (nobody but `postgres` may run it).
+--
+-- Release 2 (PR 2 and PR 3) adds its own branches below.
+
+WITH rls_tables AS (
+  SELECT c.oid, c.relname
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relrowsecurity
+),
+-- One row per policy every RLS table must have. `qual` and `check` are LIKE
+-- patterns for the USING and WITH CHECK expressions, '' when there must be
+-- none.
+expected (polname, cmd, qual, "check") AS (
+  VALUES ('Connected apps: reads', 'r', '%NOT%is_oauth_client%OR%is_mcp_request%', ''),
+         ('Connected apps: inserts', 'a', '', '%NOT%is_oauth_client%'),
+         ('Connected apps: updates', 'w', '%NOT%is_oauth_client%', '%NOT%is_oauth_client%'),
+         ('Connected apps: deletes', 'd', '%NOT%is_oauth_client%', '')
+),
+deny_list (name) AS (
+  SELECT unnest(ARRAY[
+    'kid_access', 'kid_devices', 'kid_invites', 'push_subscriptions',
+    'notification_log', 'notification_outbox', 'notification_preferences',
+    'google_connections', 'google_calendars', 'google_sync_preferences',
+    'receipt_import_rate'
+  ])
+)
+SELECT 'table without RLS: ' || c.relname AS problem
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relrowsecurity
+
+UNION ALL
+SELECT 'missing or wrong policy "' || e.polname || '" on ' || t.relname
+FROM rls_tables t
+CROSS JOIN expected e
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_policy p
+  WHERE p.polrelid = t.oid
+    AND p.polname = e.polname
+    AND p.polcmd = e.cmd
+    AND NOT p.polpermissive
+    AND p.polroles = ARRAY['authenticated'::regrole]::oid[]
+    AND coalesce(pg_get_expr(p.polqual, p.polrelid), '') LIKE e.qual
+    AND coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') LIKE e."check"
+)
+
+UNION ALL
+SELECT 'deny-list table is missing: ' || d.name
+FROM deny_list d
+WHERE to_regclass('public.' || d.name) IS NULL
+
+UNION ALL
+SELECT 'missing or wrong "Connected apps: no reads" on ' || d.name
+FROM deny_list d
+WHERE to_regclass('public.' || d.name) IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_policy p
+    WHERE p.polrelid = to_regclass('public.' || d.name)
+      AND p.polname = 'Connected apps: no reads'
+      AND p.polcmd = 'r'
+      AND NOT p.polpermissive
+      AND p.polroles = ARRAY['authenticated'::regrole]::oid[]
+      AND pg_get_expr(p.polqual, p.polrelid) LIKE '%NOT%is_oauth_client%'
+      AND pg_get_expr(p.polqual, p.polrelid) NOT LIKE '%is_mcp_request%'
+  )
+
+UNION ALL
+-- The table name may come back with or without `public.`, depending on the
+-- search_path of whoever runs this.
+SELECT 'policy "' || p.polname || '" on ' || c.relname
+       || ' reads its own table through a sub-select'
+FROM pg_policy p
+JOIN pg_class c ON c.oid = p.polrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND concat_ws(' ', pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
+      ~* ('\m(from|join)\s+(public\.)?' || c.relname || '\M')
+
+UNION ALL
+SELECT 'private.is_mcp_request() is missing or not SECURITY DEFINER'
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'private' AND p.proname = 'is_mcp_request' AND p.prosecdef
+)
+
+UNION ALL
+SELECT 'view ' || c.relname || ' is a definer view that does not filter out connected apps'
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relkind IN ('v', 'm')
+  AND has_table_privilege('authenticated', c.oid, 'SELECT')
+  AND NOT EXISTS (
+    SELECT 1 FROM unnest(c.reloptions) AS o (opt)
+    WHERE lower(o.opt) IN ('security_invoker=true', 'security_invoker=on', 'security_invoker=1')
+  )
+  AND pg_get_viewdef(c.oid) NOT LIKE '%is_oauth_client%'
+
+UNION ALL
+SELECT 'SECURITY DEFINER function ' || p.oid::regprocedure::text
+       || ' can be run by authenticated but does not refuse connected apps'
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.prokind = 'f'
+  AND p.prosecdef
+  AND p.prorettype <> 'trigger'::regtype
+  AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+  AND p.prosrc NOT LIKE '%is_oauth_client%'
+  -- Reviewed in plan 019 (section 4) and safe for a connected app's token.
+  -- Add a function here only after the maintainer has looked at it.
+  AND p.proname <> ALL (ARRAY[
+    -- Return only the caller's own ids or a yes or no; policies call them.
+    'auth_user_family_id', 'audit_actor_id', 'kid_profile_id', 'kid_family_id',
+    'is_family_admin', 'profile_has_login',
+    -- Write only for a kid session, which never holds a connected app's token:
+    -- kid_complete_task raises for any other session, kid_set_theme is a no-op.
+    'kid_complete_task', 'kid_set_theme'
+  ])
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_depend d
+    WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+  )
+
+ORDER BY 1;

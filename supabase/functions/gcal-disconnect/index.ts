@@ -11,6 +11,11 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import {
+  CONNECTED_APP_REFUSAL,
+  decodeAccessTokenClaims,
+  isOAuthClientToken,
+} from "../_shared/authProof.ts";
 import { secretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
@@ -25,8 +30,11 @@ Deno.serve(async (req) => {
 
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) return json({ error: "missing_auth_header" }, 401);
-  const callerId = decodeJwtSub(authHeader.replace(/^Bearer\s+/i, ""));
+  const claims = decodeAccessTokenClaims(authHeader.replace(/^Bearer\s+/i, ""));
+  const callerId = claims?.sub;
   if (!callerId) return json({ error: "unauthorized" }, 401);
+  // A connected app never unlinks a Google account.
+  if (isOAuthClientToken(claims)) return json({ error: CONNECTED_APP_REFUSAL }, 403);
 
   let body: { id?: string };
   try {
@@ -81,22 +89,4 @@ function json(payload: unknown, status = 200): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-}
-
-/**
- * Pulls `sub` (the user UUID) out of a JWT without verifying the signature.
- * Safe because the Functions platform verified the JWT before invoking this
- * handler (default verify_jwt = true). Mirrors manage-family-login.
- */
-function decodeJwtSub(token: string): string | null {
-  try {
-    const payload = token.split(".")[1];
-    if (!payload) return null;
-    const padded = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const decoded = atob(padded + "===".slice((padded.length + 3) % 4));
-    const claims = JSON.parse(decoded) as { sub?: string };
-    return claims.sub ?? null;
-  } catch {
-    return null;
-  }
 }

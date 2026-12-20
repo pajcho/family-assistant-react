@@ -14,6 +14,11 @@
 //   { action: "set_sharing", calendarId, sharing }  -> update one calendar's sharing
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import {
+  CONNECTED_APP_REFUSAL,
+  decodeAccessTokenClaims,
+  isOAuthClientToken,
+} from "../_shared/authProof.ts";
 import { getFreshAccessToken, googleGet, ReauthRequiredError } from "../_shared/google.ts";
 import {
   CALENDAR_SELECT,
@@ -59,8 +64,11 @@ Deno.serve(async (req) => {
 
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) return json({ error: "missing_auth_header" }, 401);
-  const callerId = decodeJwtSub(authHeader.replace(/^Bearer\s+/i, ""));
+  const claims = decodeAccessTokenClaims(authHeader.replace(/^Bearer\s+/i, ""));
+  const callerId = claims?.sub;
   if (!callerId) return json({ error: "unauthorized" }, 401);
+  // A connected app's token could otherwise flip a private calendar to family.
+  if (isOAuthClientToken(claims)) return json({ error: CONNECTED_APP_REFUSAL }, 403);
 
   let body: Body;
   try {
@@ -291,21 +299,4 @@ function json(payload: unknown, status = 200): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-}
-
-/**
- * Pulls `sub` (the user UUID) out of a JWT without verifying the signature.
- * Safe because the Functions platform verified the JWT first (verify_jwt = true).
- */
-function decodeJwtSub(token: string): string | null {
-  try {
-    const payload = token.split(".")[1];
-    if (!payload) return null;
-    const padded = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const decoded = atob(padded + "===".slice((padded.length + 3) % 4));
-    const claims = JSON.parse(decoded) as { sub?: string };
-    return claims.sub ?? null;
-  } catch {
-    return null;
-  }
 }
