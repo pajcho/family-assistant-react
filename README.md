@@ -66,7 +66,8 @@ own app with the server URL `https://tiokicffpbzqgrsqrkgt.supabase.co/functions/
 signs in with their family account:
 
 - **Claude Code:** `claude mcp add --transport http family https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/mcp`,
-  then `/mcp` to sign in.
+  then `/mcp` to sign in. If sign-in fails with "Dynamic Client Registration rejected (HTTP 404)",
+  run `claude mcp remove family`, add it again, start Claude Code, then `/mcp`.
 - **The Claude app:** Customize > Connectors > Add > Add custom connector, paste the URL, Add, then
   Connect. One connection serves web, desktop and mobile, and Claude Code for the same Claude
   account. On Team and Enterprise plans an Owner adds the connector and members connect.
