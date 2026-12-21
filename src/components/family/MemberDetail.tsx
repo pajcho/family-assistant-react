@@ -78,7 +78,7 @@ export function MemberDetail({
   const disableLogin = useDisableMemberLogin();
 
   const [createLoginOpen, setCreateLoginOpen] = useState(false);
-  const [confirm, setConfirm] = useState<null | "remove" | "student-off">(null);
+  const [confirm, setConfirm] = useState<null | "disable-login" | "remove" | "student-off">(null);
 
   const name =
     getDisplayName({ firstName: member.first_name, lastName: member.last_name, email: null }) ||
@@ -160,7 +160,7 @@ export function MemberDetail({
               size="sm"
               className="text-destructive hover:bg-neg-soft hover:text-destructive"
               disabled={isSelf || isLastAdmin || disableLogin.isPending}
-              onClick={() => disableLogin.mutate(member.id)}
+              onClick={() => setConfirm("disable-login")}
             >
               {disableLogin.isPending ? "Gašenje…" : "Ugasi nalog"}
             </Button>
@@ -249,6 +249,25 @@ export function MemberDetail({
         member={member}
         memberName={name}
         onCreated={onMemberReplaced}
+      />
+
+      {/* Turning a login off deletes the member's auth user (see
+          `useDisableMemberLogin`), so it asks first, like the other
+          destructive actions here. */}
+      <ConfirmDialog
+        open={confirm === "disable-login"}
+        onOpenChange={(open) => {
+          if (!open) setConfirm(null);
+        }}
+        title="Ugasiti nalog?"
+        message={`${name} više neće moći da se prijavi i odjaviće se sa svih uređaja. Ostaje u porodici sa svim aktivnostima, a nov nalog možeš da napraviš kad zatreba.`}
+        confirmLabel="Ugasi nalog"
+        loading={disableLogin.isPending}
+        onConfirm={() =>
+          disableLogin.mutate(member.id, {
+            onSuccess: () => setConfirm(null),
+          })
+        }
       />
 
       <ConfirmDialog
