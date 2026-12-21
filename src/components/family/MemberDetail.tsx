@@ -175,7 +175,7 @@ export function MemberDetail({
         ) : (
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">
-              Nema nalog. Napravi mu login da bi mogao sam da se prijavi.
+              Nema nalog. Sa nalogom može samostalno da se prijavi u aplikaciju.
             </p>
             <Button variant="outline" size="sm" onClick={() => setCreateLoginOpen(true)}>
               Napravi nalog
@@ -515,8 +515,8 @@ function CreateLoginDialog({
         <ResponsiveDialogHeader>
           <ResponsiveDialogTitle>Napravi nalog</ResponsiveDialogTitle>
           <ResponsiveDialogDescription>
-            {memberName} će se prijavljivati ovim email-om i lozinkom. Lozinku kasnije može sam da
-            promeni.
+            {memberName} će se prijavljivati ovim email-om i lozinkom. Lozinku kasnije može
+            samostalno da promeni.
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
         <form onSubmit={submit} className="space-y-4">
