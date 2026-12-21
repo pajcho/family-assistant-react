@@ -14,6 +14,20 @@ export interface ToolResult {
 /** An English message the AI app reads and fixes its call by. */
 export class ToolError extends Error {}
 
+/** How every refusal a member reads ends (plan 019, 7.3). */
+export const NOTHING_CHANGED = "Ništa nije promenjeno.";
+
+/**
+ * A refusal the member must hear, not one the AI app can fix on its own: a
+ * Serbian sentence, ending with NOTHING_CHANGED. The shell answers it like
+ * any ToolError.
+ */
+export class MemberRefusal extends ToolError {
+  constructor(text: string) {
+    super(`${text} ${NOTHING_CHANGED}`);
+  }
+}
+
 export function okResult(payload: unknown): ToolResult {
   return { content: [{ type: "text", text: JSON.stringify(payload, null, 1) }] };
 }

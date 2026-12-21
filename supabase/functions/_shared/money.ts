@@ -2,9 +2,11 @@
 //
 // The payment occurrence walk and the monthly budget cycle, restated for Deno
 // from src/utils/payment.ts (`expandPaymentOccurrences`, `isPaymentOverdue`)
-// and src/utils/budget.ts (`computeMonthlyCycle`). `mcp` answers an AI app's
-// `get_agenda`, `list_payments` and `get_budget_month` with them, and those
-// numbers have to match the Budget page and the agenda for the same month.
+// and src/utils/budget.ts (`computeMonthlyCycle`), plus the expense form's
+// currency conversion (`convertToRsd`, src/utils/currency.ts). `mcp` answers
+// an AI app's `get_agenda`, `list_payments` and `get_budget_month` with them,
+// and those numbers have to match the Budget page and the agenda for the same
+// month.
 // The two copies cannot import each other (different runtimes, no bundler on
 // the edge), so `money.parity.test.ts` compares their output over a generated
 // corpus.
@@ -250,6 +252,17 @@ export function computeMonthlyCycle(input: MonthlyCycleInput): MonthlyCycle {
     projectedRemaining,
     perCategory,
   };
+}
+
+/**
+ * A foreign amount in RSD at `rate`, rounded to the para, as the expense form
+ * converts it (`convertToRsd` in src/utils/currency.ts). EPSILON keeps a float
+ * artifact like 5868.755 from rounding down to 5868.75. `mcp`'s `add_expense`
+ * uses it, so an expense an AI app writes stores the same RSD amount the app
+ * would.
+ */
+export function convertToRsd(amount: number, rate: number): number {
+  return Math.round((amount * rate + Number.EPSILON) * 100) / 100;
 }
 
 // --- date math (UTC, so the result never depends on the runtime's time zone) ---

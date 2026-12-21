@@ -183,11 +183,17 @@ function timeText(start: string | null | undefined, end: string | null | undefin
   return "all day";
 }
 
-/** Links into the app (plan 019, section 4, "Links"): a day, a list, the Inbox, a money tab. */
+/**
+ * Links into the app (plan 019, section 4, "Links"): a day, a list, the Inbox,
+ * a money tab, and the two pages that still show a cancelled item, which the
+ * Kalendar leaves out: the events list and the Aktivnosti week of a date.
+ */
 export function appLinks(appUrl: string) {
   const base = appUrl.replace(/\/+$/, "");
   return {
     day: (date: string) => `${base}/calendar?day=${date}`,
+    events: `${base}/events`,
+    activityWeek: (date: string) => `${base}/activities?day=${date}`,
     list: (listId: string) => `${base}/tasks/${listId}`,
     inbox: `${base}/tasks/inbox`,
     expenses: `${base}/money?tab=expenses`,
@@ -450,7 +456,9 @@ export function agendaAnswer(input: AgendaInput) {
             (eventPeople.get(e.id) ?? []).map((p) => p.person_id),
             names,
           ),
-          ...(e.canceled_at ? { cancelled: { reason: e.cancel_reason } } : {}),
+          // The Kalendar leaves a cancelled event out, so it links to the events
+          // list, where it shows struck through with "Vrati događaj".
+          ...(e.canceled_at ? { cancelled: { reason: e.cancel_reason, link: links.events } } : {}),
           ...(e.reschedule_reason ? { reschedule_reason: e.reschedule_reason } : {}),
         };
       });
@@ -464,7 +472,7 @@ export function agendaAnswer(input: AgendaInput) {
         person: names.get(t.personId) ?? t.personId,
         person_id: t.personId,
         time: timeText(t.rule.start_time, t.rule.end_time),
-        ...terminChange(t.override, date),
+        ...terminChange(t.override, date, links),
       }))
       .sort((a, b) => a.time.localeCompare(b.time));
 
@@ -529,10 +537,18 @@ export function agendaAnswer(input: AgendaInput) {
 }
 
 /** How an override changes a termin, as `get_agenda` shows it on the termin's own day. */
-function terminChange(override: ActivityOverrideRow | null, date: string) {
+function terminChange(
+  override: ActivityOverrideRow | null,
+  date: string,
+  links: ReturnType<typeof appLinks>,
+) {
   if (!override) return {};
   const note = override.note ?? null;
-  if (override.action === "cancel") return { change: { cancelled: true, note } };
+  // The Kalendar leaves a cancelled termin out; the Aktivnosti week shows it as
+  // a ghost that opens "Vrati u redovan termin".
+  if (override.action === "cancel") {
+    return { change: { cancelled: true, note, link: links.activityWeek(date) } };
+  }
   const sameDay = sameDayReschedule(override, date);
   if (sameDay) {
     return { change: { moved_to: { date, time: `${sameDay.start}-${sameDay.end}` }, note } };
@@ -597,7 +613,8 @@ export function searchAnswer(input: SearchInput) {
       date: e.date,
       ...(eventLastDay(e) !== e.date ? { last_day: eventLastDay(e) } : {}),
       ...(e.canceled_at ? { cancelled: true } : {}),
-      link: links.day(e.date),
+      // A cancelled event is not on its day in the Kalendar, only in the events list.
+      link: e.canceled_at ? links.events : links.day(e.date),
     })),
     activities: input.activities.map((a) => ({ id: a.id, name: a.name })),
     lists: input.lists

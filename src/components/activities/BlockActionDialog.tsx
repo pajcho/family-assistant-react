@@ -29,9 +29,15 @@ import { LinkedMoneyViewer, type LinkedMoneyTarget } from "@/components/payments
 import { ActivityMoneySection } from "@/components/activities/ActivityMoneySection";
 import type { Activity, Profile } from "@/types/database";
 import { fallbackColorForProfile, type ResolvedActivityBlock } from "@/utils/activity";
-import { srLocale } from "@/utils/date";
+import { terminChangeCaption } from "@/utils/connectedAppMark";
+import { formatDateTime, formatRelative, srLocale } from "@/utils/date";
 import { getDisplayName } from "@/utils/identity";
-import { useDeleteActivityOverride, useUpsertActivityOverride } from "@/hooks/useActivityOverrides";
+import {
+  useActivityOverrides,
+  useDeleteActivityOverride,
+  useUpsertActivityOverride,
+} from "@/hooks/useActivityOverrides";
+import { useFamilyMembers } from "@/hooks/useFamilyMembers";
 
 /**
  * Per-occurrence action menu opened by clicking a block in WeekGrid.
@@ -211,20 +217,23 @@ function BlockActionSheet({
           ) : null}
 
           {view === "money" ? null : hasOverride ? (
-            <OverrideBanner
-              action={overrideAction!}
-              originalDate={originalDate}
-              originalStart={block.override!.originalStartTime}
-              originalEnd={block.override!.originalEndTime}
-              // For moved blocks we pull the target time pair from
-              // rescheduledStartTime (set on the moved-away ghost) or fall
-              // back to the block's own times (which are the override times
-              // on moved-here / same-day reschedule).
-              newDate={block.override!.movedTo ?? (block.override!.movedFrom ? block.date : null)}
-              newStart={block.override!.rescheduledStartTime ?? block.startTime}
-              newEnd={block.override!.rescheduledEndTime ?? block.endTime}
-              note={block.override!.note}
-            />
+            <>
+              <OverrideBanner
+                action={overrideAction!}
+                originalDate={originalDate}
+                originalStart={block.override!.originalStartTime}
+                originalEnd={block.override!.originalEndTime}
+                // For moved blocks we pull the target time pair from
+                // rescheduledStartTime (set on the moved-away ghost) or fall
+                // back to the block's own times (which are the override times
+                // on moved-here / same-day reschedule).
+                newDate={block.override!.movedTo ?? (block.override!.movedFrom ? block.date : null)}
+                newStart={block.override!.rescheduledStartTime ?? block.startTime}
+                newEnd={block.override!.rescheduledEndTime ?? block.endTime}
+                note={block.override!.note}
+              />
+              <TerminChangeCaption overrideId={block.override!.id} />
+            </>
           ) : (
             <div className="mb-4 rounded-md bg-muted px-3 py-2 text-sm text-foreground/60">
               Redovan termin:{" "}
@@ -447,6 +456,38 @@ function OverrideBanner({
         {note ? <div className="mt-0.5 text-xs opacity-80">{note}</div> : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * Who changed this termin, and when: "Otkazano: Nikola · preko povezane
+ * aplikacije · pre 2 sata" (plan 019, 7.2). The override row comes from the
+ * family's overrides query, which every screen that opens this dialog has
+ * already loaded, so this costs no request. Renders nothing until it is there.
+ */
+function TerminChangeCaption({ overrideId }: { overrideId: string }) {
+  const { data: overrides } = useActivityOverrides();
+  const { byId } = useFamilyMembers();
+  const row = overrides?.find((o) => o.id === overrideId);
+  if (!row) return null;
+
+  const editor = row.updated_by_id ? byId.get(row.updated_by_id) : undefined;
+  const author = editor
+    ? getDisplayName({ firstName: editor.first_name, lastName: editor.last_name, email: null }) ||
+      null
+    : null;
+
+  return (
+    <p className="-mt-2.5 mb-4 px-0.5 text-xs text-muted-foreground">
+      <span title={formatDateTime(row.updated_at)}>
+        {terminChangeCaption({
+          action: row.action,
+          author,
+          viaConnectedApp: !!row.via_client_id,
+          when: formatRelative(row.updated_at),
+        })}
+      </span>
+    </p>
   );
 }
 

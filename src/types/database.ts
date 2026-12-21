@@ -581,7 +581,7 @@ export type ActivityOverrideAction = "cancel" | "reschedule";
  * is silent (shift flipped, season ended, activity paused), the override
  * lies dormant in the database and reactivates when conditions return.
  */
-export interface ActivityOverride {
+export interface ActivityOverride extends AuditedByMember {
   id: string;
   schedule_id: string;
   family_id: string;
@@ -605,6 +605,11 @@ export interface ActivityOverride {
    */
   override_date: string | null;
   note: string | null;
+  /**
+   * The OAuth client of the connected app (AI app) that made the last change,
+   * NULL when it was made in the app. Stamped by a trigger from the token.
+   */
+  via_client_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1134,6 +1139,11 @@ export interface AuditLogEntry {
    * something a person can read.
    */
   changes: Record<string, [unknown, unknown]> | null;
+  /**
+   * The OAuth client of the connected app (AI app) behind this change, from
+   * the signed token; NULL for a change made in the app.
+   */
+  via_client_id: string | null;
   created_at: string;
 }
 

@@ -13,7 +13,7 @@ import {
   Squares2X2Icon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
-import { addDays, format, parseISO } from "date-fns";
+import { addDays, format, isValid, parseISO } from "date-fns";
 
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -56,7 +56,7 @@ import { useSchoolTimetable } from "@/hooks/useSchoolTimetable";
 import { useWeekActivities } from "@/hooks/useWeekActivities";
 import { useWeekSchool } from "@/hooks/useWeekSchool";
 import type { Activity, Profile, SchoolShift, TimetableVariant } from "@/types/database";
-import { fallbackColorForProfile, getThisWeekStart } from "@/utils/activity";
+import { fallbackColorForProfile, getThisWeekStart, getWeekStart } from "@/utils/activity";
 import { timeBandForWeek } from "@/utils/schoolTimetable";
 import { formatDate, srLocale } from "@/utils/date";
 import { getDisplayName } from "@/utils/identity";
@@ -65,11 +65,24 @@ export const Route = createFileRoute("/_app/activities")({
   // `?edit=<activityId>` deep-links the edit form open - used by the
   // dashboard's "Izmeni aktivnost" so it lands here with the dialog already
   // showing instead of dumping the user on the page.
-  validateSearch: (search: Record<string, unknown>): { edit?: string } => ({
+  // `?day=YYYY-MM-DD` opens the week that holds that day - the link an AI app
+  // gives after it cancels a termin, since only this grid still shows a
+  // cancelled termin (the Kalendar leaves it out).
+  validateSearch: (search: Record<string, unknown>): { edit?: string; day?: string } => ({
     edit: typeof search.edit === "string" ? search.edit : undefined,
+    day: isDay(search.day) ? search.day : undefined,
   }),
   component: ActivitiesPage,
 });
+
+/** A real YYYY-MM-DD date. The shape alone would let "2026-02-30" through. */
+function isDay(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    isValid(parseISO(value + "T12:00:00"))
+  );
+}
 
 function ActivitiesPage() {
   const { profile } = useProfile();
@@ -78,10 +91,25 @@ function ActivitiesPage() {
   const scheduleQuery = useActivitySchedule();
   const { byPersonId: anchorsByPersonId } = useSchoolShiftAnchors();
 
-  const { edit: editId } = Route.useSearch();
+  const { edit: editId, day: dayParam } = Route.useSearch();
   const navigate = Route.useNavigate();
 
-  const [weekStart, setWeekStart] = useState<string>(() => getThisWeekStart());
+  const [weekStart, setWeekStart] = useState<string>(() =>
+    dayParam ? getWeekStart(dayParam) : getThisWeekStart(),
+  );
+  // `?day` deep link: show the week that holds the day, then strip the param
+  // so the arrows own the week again and a reload does not jump back to it.
+  // The same link tapped again while here moves the week once more, because
+  // the param comes back.
+  const [shownDay, setShownDay] = useState(dayParam);
+  if (dayParam !== shownDay) {
+    setShownDay(dayParam);
+    if (dayParam) setWeekStart(getWeekStart(dayParam));
+  }
+  useEffect(() => {
+    if (!dayParam) return;
+    void navigate({ search: (prev) => ({ ...prev, day: undefined }), replace: true });
+  }, [dayParam, navigate]);
   const [personFilter, setPersonFilter] = useState<Set<string>>(() => new Set());
   // A/B patterns are only meaningful when the person's rota actually
   // alternates. A child with a single, never-changing timetable

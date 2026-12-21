@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   computeMonthlyCycle as cycleServer,
+  convertToRsd as convertServer,
   expandPaymentOccurrences as expandServer,
   isPaymentOverdue as overdueServer,
   monthBounds as boundsServer,
@@ -9,6 +10,7 @@ import {
   type PaymentOverrideRow,
 } from "./money.ts";
 import { computeMonthlyCycle as cycleClient, monthRange as boundsClient } from "@/utils/budget";
+import { convertToRsd as convertClient } from "@/utils/currency";
 import {
   expandPaymentOccurrences as expandClient,
   isPaymentOverdue as overdueClient,
@@ -28,7 +30,8 @@ import type {
  * budget questions. A member who asks their AI app "how much is left this
  * month" and then opens the Budget page must see the same number, so this
  * compares OUTPUT over a generated corpus, the way expandTask.parity.test.ts
- * does for tasks.
+ * does for tasks. The currency conversion is here for the same reason: an
+ * expense an AI app adds must store the RSD amount the expense form would.
  */
 
 /** Deterministic LCG - a seeded corpus fails reproducibly, unlike Math.random. */
@@ -209,5 +212,20 @@ describe("monthly cycle parity (_shared/money.ts vs src/utils/budget.ts)", () =>
         expect(server).toEqual(client);
       }
     }
+  });
+});
+
+describe("currency conversion parity (_shared/money.ts vs src/utils/currency.ts)", () => {
+  it("converts generated amounts and rates to the same RSD amount", () => {
+    const rand = lcg(7);
+    for (let i = 0; i < 2000; i++) {
+      // Amounts as a member types them (up to 2 decimals), rates as NBS
+      // publishes them (exchange-rate keeps 6 decimals).
+      const amount = Math.round(rand() * 500000) / 100;
+      const rate = Math.round((80 + rand() * 60) * 1e6) / 1e6;
+      expect(convertServer(amount, rate)).toBe(convertClient(amount, rate));
+    }
+    // The case the EPSILON is there for.
+    expect(convertServer(50, 117.3751)).toBe(convertClient(50, 117.3751));
   });
 });

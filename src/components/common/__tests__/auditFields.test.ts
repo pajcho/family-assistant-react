@@ -110,7 +110,7 @@ describe("renderChanges", () => {
 
 describe("AUDIT_FIELDS vs audit_columns() in the migration", () => {
   // Transcribed from public.audit_columns(), whose current body lives in
-  // supabase/migrations/20260814160000_audit_school_and_receipts.sql. A column recorded by the
+  // supabase/migrations/20261220134827_connected_app_writes.sql. A column recorded by the
   // database and missing here renders as nothing, which looks like "nobody
   // edited that" - the failure this pins.
   const RECORDED: Record<string, string[]> = {
@@ -138,6 +138,7 @@ describe("AUDIT_FIELDS vs audit_columns() in the migration", () => {
       "end_time",
       "canceled_at",
       "cancel_reason",
+      "reschedule_reason",
       "remind_minutes_before",
     ],
     expenses: ["amount", "currency", "spent_on", "category_id", "person_id", "note", "merchant"],

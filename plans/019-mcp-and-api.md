@@ -449,7 +449,13 @@ Logic in the client that the server mirrors:
 - **Links.** No route opens a single record. The app opens a day
   (`/calendar?day=YYYY-MM-DD`), a list (`/tasks/<listId>`), the tasks with no
   list (`/tasks/inbox`) and a money tab (`/money?tab=expenses`,
-  `/money?tab=payments`).
+  `/money?tab=payments`). The Kalendar leaves cancelled events and termins
+  out, so a cancel, and a cancelled event or termin that `get_agenda` or
+  `search` shows, links to the page that still shows it: the events list
+  (`/events`, struck through, with "Vrati događaj") and the Aktivnosti week
+  that holds a date (`/activities?day=YYYY-MM-DD`, a ghost that opens "Vrati u
+  redovan termin"). The browser checks of PR 3 found this; the first draft
+  linked both to the day.
 
 ## 5. PR 1 - guards (release 1, ships alone and early)
 
@@ -972,10 +978,11 @@ What each read returns, and how to build it:
   section 10).
 - **`get_agenda`**: at most 31 days, else an English error. It leads with
   `today`. Per day: `link` (`/calendar?day=`); events (`event_id`, title, first
-  and last day, times, participants, `cancelled` with its reason,
-  `reschedule_reason`); termins per person (activity and its id,
-  `schedule_id`, person and id, original date and times, and `change`: none,
-  cancelled with its note, or moved with the new date, times and note);
+  and last day, times, participants, `cancelled` with its reason and the
+  events list link, `reschedule_reason`); termins per person (activity and its
+  id, `schedule_id`, person and id, original date and times, and `change`:
+  none, cancelled with its note and the Aktivnosti week link, or moved with
+  the new date, times and note);
   mirrored Google events (title, times, location, marked as coming from Google,
   never the description: whoever sends an invite writes it); tasks due (one-time
   and recurring, with list and assignees); payments due; birthdays. With
@@ -986,7 +993,8 @@ What each read returns, and how to build it:
   both. `send-due-pushes/plan.test.ts` must stay green without edits.
 - **`search`**: what `useGlobalSearch` does, `ilike` on titles of activities,
   events, payments, birthdays, lists and tasks, and mirrored Google events by
-  title only; 5 hits per kind; no expenses.
+  title only; 5 hits per kind; no expenses. An event links to its day, a
+  cancelled one to the events list.
 - **`list_tasks`**: open tasks per list and in the Inbox (no list): title, due
   date and time, assignees, department, repeat. RLS already hides what the
   member cannot see in the app.
@@ -1115,13 +1123,14 @@ Rules for every write:
   of `replaceEventParticipants` and `replaceTaskAssignees`: on a new row it
   matches nothing, and DELETE is denied anyway. If the second insert fails, the
   first stays. The result is then not an error, so the AI app does not add it
-  again: its `done` says what was saved and what was not, for example "Događaj
-  je dodat, ali bez učesnika.".
+  again: its `done` says what was saved and what was not, for example
+  "Učesnici (Luca, Bianca) nisu sačuvani: dodaj ih u aplikaciji.".
 - Every result returns `done`, one Serbian sentence the AI app relays: what was
   written, the weekday and date in words, times, people, the reason, what only
-  the app can undo, who sees a task, and "Ostali članovi dobijaju
-  obaveštenje." when the write pushes to the other members (a new event, a
-  family task with a due date). Then `fix_in_app`, the link where the member
+  the app can undo, who sees a task, and who gets a push: "Ostali članovi
+  dobijaju obaveštenje." for a new event or a family task with a due date and
+  no assignee, "Obaveštenje dobija Jelena." for one with assignees (never the
+  caller). Then `fix_in_app`, the link where the member
   fixes or deletes it, and the id of what was written (the AI app uses an
   `event_id` from an add to move that event in the next turn).
 - A refusal the member must hear is a Serbian `isError` that ends with "Ništa
@@ -1258,12 +1267,15 @@ What each write does on the server:
   - Then UPSERT `activity_overrides` on `(schedule_id, date, person_id)` as
     `useUpsertActivityOverride` does. Cancel: `action: 'cancel'`, `note` from
     `reason`. Move: `action: 'reschedule'`, `override_start_time` and
-    `override_end_time` always (missing ones filled from the termin, a new start
-    keeps the length, the end after the start), `override_date` only when the
-    day changes, `note` from `reason`. A move needs a new date or time, else an
-    English error.
+    `override_end_time` always (missing ones filled from the termin as it is
+    now, a new start keeps the length, the end after the start),
+    `override_date` only when the day is not the usual one, `note` from
+    `reason`. A move needs a new date or time, else an English error.
   - A second call on the same termin updates its row (a cancel becomes a move,
-    a new time, a new note), and `done` names the change it replaced.
+    a new time, a new note), and `done` names the change it replaced. Like the
+    app's "Pomeri" form, a move over an earlier move starts from it: what the
+    call leaves out keeps the moved day, times and note. A move over a cancel
+    starts from the usual slot, and the cancel's note does not carry over.
   - No push.
 
 ### 7.4 Write results
@@ -1281,7 +1293,7 @@ Examples from the ticket 09 prototype, the shape and wording to match:
   event_id: c0a17be8-77fe-40b4-8bdd-766122718db8
 - cancel_event:
   done: Otkazan događaj „Ručak kod bake Đurđe", nedelja 20. decembra, 12:00-14:00. Ostaje u kalendaru kao otkazan i može da se vrati. Razlog: bolesni smo.
-  fix_in_app: https://pajcho.github.io/family-assistant-react/calendar?day=2026-12-20
+  fix_in_app: https://pajcho.github.io/family-assistant-react/events
   event_id: 603185cd-e99f-40e7-a62a-f74a6b086f00
 - restore_event:
   done: Vraćen događaj „Takmičenje horova", subota 26. decembra, 09:00-13:00. Više nije otkazan.
@@ -1289,7 +1301,7 @@ Examples from the ticket 09 prototype, the shape and wording to match:
   event_id: 06f6640a-28e4-4c93-b109-9a1d818ef88b
 - cancel_termin:
   done: Otkazan termin: Hor - Luca, nedelja 20. decembra 10:00-11:30. Razlog: Pomeren zbog slave, novi termin još nije poznat. U redovan termin se vraća u aplikaciji.
-  fix_in_app: https://pajcho.github.io/family-assistant-react/calendar?day=2026-12-20
+  fix_in_app: https://pajcho.github.io/family-assistant-react/activities?day=2026-12-20
   termin: {"activity":"Hor","person":"Luca","date":"2026-12-20","schedule_id":"b63098cf-60ac-41c1-b276-f6cbeee2dc44","person_id":"054d1490-947f-491b-b262-3eaef96e0dcb"}
 - move_termin over that cancel:
   done: Pomeren termin: Hor - Luca, nedelja 20. decembra 10:00-11:30, sada je ponedeljak 21. decembra 17:00-18:30. (zamenjena ranija izmena: otkazano)
@@ -1306,7 +1318,7 @@ Examples from the ticket 09 prototype, the shape and wording to match:
   fix_in_app: https://pajcho.github.io/family-assistant-react/tasks/inbox
   count: 1
 - add_tasks, Inbox, for someone else:
-  done: Dodato u Inbox: Zakazati servis bojlera (rok: petak 25. decembra) [Jelena]. Vidi ga cela porodica. Ostali članovi dobijaju obaveštenje.
+  done: Dodato u Inbox: Zakazati servis bojlera (rok: petak 25. decembra) [Jelena]. Vidi ga cela porodica. Obaveštenje dobija Jelena.
   fix_in_app: https://pajcho.github.io/family-assistant-react/tasks/inbox
   count: 1
 - add_expense:

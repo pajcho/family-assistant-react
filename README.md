@@ -57,14 +57,17 @@ The interface is in Serbian, with push reminders and realtime sync between famil
 A family member can ask Claude or ChatGPT about the family's plans: what is on this week, which
 bills are due, what is left of the budget. The AI app acts as that one signed-in member and sees
 exactly what the member sees in the app. It reads the calendar, activities, tasks, payments,
-expenses and the budget; it cannot change or delete anything.
+expenses and the budget. It can add events, tasks, shopping items and expenses, and move or
+cancel events and termins. It never deletes anything. A change it makes is marked "preko
+povezane aplikacije" in the change history.
 
 First, a family admin turns on **Settings > Povezane aplikacije**. Then each member connects their
 own app with the server URL `https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/mcp` and
 signs in with their family account:
 
 - **Claude Code:** `claude mcp add --transport http family https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/mcp`,
-  then `/mcp` to sign in.
+  then `/mcp` to sign in. If sign-in fails with "Dynamic Client Registration rejected (HTTP 404)",
+  run `claude mcp remove family`, add it again, start Claude Code, then `/mcp`.
 - **The Claude app:** Customize > Connectors > Add > Add custom connector, paste the URL, Add, then
   Connect. One connection serves web, desktop and mobile, and Claude Code for the same Claude
   account. On Team and Enterprise plans an Owner adds the connector and members connect.

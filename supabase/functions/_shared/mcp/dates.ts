@@ -4,7 +4,7 @@
 // read in Europe/Belgrade (plan 019, 6.5). A bad value is an English
 // `ToolError` the AI app fixes on its own.
 
-import { addDays, mondayFirstDowFor } from "../agenda.ts";
+import { addDays, mondayFirstDowFor, pad2 } from "../agenda.ts";
 import { ToolError } from "./results.ts";
 
 export const TIME_ZONE = "Europe/Belgrade";
@@ -70,6 +70,31 @@ export function assertDate(value: string, field: string): string {
     throw new ToolError(`${field}: "${value}" is not a date. Use YYYY-MM-DD.`);
   }
   return value;
+}
+
+/**
+ * Throws unless `value` is a 24h time, `HH:MM` or `H:MM`. Returns it as
+ * `HH:MM`. `field` names the argument.
+ */
+export function assertTime(value: string, field: string): string {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  const hour = match ? Number(match[1]) : NaN;
+  const minute = match ? Number(match[2]) : NaN;
+  if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) {
+    throw new ToolError(`${field}: "${value}" is not a time. Use HH:MM, 24h.`);
+  }
+  return timeOf(hour * 60 + minute);
+}
+
+/** Minutes since midnight of `HH:MM` or a Postgres TIME (`HH:MM:SS`). */
+export function minutesOf(time: string): number {
+  const [hour, minute] = time.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
+/** `HH:MM` for minutes since midnight, 0 to 1439. */
+export function timeOf(minutes: number): string {
+  return `${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}`;
 }
 
 /** Throws unless `value` is a `YYYY-MM` month. */
