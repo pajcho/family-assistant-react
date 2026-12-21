@@ -167,7 +167,7 @@ Settled; re-open one only with the maintainer.
 | 3. Dynamic client registration | On, behind the consent page's redirect allow list.                                                                                                                                | 06     |
 | 4. Write scope                 | No `mark_payment_paid`. The writes are section 7's.                                                                                                                               | 05     |
 
-## 4. Facts checked on 2026-12-18 and 2026-12-19 (re-verify, do not assume)
+## 4. Facts checked from 2026-12-18 to 2026-12-20 (re-verify, do not assume)
 
 Prod (`tiokicffpbzqgrsqrkgt`), from the dashboard and public GETs (ticket 04):
 
@@ -229,6 +229,11 @@ and 13):
   for a missing or bad token, 403 `session_not_found` or `user_not_found` once a
   revoke, a sign-out or a deleted login ended it. From an eu-west-1 function it
   took 63 to 490 ms (median 205 ms) in ticket 11, and 130 to 598 ms in ticket 14.
+- Checked on 2026-12-20: Auth v2.200.0 (what prod runs) refuses OAuth client
+  tokens on its own user routes: `PUT /user`, `/logout`, `/factors`,
+  `/user/identities`, `/reauthenticate` and `/user/oauth/grants`
+  (supabase/auth #2898 and #3005). Only `GET /user` and `GET /oauth/userinfo`
+  accept them.
 - "Odjavi se" calls `supabase.auth.signOut()` with the default global scope
   (`src/hooks/useAuth.tsx`). That deletes every session of the login, OAuth
   ones included, but keeps the consents. "Ukloni pristup" (`revokeGrant`)
@@ -664,9 +669,12 @@ at the first one that refuses:
    `/oauth/consent?authorization_id=<id>` instead of `/`. Never a generic
    `redirect` param: that is an open redirect.
 3. **Not a kid.** A kid session (`readKidClaims` from `src/types/kid.ts`):
-   `denyAuthorization(id, { skipBrowserRedirect: true })` and a refusal screen
-   whose `Zatvori` goes to the kid home. Never follow the redirect here: its
-   host is not checked yet.
+   `getAuthorizationDetails(id)`, then
+   `denyAuthorization(id, { skipBrowserRedirect: true })`, and a refusal screen
+   whose `Zatvori` goes to the kid home. The details call comes first: Auth
+   ties the request to the session there and answers 404 to a deny sent
+   before it (checked on 2026-12-20, Auth v2.197.0). Never follow the redirect
+   here: its host is not checked yet.
 4. **Details, once.** `getAuthorizationDetails(id)` exactly once per id, guarded
    against StrictMode's second effect. Only `{ redirect_url }` back means the
    member already approved this OAuth client (auto-approve): follow it only if
@@ -788,7 +796,10 @@ Every request, in this order:
 4. Read the body text once and parse the JSON-RPC method and id. Later, hand
    `createMcpHandler` a fresh `new Request(req.url, { method, headers, body: text })`,
    never the original request. A body that does not parse goes to the handler
-   as is, which answers `-32700`.
+   as is, which answers `-32700`. A body that is a JSON array is a batch:
+   refuse it right here. MCP dropped batching in 2025-06-18, but the SDK still
+   runs a batch of up to 100 messages, and steps 5 and 7 look at one message,
+   so a `tools/call` inside a batch would get past them.
 5. The session check: `GET ${SUPABASE_URL}/auth/v1/oauth/userinfo` with the
    caller's `Authorization` header and a 5 s timeout.
 6. The user client: supabase-js `createClient` with `SUPABASE_URL`, the
@@ -807,6 +818,7 @@ What `mcp` answers when a check fails:
 | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | Token missing, expired or bad (step 2)                                                                                  | HTTP 401 with `WWW-Authenticate`                                                       | the same                                               |
 | Not an OAuth token, or a kid token (step 3)                                                                             | HTTP 403                                                                               | the same                                               |
+| A batch: the body is a JSON array, whatever it holds (step 4)                                                           | HTTP 400, a JSON-RPC error `-32600`                                                    | the same                                               |
 | Session ended: userinfo 401 or 403 (step 5)                                                                             | HTTP 200, an `isError` result with `SESSION_ENDED` and `_meta["mcp/www_authenticate"]` | HTTP 401 with `WWW-Authenticate`                       |
 | Auth unavailable: userinfo answers anything else, such as 404 `feature_disabled` (OAuth server off), a 5xx or a timeout | HTTP 200, an `isError` result with `UNAVAILABLE`                                       | passes                                                 |
 | Switch off (step 7)                                                                                                     | HTTP 200, an `isError` result with `SWITCH_OFF`                                        | passes (`initialize`, `server/discover`, `tools/list`) |
@@ -949,12 +961,15 @@ One month's budget: income, spent, projected unpaid payments, and spent against 
 What each read returns, and how to build it:
 
 - **`get_family`**: `today` (date, weekday, time in Belgrade); `you` (the
-  caller's member id); members (id, name, has a login, kid profile); activities
+  caller's member id); members (id, name, has a login); activities
   (id, name, paused, season dates, rules with `schedule_id`, weekday, times,
   week pattern and every-N-weeks, and attendees); the lists the member sees
   (id, name, family or personal, shopping when `smart_sort_enabled`); expense
   categories (id, name, monthly limit); enabled currencies; `links` (calendar,
-  Inbox, expenses, payments) on `APP_URL`.
+  Inbox, expenses, payments) on `APP_URL`. Members carry no kid flag, and PR 3
+  does not add one: the app tells a kid apart by its `kid_access` row, which
+  is on the deny list (5.1), so only the secret key could read it (a STOP in
+  section 10).
 - **`get_agenda`**: at most 31 days, else an English error. It leads with
   `today`. Per day: `link` (`/calendar?day=`); events (`event_id`, title, first
   and last day, times, participants, `cancelled` with its reason,
@@ -1457,7 +1472,15 @@ before):
    (the ticket 10 stub deployed with `--use-api`). A POST with no token answers 401 with a
    `WWW-Authenticate` that names the resource metadata, and the metadata names
    the prod Auth issuer (11.3's two `curl` checks, on the prod URL).
-6. Merge PR 2, then PR 3 after a rebase on `main` and green CI. Confirm the live
+6. Deploy `send-due-pushes` from PR 3's branch the same way. PR 2 moves its
+   termin rules into `_shared/agenda.ts` and counts an every-N-weeks termin
+   from the week its activity was created in, in the family's time zone, as
+   the app does; the digest and the termin reminders read them. Its
+   invocations keep answering 200 once a minute (the `minute-tick` cron), with
+   no error in its logs, and the next digest and termin reminders arrive as
+   before. Any change: roll it back as 9.5 says, and STOP. The rehearsal only
+   deploys it: the test project has no Vault rows for the cron.
+7. Merge PR 2, then PR 3 after a rebase on `main` and green CI. Confirm the live
    bundle the house way (a string only the new code has, traced through the
    chunk graph; `gh workflow run deploy.yml --ref main` as `pajcho` if Pages
    flakes). Settings > Povezane aplikacije shows the switch off and an empty
@@ -1466,20 +1489,20 @@ before):
 
 Go-live:
 
-7. Authentication > OAuth Server: on, authorization path `/oauth/consent`,
+8. Authentication > OAuth Server: on, authorization path `/oauth/consent`,
    dynamic registration on.
-8. Start one flow from Claude Code with the prod URL. The browser must land on
+9. Start one flow from Claude Code with the prod URL. The browser must land on
    `https://pajcho.github.io/family-assistant-react/oauth/consent?authorization_id=...`.
    If the base path is dropped: OAuth Server off, STOP. With the family switch
    still off, the page refuses and says a family admin turns connected apps on,
    which is a check too.
-9. Turn the switch on for the owner's family.
-10. Connect Claude Code, ChatGPT, and the Claude app if the rehearsal passed
+10. Turn the switch on for the owner's family.
+11. Connect Claude Code, ChatGPT, and the Claude app if the rehearsal passed
     it, and run the prod smoke (11.5).
-11. Tell the partner, who connects from the README.
-12. Watch for a few days: the `mcp` logs (errors, userinfo time) and the Nano
+12. Tell the partner, who connects from the README.
+13. Watch for a few days: the `mcp` logs (errors, userinfo time) and the Nano
     instance's CPU and disk IO in the dashboard.
-13. Clean up: delete the test project and restore `score-tracker` if wanted;
+14. Clean up: delete the test project and restore `score-tracker` if wanted;
     remove the test connections from ChatGPT, Claude and Codex.
 
 ### 9.5 Rollback ladder (any time after go-live, smallest step first)
@@ -1493,6 +1516,9 @@ Go-live:
   itself is untouched. When it goes back on, an AI app that tried to refresh in
   between needs a reconnect (Disconnect, then Connect in ChatGPT; `/mcp` in
   Claude Code).
+- **The digest or termin reminders:** redeploy `send-due-pushes` as it was
+  before PR 2 (`main` before the merge, then the commit before PR 2's squash
+  commit) with the `git archive` recipe in 9.2. AI apps are not touched.
 - Migrations stay: without a writing `mcp` they do nothing. A new migration
   undoes one only if the migration itself is the problem.
 
@@ -1718,14 +1744,27 @@ ones.
 1. CLI 2.117.0 or later. The scratch stack runs the new config;
    `supabase functions serve` gets `APP_URL=http://localhost:5173` and a
    throwaway `MCP_REQUEST_SECRET`, and the same value goes into the scratch
-   Vault (`vault.create_secret`).
+   Vault (`vault.create_secret`). Two more things only a local run needs
+   (found on 2026-12-20 with CLI 2.122.1):
+   - An asymmetric signing key, so user tokens carry a `kid` that
+     `@supabase/server` can check: `signing_keys_path = "./signing_keys.json"`
+     under `[auth]` in the scratch `config.toml`, that file holding `[]`, then
+     `supabase gen signing-key --algorithm ES256 --workdir <scratch>`.
+   - `SUPABASE_JWKS` in the `functions serve` env file, holding the JSON the
+     scratch `/auth/v1/.well-known/jwks.json` returns. Inside the stack
+     `SUPABASE_URL` is `http://kong:8000`, and `@supabase/server` fetches keys
+     only over https or loopback.
 2. `curl -si -X POST <scratch API>/functions/v1/mcp` with no token answers 401
    with a `WWW-Authenticate` that names the resource metadata;
    `curl <scratch API>/functions/v1/mcp/oauth-protected-resource` names
    `<scratch API>/auth/v1` as the authorization server.
 3. The app on `pnpm dev` (port 5173) against the scratch stack is the consent
    page. MCP Inspector (`npx -y @modelcontextprotocol/inspector`, Streamable
-   HTTP) runs the sign-in and consent flow with a demo family.
+   HTTP) runs the sign-in and consent flow with a demo family. Inspector 2.x
+   keeps OAuth tokens in the macOS keychain unless it starts with
+   `MCP_INSPECTOR_SECRET_STORE=memory`. Local Auth answers the RFC 8414
+   path-insert discovery URL with 404; MCP SDK clients fall back to
+   `/auth/v1/.well-known/openid-configuration`, which answers.
 4. `claude mcp add --transport http family-local <scratch API>/functions/v1/mcp`,
    then `/mcp` to sign in (a real terminal). Ask for the members, this week's
    agenda and this month's budget, and compare every number with the app, same
@@ -1782,8 +1821,13 @@ The owner connects Claude Code, the Claude app (web) and ChatGPT (web):
   enough), click "Refresh tools" on the app's Settings page at
   chatgpt.com/plugins, and ask ChatGPT about the change. The result sets the
   README line for releases that change tools (6.7).
+- **The README:** with the matrix recorded, rewrite the lines it settles in
+  `README.md`: the Claude app's reconnect line (line 86 today) from "When a
+  connection ends", and ChatGPT's tool reload (lines 90-91 today) from
+  "Refresh tools", plus any other reconnect line a result contradicts. Commit
+  it to PR 3's branch, so it merges with release 2.
 
-### 11.5 Prod smoke (owner, 9.4 step 10)
+### 11.5 Prod smoke (owner, 9.4 step 11)
 
 - `get_family`; last month's expense total equals the app's.
 - Every write once, then the test records fixed or deleted in the app. The

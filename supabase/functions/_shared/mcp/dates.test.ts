@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+
+import { assertDate, assertMonth, assertRange, belgradeToday } from "./dates.ts";
+import { SERVER_INSTRUCTIONS } from "./texts.ts";
+
+describe("belgradeToday", () => {
+  it("gives the Belgrade date and time, not UTC's", () => {
+    // 23:30 UTC on a winter Sunday is already Monday 00:30 in Belgrade (CET).
+    expect(belgradeToday(new Date("2026-12-20T23:30:00Z"))).toEqual({
+      date: "2026-12-21",
+      weekday: "Monday",
+      time: "00:30",
+      time_zone: "Europe/Belgrade",
+    });
+    // Summer time is two hours ahead.
+    expect(belgradeToday(new Date("2026-07-01T10:05:00Z")).time).toBe("12:05");
+  });
+});
+
+describe("date arguments", () => {
+  it("accepts only real YYYY-MM-DD dates", () => {
+    expect(assertDate("2028-02-29", "from")).toBe("2028-02-29");
+    expect(() => assertDate("2026-02-29", "from")).toThrow(
+      'from: "2026-02-29" is not a date. Use YYYY-MM-DD.',
+    );
+    expect(() => assertDate("21.12.2026", "to")).toThrow("Use YYYY-MM-DD.");
+  });
+
+  it("accepts only YYYY-MM months", () => {
+    expect(assertMonth("2026-12", "month")).toBe("2026-12");
+    expect(() => assertMonth("2026-13", "month")).toThrow("Use YYYY-MM.");
+  });
+
+  it("caps a range at its days, counting both ends", () => {
+    expect(() => assertRange("2026-12-01", "2026-12-31", 31)).not.toThrow();
+    expect(() => assertRange("2026-12-01", "2027-01-01", 31)).toThrow("At most 31 days per call");
+    expect(() => assertRange("2026-12-05", "2026-12-01", 31)).toThrow("is before from");
+  });
+});
+
+it("keeps the server instructions as tested: the first paragraph is 508 characters", () => {
+  expect(SERVER_INSTRUCTIONS.split("\n\n")[0]).toHaveLength(508);
+});

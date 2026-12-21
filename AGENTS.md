@@ -156,6 +156,12 @@ display the forbidden characters in order to explain what they are.
   `supabase/tests/connected_apps_verification.sql`, run against a local
   database, ends with "All checks passed.".
 
+- AI apps reach family data only through the `mcp` edge function, which
+  accepts only OAuth tokens and sends the `x-mcp-secret` header on every
+  database call (`plans/019-mcp-and-api.md`). A new tool mirrors what an app
+  hook reads or writes, and never deletes. A new write joins the header
+  exception's write set in a migration, the way plan 019's section 7.1 does.
+
 ## Agent skills
 
 ### Issue tracker

@@ -26,7 +26,8 @@
 -- "FAIL: ..." (and a DETAIL saying what differed) and a non-zero exit, so the
 -- last line, "All checks passed.", appears only when every check did.
 --
--- PR 2 and PR 3 of plan 019 add their sections before the ROLLBACK.
+-- PR 2 and PR 3 of plan 019 add their sections before the ROLLBACK: PR 2 adds
+-- section 9, the family switch.
 
 \set ON_ERROR_STOP on
 \pset tuples_only on
@@ -796,6 +797,56 @@ SELECT pg_temp.check('the SECURITY DEFINER functions authenticated can run are t
   AND NOT EXISTS (SELECT name FROM expected EXCEPT SELECT name FROM actual),
   'new: ' || coalesce((SELECT string_agg(name, ', ') FROM (SELECT name FROM actual EXCEPT SELECT name FROM expected) d), 'none')
   || '; gone: ' || coalesce((SELECT string_agg(name, ', ') FROM (SELECT name FROM expected EXCEPT SELECT name FROM actual) d), 'none'));
+
+-- ===========================================================================
+-- 9. The family switch (PR 2, 20261220122211_connected_apps_switch.sql)
+-- ===========================================================================
+\echo ''
+\echo '=== 9. The family switch for connected apps ==='
+
+RESET ROLE;
+
+SELECT pg_temp.check('families.connected_apps_enabled is NOT NULL and defaults to false',
+  coalesce((
+    SELECT a.attnotnull AND pg_get_expr(d.adbin, d.adrelid) = 'false'
+    FROM pg_attribute a
+    JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+    WHERE a.attrelid = 'public.families'::regclass
+      AND a.attname = 'connected_apps_enabled'
+      AND NOT a.attisdropped
+  ), false));
+SELECT pg_temp.check('a family made without it starts with connected apps off',
+  (SELECT NOT connected_apps_enabled FROM public.families WHERE id::text = pg_temp.id('other_fam')));
+
+-- The fixture's member may be a second admin; this check needs one who is not.
+-- Done as postgres, with the last session's claims cleared first.
+SELECT set_config('request.jwt.claims', '{}', true) IS NOT NULL
+       AND set_config('request.headers', '{}', true) IS NOT NULL AS claims_cleared
+\gset
+UPDATE profiles SET is_admin = false WHERE id = :'member';
+
+SELECT format('UPDATE public.families SET connected_apps_enabled = NOT connected_apps_enabled WHERE id = %L',
+              pg_temp.id('fam')) AS flip_switch
+\gset
+
+SET LOCAL ROLE authenticated;
+
+SELECT pg_temp.become('the member, app session', :'member');
+SELECT pg_temp.check('auth.uid() is the member', auth.uid()::text = :'member');
+SELECT pg_temp.try(:'flip_switch') AS member_flip \gset
+SELECT pg_temp.check('a member who is not an admin cannot change it',
+  :'member_flip' = 'rows 0' OR :'member_flip' NOT LIKE 'rows %', :'member_flip');
+
+SELECT pg_temp.become('the admin through mcp', :'admin', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('auth.uid() is the admin', auth.uid()::text = :'admin');
+SELECT pg_temp.try(:'flip_switch') AS mcp_flip \gset
+SELECT pg_temp.check('an admin''s connected app cannot change it, even with the header',
+  :'mcp_flip' = 'rows 0' OR :'mcp_flip' NOT LIKE 'rows %', :'mcp_flip');
+
+SELECT pg_temp.become('the admin, app session', :'admin');
+SELECT pg_temp.try(:'flip_switch') AS admin_flip \gset
+SELECT pg_temp.check('the admin''s own session can change it, so the two checks above are not vacuous',
+  :'admin_flip' = 'rows 1', :'admin_flip');
 
 RESET ROLE;
 ROLLBACK;

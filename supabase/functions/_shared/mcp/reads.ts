@@ -1,0 +1,835 @@
+// supabase/functions/_shared/mcp/reads.ts
+//
+// What the seven read tools answer (plan 019, 6.6), built from rows the shell
+// (functions/mcp/index.ts) has already fetched with the member's own token.
+// Each answer mirrors an app screen, so an AI app and the app never disagree:
+// `get_agenda` is `useAgenda` with its person filter, `list_expenses` and
+// `get_budget_month` are the Money and Budget pages, `search` is the global
+// search. RLS already hides what the member cannot see; the visibility rules
+// are applied once more here so a policy change cannot widen what an AI app
+// gets.
+//
+// Pure: no Supabase client and no Deno globals, so vitest runs it as is.
+
+import {
+  type ActivityOverrideRow,
+  type ActivityRow,
+  buildActivityIndex,
+  eventLastDay,
+  type ExternalEventRow,
+  externalVisibleTo,
+  movedAway,
+  type ParticipantRow,
+  ruleTerminsOn,
+  type ScheduleRuleRow,
+  sameDayReschedule,
+  type ShiftAnchorRow,
+  taskVisibleTo,
+  terminsMovedOnto,
+} from "../agenda.ts";
+import {
+  expandTaskOccurrences,
+  isRecurringTask,
+  type TaskOccurrenceRecord,
+  taskOccurrenceKey,
+  type TaskSeries,
+} from "../expandTask.ts";
+import {
+  type BudgetCategory,
+  type BudgetIncome,
+  type BudgetIncomeEntry,
+  type BudgetPayment,
+  computeMonthlyCycle,
+  effectivePaymentDueDate,
+  expandPaymentOccurrences,
+  isPaymentOverdue,
+  type PaymentOverrideRow,
+  paymentOverrideKey,
+  paymentOverridesByKey,
+} from "../money.ts";
+import { belgradeToday, eachDay, hhmm, TIME_ZONE, weekdayName, weekdayOf } from "./dates.ts";
+
+// ──── Rows, as the shell selects them ────
+
+export interface MemberRow {
+  id: string;
+  first_name: string | null;
+  last_name: string | null;
+  has_login?: boolean | null;
+}
+
+export interface ListRow {
+  id: string;
+  name: string;
+  scope: string;
+  owner_id: string;
+  smart_sort_enabled: boolean;
+}
+
+export interface CategoryRow extends BudgetCategory {
+  name: string;
+}
+
+export interface EventRow {
+  id: string;
+  name: string;
+  date: string;
+  end_date: string | null;
+  start_time: string | null;
+  end_time: string | null;
+  canceled_at: string | null;
+  cancel_reason: string | null;
+  reschedule_reason: string | null;
+}
+
+export interface EventParticipantRow {
+  event_id: string;
+  person_id: string;
+}
+
+export interface ExternalRow extends ExternalEventRow {
+  end_time: string | null;
+  is_all_day: boolean;
+  location: string | null;
+}
+
+/** `external_event_local`: who a mirrored Google event is assigned to in the app. */
+export interface ExternalLocalRow {
+  ical_uid: string;
+  assigned_person_id: string | null;
+}
+
+export interface TaskRow extends TaskSeries {
+  name: string;
+  list_id: string | null;
+  scope: string;
+  owner_id: string | null;
+  due_time: string | null;
+  /** The aisle (department) a shopping item sorts into. */
+  category: string | null;
+}
+
+export interface TaskAssigneeRow {
+  task_id: string;
+  person_id: string;
+}
+
+export interface PaymentRow extends BudgetPayment {
+  name: string;
+  currency: string | null;
+  original_amount: number | null;
+}
+
+export interface PaymentParticipantRow {
+  payment_id: string;
+  person_id: string;
+}
+
+export interface BirthdayRow {
+  id: string;
+  name: string;
+  birth_date: string;
+}
+
+export interface ExpenseRow {
+  spent_on: string;
+  amount: number;
+  currency: string | null;
+  original_amount: number | null;
+  exchange_rate: number | null;
+  category_id: string | null;
+  person_id: string | null;
+  note: string | null;
+  merchant: string | null;
+  source: string;
+}
+
+// ──── Shared bits ────
+
+/** The app's display name: the first name, else the last name (src/utils/identity.ts). */
+export function memberName(member: Pick<MemberRow, "first_name" | "last_name">): string {
+  const first = (member.first_name ?? "").trim();
+  if (first) return first;
+  const last = (member.last_name ?? "").trim();
+  return last || "?";
+}
+
+function namesById(members: MemberRow[]): Map<string, string> {
+  return new Map(members.map((m) => [m.id, memberName(m)]));
+}
+
+function namesOf(ids: string[], names: Map<string, string>): string[] {
+  return ids.map((id) => names.get(id) ?? id);
+}
+
+function group<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const row of rows) {
+    const k = key(row);
+    const arr = out.get(k);
+    if (arr) arr.push(row);
+    else out.set(k, [row]);
+  }
+  return out;
+}
+
+/** "17:00-18:30", "from 17:00", "until 12:00" or "all day". */
+function timeText(start: string | null | undefined, end: string | null | undefined): string {
+  const s = hhmm(start);
+  const e = hhmm(end);
+  if (s && e) return `${s}-${e}`;
+  if (s) return `from ${s}`;
+  if (e) return `until ${e}`;
+  return "all day";
+}
+
+/** Links into the app (plan 019, section 4, "Links"): a day, a list, the Inbox, a money tab. */
+export function appLinks(appUrl: string) {
+  const base = appUrl.replace(/\/+$/, "");
+  return {
+    day: (date: string) => `${base}/calendar?day=${date}`,
+    list: (listId: string) => `${base}/tasks/${listId}`,
+    inbox: `${base}/tasks/inbox`,
+    expenses: `${base}/money?tab=expenses`,
+    payments: `${base}/money?tab=payments`,
+  };
+}
+
+/** How a payment repeats, in plain English for the AI app. */
+export function paymentRepeat(
+  p: Pick<PaymentRow, "recurrence_period" | "recurrence_interval" | "remaining_occurrences">,
+): string {
+  const n = Math.max(1, Math.floor(p.recurrence_interval ?? 1));
+  switch (p.recurrence_period) {
+    case "weekly":
+      return n === 1 ? "weekly" : `every ${n} weeks`;
+    case "monthly":
+      return n === 1 ? "monthly" : `every ${n} months`;
+    case "limited": {
+      const left = Math.max(1, p.remaining_occurrences ?? 1);
+      return `monthly, ${left} instalment${left === 1 ? "" : "s"} left including this one`;
+    }
+    default:
+      return "one-time";
+  }
+}
+
+/** How a task repeats, or null for a one-time task. */
+export function taskRepeat(task: TaskSeries): string | null {
+  if (!isRecurringTask(task)) return null;
+  const n = Math.max(1, Math.floor(task.recurrence_interval || 1));
+  let text: string;
+  switch (task.recurrence_period) {
+    case "daily":
+      text = n === 1 ? "daily" : `every ${n} days`;
+      break;
+    case "weekly": {
+      text = n === 1 ? "weekly" : `every ${n} weeks`;
+      const days = (task.recurrence_weekdays ?? []).map(weekdayName);
+      if (days.length > 0) text += ` on ${days.join(", ")}`;
+      break;
+    }
+    default:
+      text = n === 1 ? "monthly" : `every ${n} months`;
+  }
+  return task.recurrence_until ? `${text}, until ${task.recurrence_until}` : text;
+}
+
+function money(row: {
+  amount: number;
+  currency: string | null;
+  original_amount: number | null;
+  exchange_rate?: number | null;
+}) {
+  const foreign = row.currency && row.currency !== "RSD";
+  return {
+    amount_rsd: row.amount,
+    ...(foreign
+      ? {
+          currency: row.currency,
+          original_amount: row.original_amount,
+          ...(row.exchange_rate != null ? { rate: row.exchange_rate } : {}),
+        }
+      : {}),
+  };
+}
+
+// ──── get_family ────
+
+export interface FamilyInput {
+  now: Date;
+  appUrl: string;
+  callerId: string;
+  members: MemberRow[];
+  /** Every activity, paused ones included. */
+  activities: ActivityRow[];
+  schedule: ScheduleRuleRow[];
+  participants: ParticipantRow[];
+  lists: ListRow[];
+  categories: CategoryRow[];
+  currencies: string[];
+}
+
+export function familyAnswer(input: FamilyInput) {
+  const names = namesById(input.members);
+  const links = appLinks(input.appUrl);
+  const rulesByActivity = group(input.schedule, (r) => r.activity_id);
+  const peopleByActivity = group(input.participants, (p) => p.activity_id);
+
+  return {
+    today: belgradeToday(input.now),
+    you: { id: input.callerId, name: names.get(input.callerId) ?? "?" },
+    members: input.members.map((m) => ({
+      id: m.id,
+      name: memberName(m),
+      has_login: m.has_login === true,
+    })),
+    activities: input.activities.map((a) => ({
+      id: a.id,
+      name: a.name,
+      ...(a.is_paused ? { paused: true } : {}),
+      ...(a.active_from || a.active_to ? { season: { from: a.active_from, to: a.active_to } } : {}),
+      attendees: namesOf(
+        (peopleByActivity.get(a.id) ?? []).map((p) => p.person_id),
+        names,
+      ),
+      schedules: (rulesByActivity.get(a.id) ?? [])
+        .slice()
+        .sort((x, y) => x.day_of_week - y.day_of_week || x.start_time.localeCompare(y.start_time))
+        .map((r) => ({
+          schedule_id: r.id,
+          weekday: weekdayName(r.day_of_week),
+          time: timeText(r.start_time, r.end_time),
+          ...(r.recurrence_interval_weeks > 1 ? { every_weeks: r.recurrence_interval_weeks } : {}),
+          ...(r.week_pattern === "A"
+            ? { school_shift: "only in the attendee's morning-shift weeks" }
+            : r.week_pattern === "B"
+              ? { school_shift: "only in the attendee's afternoon-shift weeks" }
+              : {}),
+        })),
+    })),
+    lists: input.lists
+      .filter((l) => l.scope === "family" || l.owner_id === input.callerId)
+      .map((l) => ({
+        id: l.id,
+        name: l.name,
+        visible_to: l.scope === "family" ? "family" : "only you",
+        ...(l.smart_sort_enabled ? { shopping: true } : {}),
+        link: links.list(l.id),
+      })),
+    expense_categories: input.categories.map((c) => ({
+      id: c.id,
+      name: c.name,
+      monthly_limit_rsd: c.monthly_limit,
+    })),
+    currencies: input.currencies,
+    links: {
+      calendar_day: links.day("YYYY-MM-DD"),
+      tasks_without_list: links.inbox,
+      expenses: links.expenses,
+      payments: links.payments,
+    },
+  };
+}
+
+// ──── get_agenda ────
+
+export interface AgendaInput {
+  now: Date;
+  appUrl: string;
+  callerId: string;
+  familyId: string;
+  from: string;
+  to: string;
+  /** The `person` argument, already resolved to a member id. */
+  personId: string | null;
+  members: MemberRow[];
+  events: EventRow[];
+  eventParticipants: EventParticipantRow[];
+  /** Paused activities are left out by the shell, as in the app. */
+  activities: ActivityRow[];
+  schedule: ScheduleRuleRow[];
+  participants: ParticipantRow[];
+  overrides: ActivityOverrideRow[];
+  anchors: ShiftAnchorRow[];
+  external: ExternalRow[];
+  externalLocal: ExternalLocalRow[];
+  tasks: TaskRow[];
+  taskOccurrences: TaskOccurrenceRecord[];
+  taskAssignees: TaskAssigneeRow[];
+  lists: Pick<ListRow, "id" | "name">[];
+  payments: PaymentRow[];
+  paymentOverrides: PaymentOverrideRow[];
+  paymentParticipants: PaymentParticipantRow[];
+  birthdays: BirthdayRow[];
+}
+
+/**
+ * Day by day, what the app's agenda shows. With `personId`, only that member's
+ * items, as the app's person filter keeps them: termins of that person, events,
+ * payments and tasks they take part in, Google events assigned to them, and
+ * every birthday (birthdays belong to nobody).
+ */
+export function agendaAnswer(input: AgendaInput) {
+  const names = namesById(input.members);
+  const links = appLinks(input.appUrl);
+  const today = belgradeToday(input.now);
+  const forPerson = (ids: string[]) => input.personId === null || ids.includes(input.personId);
+
+  const eventPeople = group(input.eventParticipants, (p) => p.event_id);
+  const aidx = buildActivityIndex(input);
+  const assignedByUid = new Map(
+    input.externalLocal.map((l) => [l.ical_uid, l.assigned_person_id] as const),
+  );
+  const externalByDay = group(
+    input.external.filter((x) => externalVisibleTo(x, input.callerId)),
+    (x) => x.local_date,
+  );
+  const listNames = new Map(input.lists.map((l) => [l.id, l.name]));
+  const taskPeople = group(input.taskAssignees, (a) => a.task_id);
+  const occurrencesByKey = group(input.taskOccurrences, (o) =>
+    taskOccurrenceKey(o.task_id, o.occurrence_date),
+  );
+  const paymentOverrides = paymentOverridesByKey(input.paymentOverrides);
+  const paymentPeople = group(input.paymentParticipants, (p) => p.payment_id);
+
+  // Tasks and payments are projected over the whole window once, then bucketed.
+  const tasksByDay = new Map<string, unknown[]>();
+  for (const task of input.tasks) {
+    if (!task.due_date || !taskVisibleTo(task, input.callerId)) continue;
+    const assignees = (taskPeople.get(task.id) ?? []).map((a) => a.person_id);
+    if (!forPerson(assignees)) continue;
+    const repeats = taskRepeat(task);
+    for (const inst of expandTaskOccurrences(task, input.from, input.to, occurrencesByKey)) {
+      // A skip is a decision, so the row goes, as on the agenda.
+      if (inst.isSkipped) continue;
+      push(tasksByDay, inst.effectiveDate, {
+        title: task.name,
+        ...(task.due_time ? { due_time: hhmm(task.due_time) } : {}),
+        list: task.list_id ? (listNames.get(task.list_id) ?? null) : "Inbox",
+        assignees: namesOf(assignees, names),
+        ...(repeats ? { repeats } : {}),
+        ...(inst.occurrenceDate !== inst.effectiveDate ? { moved_from: inst.occurrenceDate } : {}),
+        ...(inst.isDone ? { done: true } : {}),
+      });
+    }
+  }
+
+  const paymentsByDay = new Map<string, unknown[]>();
+  for (const payment of input.payments) {
+    if (payment.is_paid || payment.is_paused) continue;
+    const people = (paymentPeople.get(payment.id) ?? []).map((p) => p.person_id);
+    if (!forPerson(people)) continue;
+    for (const occ of expandPaymentOccurrences(payment, input.from, input.to, paymentOverrides)) {
+      push(paymentsByDay, occ.effectiveDate, {
+        name: payment.name,
+        ...money(payment),
+        repeats: paymentRepeat(payment),
+        ...(occ.occurrenceDate === payment.due_date &&
+        isPaymentOverdue(payment, paymentOverrides, today.date)
+          ? { overdue: true }
+          : {}),
+        ...(occ.occurrenceDate !== occ.effectiveDate ? { moved_from: occ.occurrenceDate } : {}),
+      });
+    }
+  }
+
+  const days = eachDay(input.from, input.to).map((date) => {
+    const events = input.events
+      .filter((e) => e.date <= date && eventLastDay(e) >= date)
+      .filter((e) => forPerson((eventPeople.get(e.id) ?? []).map((p) => p.person_id)))
+      .map((e) => {
+        const last = eventLastDay(e);
+        return {
+          event_id: e.id,
+          title: e.name,
+          // On a multi-day span the start belongs to the first day, the end to the last.
+          time: timeText(date === e.date ? e.start_time : null, date === last ? e.end_time : null),
+          ...(last !== e.date ? { first_day: e.date, last_day: last } : {}),
+          participants: namesOf(
+            (eventPeople.get(e.id) ?? []).map((p) => p.person_id),
+            names,
+          ),
+          ...(e.canceled_at ? { cancelled: { reason: e.cancel_reason } } : {}),
+          ...(e.reschedule_reason ? { reschedule_reason: e.reschedule_reason } : {}),
+        };
+      });
+
+    const termins = ruleTerminsOn(aidx, input.familyId, date, TIME_ZONE)
+      .filter((t) => forPerson([t.personId]))
+      .map((t) => ({
+        activity: t.activity.name,
+        activity_id: t.activity.id,
+        schedule_id: t.rule.id,
+        person: names.get(t.personId) ?? t.personId,
+        person_id: t.personId,
+        time: timeText(t.rule.start_time, t.rule.end_time),
+        ...terminChange(t.override, date),
+      }))
+      .sort((a, b) => a.time.localeCompare(b.time));
+
+    const movedHere = terminsMovedOnto(aidx, input.familyId, date)
+      .filter((m) => forPerson([m.personId]))
+      .map((m) => ({
+        activity: m.activity.name,
+        activity_id: m.activity.id,
+        schedule_id: m.rule.id,
+        person: names.get(m.personId) ?? m.personId,
+        person_id: m.personId,
+        time: timeText(m.override.override_start_time, m.override.override_end_time),
+        moved_from: { date: m.override.date, time: timeText(m.rule.start_time, m.rule.end_time) },
+        ...(m.override.note ? { note: m.override.note } : {}),
+      }));
+
+    const google = (externalByDay.get(date) ?? [])
+      .filter((x) => {
+        const assigned = assignedByUid.get(x.ical_uid) ?? null;
+        return forPerson(assigned ? [assigned] : []);
+      })
+      .map((x) => {
+        const assigned = assignedByUid.get(x.ical_uid) ?? null;
+        return {
+          title: x.title,
+          time: x.is_all_day ? "all day" : timeText(x.start_time, x.end_time),
+          ...(x.location ? { location: x.location } : {}),
+          ...(assigned ? { assigned_to: names.get(assigned) ?? assigned } : {}),
+          source: "google",
+          read_only: true,
+        };
+      });
+
+    const birthdays = input.birthdays
+      .filter((b) => birthdayFallsOn(b.birth_date, date))
+      .map((b) => ({
+        name: b.name,
+        turns: Number(date.slice(0, 4)) - Number(b.birth_date.slice(0, 4)),
+      }));
+
+    const day: Record<string, unknown> = { date, weekday: weekdayOf(date), link: links.day(date) };
+    if (events.length) day.events = events;
+    if (termins.length) day.termins = termins;
+    if (movedHere.length) day.termins_moved_here = movedHere;
+    if (google.length) day.google_events = google;
+    const tasks = tasksByDay.get(date);
+    if (tasks?.length) day.tasks_due = tasks;
+    const payments = paymentsByDay.get(date);
+    if (payments?.length) day.payments_due = payments;
+    if (birthdays.length) day.birthdays = birthdays;
+    return day;
+  });
+
+  // A filtered read says so, or the AI app takes a missing termin for a fact
+  // about the other members (ticket 09).
+  const personName = input.personId === null ? null : (names.get(input.personId) ?? input.personId);
+  return {
+    today,
+    ...(personName ? { only_for: `${personName} (other members are left out)` } : {}),
+    days,
+  };
+}
+
+/** How an override changes a termin, as `get_agenda` shows it on the termin's own day. */
+function terminChange(override: ActivityOverrideRow | null, date: string) {
+  if (!override) return {};
+  const note = override.note ?? null;
+  if (override.action === "cancel") return { change: { cancelled: true, note } };
+  const sameDay = sameDayReschedule(override, date);
+  if (sameDay) {
+    return { change: { moved_to: { date, time: `${sameDay.start}-${sameDay.end}` }, note } };
+  }
+  if (movedAway(override, date)) {
+    const both = override.override_start_time && override.override_end_time;
+    return {
+      change: {
+        moved_to: {
+          date: override.override_date,
+          time: both ? timeText(override.override_start_time, override.override_end_time) : null,
+        },
+        note,
+      },
+    };
+  }
+  // A reschedule with half its times written: the app keeps the rule's times.
+  return {};
+}
+
+/**
+ * Does a birthday fall on `date`? Feb 29 falls on Feb 28 in other years, as
+ * `expandBirthdayOccurrences` in src/utils/birthday.ts has it.
+ */
+export function birthdayFallsOn(birthDate: string, date: string): boolean {
+  const monthDay = birthDate.slice(5);
+  if (monthDay === date.slice(5)) return true;
+  if (monthDay !== "02-29") return false;
+  const year = Number(date.slice(0, 4));
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return !leap && date.slice(5) === "02-28";
+}
+
+function push(map: Map<string, unknown[]>, key: string, value: unknown): void {
+  const arr = map.get(key);
+  if (arr) arr.push(value);
+  else map.set(key, [value]);
+}
+
+// ──── search ────
+
+export interface SearchInput {
+  appUrl: string;
+  callerId: string;
+  query: string;
+  events: Pick<EventRow, "id" | "name" | "date" | "end_date" | "canceled_at">[];
+  activities: { id: string; name: string }[];
+  lists: Pick<ListRow, "id" | "name" | "scope" | "owner_id">[];
+  tasks: { name: string; scope: string; owner_id: string | null; list_name: string | null }[];
+  payments: Pick<PaymentRow, "name" | "amount" | "due_date" | "is_paid">[];
+  birthdays: Pick<BirthdayRow, "name" | "birth_date">[];
+  external: Pick<ExternalRow, "title" | "local_date" | "visibility" | "owner_user_id">[];
+}
+
+export function searchAnswer(input: SearchInput) {
+  const links = appLinks(input.appUrl);
+  return {
+    query: input.query,
+    events: input.events.map((e) => ({
+      event_id: e.id,
+      title: e.name,
+      date: e.date,
+      ...(eventLastDay(e) !== e.date ? { last_day: eventLastDay(e) } : {}),
+      ...(e.canceled_at ? { cancelled: true } : {}),
+      link: links.day(e.date),
+    })),
+    activities: input.activities.map((a) => ({ id: a.id, name: a.name })),
+    lists: input.lists
+      .filter((l) => l.scope === "family" || l.owner_id === input.callerId)
+      .map((l) => ({ id: l.id, name: l.name, link: links.list(l.id) })),
+    tasks: input.tasks
+      .filter((t) => taskVisibleTo(t, input.callerId))
+      .map((t) => ({ title: t.name, list: t.list_name ?? "Inbox" })),
+    payments: input.payments.map((p) => ({
+      name: p.name,
+      amount_rsd: p.amount,
+      due_date: p.due_date,
+      ...(p.is_paid ? { paid: true } : {}),
+    })),
+    birthdays: input.birthdays.map((b) => ({ name: b.name, birth_date: b.birth_date })),
+    google_events: input.external
+      .filter((x) => externalVisibleTo(x, input.callerId))
+      .map((x) => ({ title: x.title, date: x.local_date, source: "google", read_only: true })),
+  };
+}
+
+// ──── list_tasks ────
+
+export interface TasksInput {
+  now: Date;
+  appUrl: string;
+  callerId: string;
+  members: MemberRow[];
+  /** The lists to show; one when the `list` argument named it. */
+  lists: ListRow[];
+  /** Show the tasks with no list too (no `list` argument). */
+  withInbox: boolean;
+  tasks: TaskRow[];
+  taskOccurrences: TaskOccurrenceRecord[];
+  taskAssignees: TaskAssigneeRow[];
+}
+
+/** How far ahead a recurring task's next open occurrence is looked for. */
+const NEXT_DUE_HORIZON_DAYS = 366;
+
+export function tasksAnswer(input: TasksInput) {
+  const names = namesById(input.members);
+  const links = appLinks(input.appUrl);
+  const today = belgradeToday(input.now).date;
+  const occurrencesByKey = group(input.taskOccurrences, (o) =>
+    taskOccurrenceKey(o.task_id, o.occurrence_date),
+  );
+  const people = group(input.taskAssignees, (a) => a.task_id);
+  const horizon = addDaysUtc(today, NEXT_DUE_HORIZON_DAYS);
+
+  const openTasks = input.tasks
+    .filter((t) => taskVisibleTo(t, input.callerId))
+    .map((t) => {
+      const repeats = taskRepeat(t);
+      let dueDate = t.due_date;
+      if (repeats) {
+        // A recurring task is open while it has an occurrence left; its due
+        // date is the next one nobody has resolved.
+        const next = expandTaskOccurrences(t, today, horizon, occurrencesByKey).find(
+          (inst) => !inst.isDone && !inst.isSkipped,
+        );
+        if (!next) return null;
+        dueDate = next.effectiveDate;
+      } else if (t.is_completed) {
+        return null;
+      }
+      return {
+        listId: t.list_id,
+        row: {
+          title: t.name,
+          ...(dueDate ? { due_date: dueDate } : {}),
+          ...(t.due_time ? { due_time: hhmm(t.due_time) } : {}),
+          ...((people.get(t.id) ?? []).length
+            ? {
+                assignees: namesOf(
+                  (people.get(t.id) ?? []).map((a) => a.person_id),
+                  names,
+                ),
+              }
+            : {}),
+          ...(t.category ? { department: t.category } : {}),
+          ...(repeats ? { repeats } : {}),
+          ...(t.scope === "personal" ? { only_you: true } : {}),
+        },
+      };
+    })
+    .filter((t): t is NonNullable<typeof t> => t !== null);
+
+  const byList = group(openTasks, (t) => t.listId ?? "");
+  return {
+    lists: input.lists
+      .filter((l) => l.scope === "family" || l.owner_id === input.callerId)
+      .map((l) => ({
+        id: l.id,
+        name: l.name,
+        ...(l.smart_sort_enabled ? { shopping: true } : {}),
+        link: links.list(l.id),
+        open_tasks: (byList.get(l.id) ?? []).map((t) => t.row),
+      })),
+    ...(input.withInbox
+      ? {
+          without_list: {
+            link: links.inbox,
+            open_tasks: (byList.get("") ?? []).map((t) => t.row),
+          },
+        }
+      : {}),
+  };
+}
+
+function addDaysUtc(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// ──── list_expenses ────
+
+/** At most this many rows; the total still covers the whole range. */
+export const EXPENSE_ROW_LIMIT = 200;
+
+export interface ExpensesInput {
+  appUrl: string;
+  from: string;
+  to: string;
+  members: MemberRow[];
+  categories: CategoryRow[];
+  /** Newest first, at most EXPENSE_ROW_LIMIT + 1 rows, so a cut can be told. */
+  rows: ExpenseRow[];
+  /** Every amount in the range, for the total. */
+  totalRsd: number;
+  count: number;
+}
+
+export function expensesAnswer(input: ExpensesInput) {
+  const names = namesById(input.members);
+  const categories = new Map(input.categories.map((c) => [c.id, c.name]));
+  const truncated = input.rows.length > EXPENSE_ROW_LIMIT;
+  return {
+    from: input.from,
+    to: input.to,
+    total_rsd: input.totalRsd,
+    count: input.count,
+    ...(truncated ? { truncated: true } : {}),
+    link: appLinks(input.appUrl).expenses,
+    expenses: input.rows.slice(0, EXPENSE_ROW_LIMIT).map((e) => ({
+      date: e.spent_on,
+      ...money(e),
+      category: e.category_id ? (categories.get(e.category_id) ?? null) : null,
+      person: e.person_id ? (names.get(e.person_id) ?? null) : null,
+      note: e.note,
+      ...(e.merchant ? { merchant: e.merchant } : {}),
+      source: e.source,
+    })),
+  };
+}
+
+// ──── list_payments ────
+
+export interface PaymentsInput {
+  now: Date;
+  appUrl: string;
+  payments: PaymentRow[];
+  paymentOverrides: PaymentOverrideRow[];
+}
+
+/** Unpaid payments, each at its live occurrence, soonest first. No history. */
+export function paymentsAnswer(input: PaymentsInput) {
+  const today = belgradeToday(input.now).date;
+  const overrides = paymentOverridesByKey(input.paymentOverrides);
+  const unpaid = input.payments
+    .filter((p) => !p.is_paid)
+    // A cancelled live occurrence is not to be paid.
+    .filter((p) => overrides.get(paymentOverrideKey(p.id, p.due_date))?.action !== "cancel")
+    .map((p) => {
+      const due = effectivePaymentDueDate(p.id, p.due_date, overrides);
+      return {
+        name: p.name,
+        ...money(p),
+        due_date: due,
+        overdue: isPaymentOverdue(p, overrides, today),
+        repeats: paymentRepeat(p),
+        ...(p.is_paused ? { paused: true } : {}),
+      };
+    })
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  return { today, link: appLinks(input.appUrl).payments, unpaid };
+}
+
+// ──── get_budget_month ────
+
+export interface BudgetInput {
+  now: Date;
+  appUrl: string;
+  month: string;
+  incomes: BudgetIncome[];
+  incomeEntries: BudgetIncomeEntry[];
+  expenses: { spent_on: string; amount: number; category_id: string | null }[];
+  payments: BudgetPayment[];
+  paymentOverrides: PaymentOverrideRow[];
+  categories: CategoryRow[];
+}
+
+/** Exactly the Budget page's numbers for the month (`computeMonthlyCycle`). */
+export function budgetAnswer(input: BudgetInput) {
+  const cycle = computeMonthlyCycle({
+    month: input.month,
+    currentMonth: belgradeToday(input.now).date.slice(0, 7),
+    incomes: input.incomes,
+    incomeEntries: input.incomeEntries,
+    expenses: input.expenses,
+    payments: input.payments,
+    paymentOverrides: paymentOverridesByKey(input.paymentOverrides),
+    categories: input.categories,
+  });
+  const names = new Map(input.categories.map((c) => [c.id, c.name]));
+  return {
+    month: input.month,
+    tracks_income: cycle.hasIncome,
+    income_confirmed_rsd: cycle.confirmedIncome,
+    income_expected_rsd: cycle.expectedIncome,
+    spent_rsd: cycle.totalSpent,
+    remaining_rsd: cycle.remaining,
+    projected_unpaid_rsd: cycle.projectedUnpaid,
+    projected_remaining_rsd: cycle.projectedRemaining,
+    by_category: cycle.perCategory.map((c) => ({
+      category: names.get(c.categoryId) ?? c.categoryId,
+      category_id: c.categoryId,
+      spent_rsd: c.spent,
+      limit_rsd: c.limit,
+      ...(c.limit && c.limit > 0 ? { used_percent: Math.round(c.pct) } : {}),
+    })),
+    link: appLinks(input.appUrl).expenses,
+  };
+}

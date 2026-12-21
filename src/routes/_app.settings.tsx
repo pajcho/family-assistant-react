@@ -16,6 +16,7 @@ const SECTIONS: readonly SettingsSection[] = [
   "currencies",
   "notifications",
   "calendar",
+  "connected-apps",
 ];
 
 function isSection(value: unknown): value is SettingsSection {

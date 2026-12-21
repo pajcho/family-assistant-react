@@ -35,11 +35,43 @@
 // happens in Postgres.
 
 import {
+  type ActivityIndex,
+  type ActivityOverrideRow,
+  type ActivityRow,
+  addDays,
+  buildActivityIndex,
+  eventLastDay,
+  type ExternalEventRow,
+  externalVisibleTo,
+  localDateISO,
+  localTime,
+  pad2,
+  type ParticipantRow,
+  resolveActivityOccurrences,
+  sameMonthDay,
+  type ScheduleRuleRow,
+  type ShiftAnchorRow,
+  taskVisibleTo,
+} from "../_shared/agenda.ts";
+import {
   expandTaskOccurrences,
   type TaskOccurrenceRecord,
   taskOccurrenceKey,
   type TaskSeries,
 } from "../_shared/expandTask.ts";
+
+// The shared rows and helpers keep their old import path for index.ts and
+// plan.test.ts.
+export type {
+  ActivityOccurrence,
+  ActivityOverrideRow,
+  ActivityRow,
+  ExternalEventRow,
+  ParticipantRow,
+  ScheduleRuleRow,
+  ShiftAnchorRow,
+} from "../_shared/agenda.ts";
+export { addDays, eventLastDay, localDateISO, localTime } from "../_shared/agenda.ts";
 
 export type DigestKind = "morning_digest" | "evening_digest";
 
@@ -112,30 +144,6 @@ export interface ExternalLocalRow {
   remind_minutes_before: number;
 }
 
-export interface ExternalEventRow {
-  id: string;
-  family_id: string;
-  title: string | null;
-  local_date: string;
-  /** Null for all-day events - those count in a digest but never fire a reminder. */
-  start_time: string | null;
-  ical_uid: string;
-  /** 'family' = whole family, 'private' = owner only. Anything else: nobody. */
-  visibility: string;
-  owner_user_id: string | null;
-}
-
-/**
- * Who may see a mirrored Google event. This job reads with the service role,
- * which bypasses RLS, so the "Read mirrored calendar events" policy has to be
- * re-applied by hand - otherwise a private calendar's event titles leak to the
- * rest of the family through digests and reminder pushes.
- */
-function externalVisibleTo(x: ExternalEventRow, userId: string): boolean {
-  if (x.visibility === "family") return true;
-  return x.visibility === "private" && x.owner_user_id === userId;
-}
-
 /**
  * A `tasks` row. `TaskSeries` carries the recurrence columns the shared walk
  * reads, so the two can never disagree about which fields the rule needs.
@@ -150,69 +158,6 @@ export interface TaskRow extends TaskSeries {
   due_time: string | null;
   remind_minutes_before: number | null;
   remind_days_before: number | null;
-}
-
-/**
- * Who may see a task. Same hazard as `externalVisibleTo` above: this job reads
- * with the service role, which bypasses RLS, so the "Users view accessible
- * tasks" policy has to be re-applied by hand. Without it a personal task -
- * whose entire point is that the rest of the family cannot see it - would put
- * its title on every family member's lock screen and count in their digests.
- *
- * `scope` is trustworthy on its own, without looking at the parent list:
- * `set_task_defaults()` forces a listed task's scope to its list's scope on
- * INSERT and `cascade_list_scope_to_tasks` re-stamps it when the list flips
- * (see 20260811000000_tasks.sql). Unknown values fail CLOSED.
- */
-function taskVisibleTo(t: TaskRow, userId: string): boolean {
-  if (t.scope === "family") return true;
-  return t.scope === "personal" && t.owner_id !== null && t.owner_id === userId;
-}
-
-export interface ActivityRow {
-  id: string;
-  family_id: string;
-  name: string;
-  active_from: string | null;
-  active_to: string | null;
-  is_paused: boolean;
-  /** Null = the activity still shows up in a digest, it just has no reminder. */
-  remind_minutes_before: number | null;
-  created_at: string;
-}
-
-export interface ScheduleRuleRow {
-  id: string;
-  activity_id: string;
-  day_of_week: number;
-  start_time: string;
-  end_time: string;
-  week_pattern: "every" | "A" | "B";
-  recurrence_interval_weeks: number;
-}
-
-export interface ParticipantRow {
-  activity_id: string;
-  person_id: string;
-}
-
-export interface ActivityOverrideRow {
-  id: string;
-  schedule_id: string;
-  person_id: string;
-  date: string;
-  action: "cancel" | "reschedule";
-  override_start_time: string | null;
-  override_end_time: string | null;
-  override_date: string | null;
-}
-
-export interface ShiftAnchorRow {
-  person_id: string;
-  anchor_week_start: string;
-  anchor_shift: "morning" | "afternoon";
-  flip_interval_weeks: number;
-  is_alternating: boolean;
 }
 
 /** Everything `loadDispatchContext` pulls, plus the instant being evaluated. */
@@ -340,19 +285,6 @@ export interface TaskInstance {
   effectiveDate: string;
 }
 
-/** Everything the weekly-activity resolver needs, prebuilt once per tick. */
-interface ActivityIndex {
-  activityById: Map<string, ActivityRow>;
-  ruleById: Map<string, ScheduleRuleRow>;
-  rulesByFamily: Map<string, ScheduleRuleRow[]>;
-  personsByActivity: Map<string, string[]>;
-  anchorByPerson: Map<string, ShiftAnchorRow>;
-  overrideByKey: Map<string, ActivityOverrideRow>;
-  /** Reschedules that land on a different date than the rule's own occurrence. */
-  movedHere: ActivityOverrideRow[];
-  familyIds: Set<string>;
-}
-
 function pushInto<T>(map: Map<string, T[]>, key: string, value: T): void {
   const arr = map.get(key);
   if (arr) arr.push(value);
@@ -447,135 +379,6 @@ function buildIndex(input: DispatchInput): Index {
   };
 }
 
-/** Inclusive last day of an event's span - `date` itself when single-day. */
-export function eventLastDay(e: Pick<EventRow, "date" | "end_date">): string {
-  // Defensive `>` guard mirrors utils/event.ts: a bad row degrades to
-  // single-day rather than to an empty or backwards span.
-  return e.end_date && e.end_date > e.date ? e.end_date : e.date;
-}
-
-function buildActivityIndex(input: DispatchInput): ActivityIndex {
-  const activityById = new Map(input.activities.map((a) => [a.id, a]));
-  const ruleById = new Map(input.schedule.map((r) => [r.id, r]));
-  const anchorByPerson = new Map(input.anchors.map((a) => [a.person_id, a]));
-
-  const rulesByFamily = new Map<string, ScheduleRuleRow[]>();
-  const familyIds = new Set<string>();
-  for (const rule of input.schedule) {
-    const activity = activityById.get(rule.activity_id);
-    if (!activity) continue;
-    pushInto(rulesByFamily, activity.family_id, rule);
-    familyIds.add(activity.family_id);
-  }
-
-  const personsByActivity = new Map<string, string[]>();
-  for (const p of input.participants) pushInto(personsByActivity, p.activity_id, p.person_id);
-
-  const overrideByKey = new Map<string, ActivityOverrideRow>();
-  const movedHere: ActivityOverrideRow[] = [];
-  for (const o of input.overrides) {
-    overrideByKey.set(overrideKey(o.schedule_id, o.date, o.person_id), o);
-    if (o.action === "reschedule" && o.override_date && o.override_date !== o.date) {
-      movedHere.push(o);
-      const activity = activityById.get(ruleById.get(o.schedule_id)?.activity_id ?? "");
-      if (activity) familyIds.add(activity.family_id);
-    }
-  }
-
-  return {
-    activityById,
-    ruleById,
-    rulesByFamily,
-    personsByActivity,
-    anchorByPerson,
-    overrideByKey,
-    movedHere,
-    familyIds,
-  };
-}
-
-/**
- * Every weekly-activity occurrence a family actually has on `date`, after
- * overrides - one entry per (rule, participant), which is exactly one row on
- * the app's agenda for that day.
- *
- * Shared by the digest (which counts them) and the reminder path (which fires
- * on the ones carrying `remind_minutes_before`), so the two can never drift.
- */
-export interface ActivityOccurrence {
-  activity: ActivityRow;
-  scheduleId: string;
-  personId: string;
-  date: string;
-  /** HH:MM after any same-day reschedule. */
-  startTime: string;
-}
-
-function resolveActivityOccurrences(
-  aidx: ActivityIndex,
-  familyId: string,
-  date: string,
-): ActivityOccurrence[] {
-  const out: ActivityOccurrence[] = [];
-
-  // Pass 1 - rules x participants on their own date.
-  for (const rule of aidx.rulesByFamily.get(familyId) ?? []) {
-    const activity = aidx.activityById.get(rule.activity_id);
-    if (!activity) continue;
-    const persons = aidx.personsByActivity.get(activity.id);
-    if (!persons || persons.length === 0) continue;
-
-    for (const personId of persons) {
-      if (!matchesRuleOnDate(activity, rule, aidx.anchorByPerson.get(personId), date)) continue;
-
-      const override = aidx.overrideByKey.get(overrideKey(rule.id, date, personId));
-      let startTime = rule.start_time.slice(0, 5);
-      if (override) {
-        if (override.action === "cancel") continue;
-        if (override.action === "reschedule") {
-          const movedAway = !!override.override_date && override.override_date !== date;
-          if (movedAway) continue; // shows up on its new day via pass 2
-          // Both times required before the swap counts, matching the frontend
-          // resolver - a half-written override falls back to the rule's times
-          // in the UI, so it has to here too.
-          if (override.override_start_time && override.override_end_time) {
-            startTime = override.override_start_time.slice(0, 5);
-          }
-        }
-      }
-
-      out.push({ activity, scheduleId: rule.id, personId, date, startTime });
-    }
-  }
-
-  // Pass 2 - occurrences moved onto `date` from another day.
-  for (const ov of aidx.movedHere) {
-    if (ov.override_date !== date) continue;
-    if (!ov.override_start_time || !ov.override_end_time) continue;
-
-    const rule = aidx.ruleById.get(ov.schedule_id);
-    if (!rule) continue;
-    const activity = aidx.activityById.get(rule.activity_id);
-    if (!activity || activity.family_id !== familyId) continue;
-    if (activity.active_from && date < activity.active_from) continue;
-    if (activity.active_to && date > activity.active_to) continue;
-    // Participant might have been removed from the activity after the
-    // override was set - same silent-skip semantic as the frontend resolver.
-    const persons = aidx.personsByActivity.get(activity.id);
-    if (!persons?.includes(ov.person_id)) continue;
-
-    out.push({
-      activity,
-      scheduleId: rule.id,
-      personId: ov.person_id,
-      date,
-      startTime: ov.override_start_time.slice(0, 5),
-    });
-  }
-
-  return out;
-}
-
 /**
  * Subscriptions for a family member who may take a `notification_log` claim,
  * or null when the member must be skipped BEFORE the claim.
@@ -666,7 +469,12 @@ function planDigest(
   );
   // One entry per (rule, participant) - the same granularity the agenda lists,
   // so two kids at the same practice read as two items in both places.
-  const activityCount = resolveActivityOccurrences(idx.activities, familyId, targetDate).length;
+  const activityCount = resolveActivityOccurrences(
+    idx.activities,
+    familyId,
+    targetDate,
+    pref.timezone,
+  ).length;
   // One entry per (task, occurrence) - a recurring chore counts once for the
   // day, however many people it is assigned to, which is how the Danas screen
   // draws it. A personal task counts for its owner alone.
@@ -820,8 +628,9 @@ function formatAmount(amount: number): string {
 //
 // Activities are weekly recurring schedules with multi-person participants
 // and per-occurrence overrides. To decide if a reminder fires *now*, we
-// replicate the frontend resolver inline (Deno can't import frontend utils)
-// and then match against each recipient's local clock.
+// resolve the day with the shared copy of the frontend resolver
+// (`resolveActivityOccurrences` in _shared/agenda.ts; Deno can't import
+// frontend utils) and then match against each recipient's local clock.
 //
 // Idempotency key extends the event_reminder pattern with the date and
 // person - `<schedule_id>:<YYYY-MM-DD>:<person_id>` - so the same rule firing
@@ -832,9 +641,9 @@ function planActivityReminders(input: DispatchInput, idx: Index): PlannedClaim[]
   const aidx = idx.activities;
   if (aidx.familyIds.size === 0) return [];
 
-  // Pick a "family timezone" for the day-of-week / override lookups. Any auth
-  // user's tz works because we assume family members share a locale; falls
-  // back to Belgrade so kid-only activities still resolve.
+  // Pick a "family timezone" for the day-of-week, override and every-N-weeks
+  // lookups. Any auth user's tz works because we assume family members share a
+  // locale; falls back to Belgrade so kid-only activities still resolve.
   const familyTz = (familyId: string): string => {
     for (const p of idx.profilesByFamily.get(familyId) ?? []) {
       const tz = idx.tzByUser.get(p.id);
@@ -845,8 +654,9 @@ function planActivityReminders(input: DispatchInput, idx: Index): PlannedClaim[]
 
   const out: PlannedClaim[] = [];
   for (const familyId of aidx.familyIds) {
-    const familyToday = localDateISO(familyTz(familyId), input.now);
-    for (const occ of resolveActivityOccurrences(aidx, familyId, familyToday)) {
+    const tz = familyTz(familyId);
+    const familyToday = localDateISO(tz, input.now);
+    for (const occ of resolveActivityOccurrences(aidx, familyId, familyToday, tz)) {
       // Activities without an offset still count towards a digest, they just
       // have no reminder of their own.
       const remindMinutes = occ.activity.remind_minutes_before;
@@ -932,48 +742,6 @@ function planActivityOccurrence(
     });
   }
   return out;
-}
-
-function overrideKey(scheduleId: string, date: string, personId: string): string {
-  return `${scheduleId}|${date}|${personId}`;
-}
-
-/**
- * Returns true if `rule` fires on `localDate` for the person owning
- * `shiftAnchor`, ignoring any override row (override application happens after
- * this check so a cancel can still see the underlying "would have fired" state).
- */
-function matchesRuleOnDate(
-  activity: ActivityRow,
-  rule: ScheduleRuleRow,
-  shiftAnchor: ShiftAnchorRow | undefined,
-  localDate: string,
-): boolean {
-  // Day-of-week
-  if (rule.day_of_week !== mondayFirstDowFor(localDate)) return false;
-
-  // Active window
-  if (activity.active_from && localDate < activity.active_from) return false;
-  if (activity.active_to && localDate > activity.active_to) return false;
-
-  // Every-N-weeks modulo against the activity's anchor (Monday of active_from
-  // or created_at).
-  const interval = Math.max(1, Math.floor(rule.recurrence_interval_weeks || 1));
-  if (interval > 1) {
-    const anchorSource = (activity.active_from ?? activity.created_at).slice(0, 10);
-    const diff = weeksBetweenMondays(mondayOfWeek(anchorSource), mondayOfWeek(localDate));
-    if (diff < 0 || diff % interval !== 0) return false;
-  }
-
-  // A/B pattern via this person's shift anchor.
-  if (rule.week_pattern !== "every") {
-    if (!shiftAnchor) return false;
-    const shift = deriveShiftForWeek(shiftAnchor, mondayOfWeek(localDate));
-    if (rule.week_pattern === "A" && shift !== "morning") return false;
-    if (rule.week_pattern === "B" && shift !== "afternoon") return false;
-  }
-
-  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1158,81 +926,10 @@ export function eventLocalFireTime(
   return { date: prev, time: `${pad2(Math.floor(prevMinutes / 60))}:${pad2(prevMinutes % 60)}` };
 }
 
-function pad2(n: number): string {
-  return n.toString().padStart(2, "0");
-}
-
-function mondayFirstDowFor(yyyymmdd: string): number {
-  // JS Date.getUTCDay returns 0=Sun..6=Sat; the frontend uses 0=Mon..6=Sun.
-  const d = new Date(yyyymmdd + "T12:00:00Z");
-  return (d.getUTCDay() + 6) % 7;
-}
-
-function mondayOfWeek(yyyymmdd: string): string {
-  const d = new Date(yyyymmdd + "T12:00:00Z");
-  const dow = (d.getUTCDay() + 6) % 7; // 0=Mon
-  d.setUTCDate(d.getUTCDate() - dow);
-  return d.toISOString().slice(0, 10);
-}
-
-function weeksBetweenMondays(fromMondayISO: string, toMondayISO: string): number {
-  const from = Date.parse(fromMondayISO + "T12:00:00Z");
-  const to = Date.parse(toMondayISO + "T12:00:00Z");
-  return Math.round((to - from) / (7 * 24 * 60 * 60 * 1000));
-}
-
-function deriveShiftForWeek(
-  anchor: ShiftAnchorRow,
-  targetMondayISO: string,
-): "morning" | "afternoon" {
-  if (!anchor.is_alternating) return anchor.anchor_shift;
-  const interval = Math.max(1, Math.floor(anchor.flip_interval_weeks || 1));
-  const diff = weeksBetweenMondays(anchor.anchor_week_start, targetMondayISO);
-  const flips = Math.floor(diff / interval);
-  const flipsMod = ((flips % 2) + 2) % 2;
-  if (flipsMod === 0) return anchor.anchor_shift;
-  return anchor.anchor_shift === "morning" ? "afternoon" : "morning";
-}
-
 function isCurrentMinute(tz: string, pgTime: string, now: Date): boolean {
   // Postgres TIME can come back as "HH:MM:SS"; the digest setting is a
   // wall-clock time, so we only care about the HH:MM portion.
   return localTime(tz, now) === pgTime.slice(0, 5);
-}
-
-export function localTime(tz: string, now: Date): string {
-  try {
-    return new Intl.DateTimeFormat("en-GB", {
-      timeZone: tz,
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(now);
-  } catch {
-    return "";
-  }
-}
-
-export function localDateISO(tz: string, now: Date): string {
-  // en-CA gives us YYYY-MM-DD, which lines up with Postgres DATE
-  // representation regardless of the user's locale preferences.
-  try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(now);
-  } catch {
-    return now.toISOString().slice(0, 10);
-  }
-}
-
-export function addDays(yyyymmdd: string, days: number): string {
-  const d = new Date(`${yyyymmdd}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function sameMonthDay(birthISO: string, dateISO: string): boolean {
-  // birthISO can be "YYYY-MM-DD"; we only compare MM-DD so birthdays recur
-  // every year.
-  return birthISO.slice(5) === dateISO.slice(5);
 }
 
 function plural(n: number, singular: string, many: string): string {
