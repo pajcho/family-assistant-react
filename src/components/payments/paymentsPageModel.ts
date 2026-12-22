@@ -3,7 +3,7 @@ import type {
   PaymentListItemUnion,
   UpcomingRowItem,
 } from "@/components/payments/paymentRowTypes";
-import type { Payment, PaymentHistoryStatus, PaymentOverride } from "@/types/database";
+import type { Payment, PaymentHistory, PaymentOverride } from "@/types/database";
 import { currentMonthYYYYMM } from "@/utils/date";
 import { overrideKey, paymentOccurrencesInMonth } from "@/utils/payment";
 
@@ -15,6 +15,26 @@ import { overrideKey, paymentOccurrencesInMonth } from "@/utils/payment";
  * Pure, and free of any import chain reaching `lib/supabase` - CI has no
  * Supabase env.
  */
+
+/**
+ * Whether history already holds the last instalment of a limited bill. Paying
+ * or skipping it closes the bill in place (`is_paid`, same `due_date`) and adds
+ * a history entry as well, so a month view has to pick one of the two. It uses
+ * the entry, which knows the date the instalment was moved to, the amount
+ * really paid, and whether it was skipped.
+ *
+ * Closing leaves the same `paid_date` on both (null for a skip), which is how
+ * they are matched. Without a match the bill's own row stays: the bill was
+ * closed before history existed, or an undo stopped half way, with the entry
+ * already gone and the bill not yet reopened.
+ */
+function isClosedInHistory(payment: Payment, history: readonly PaymentHistory[]): boolean {
+  return (
+    payment.recurrence_period === "limited" &&
+    payment.is_paid &&
+    history.some((e) => e.payment_id === payment.id && e.paid_date === payment.paid_date)
+  );
+}
 
 /* --- Summary computation -------------------------------------------------- */
 
@@ -29,12 +49,7 @@ export function computeSummary({
   overridesByKey,
 }: {
   payments: Payment[];
-  history: ReadonlyArray<{
-    payment_id: string;
-    due_date: string;
-    amount: number;
-    status: PaymentHistoryStatus;
-  }>;
+  history: readonly PaymentHistory[];
   selectedMonth: string;
   overridesByKey: Map<string, PaymentOverride>;
 }): Summary {
@@ -54,9 +69,10 @@ export function computeSummary({
 
   // Payments for this month (real rows). Paused and canceled (soft-cancel
   // override, one-time) occurrences are treated as resolved - they don't enter
-  // either total.
+  // either total. A bill closed in history is counted by its entry below.
   for (const payment of payments) {
     if (!payment.due_date.startsWith(selectedMonth)) continue;
+    if (isClosedInHistory(payment, history)) continue;
     if (payment.is_paused) continue;
     if (isCanceled(payment.id, payment.due_date)) continue;
     if (payment.is_paid) paidTotal += payment.amount;
@@ -136,19 +152,7 @@ export function computeCombinedList({
   overridesByKey,
 }: {
   payments: Payment[];
-  history: ReadonlyArray<{
-    id: string;
-    payment_id: string;
-    name: string | null;
-    due_date: string;
-    paid_date: string | null;
-    amount: number;
-    currency: string;
-    original_amount: number | null;
-    status: PaymentHistoryStatus;
-    note: string | null;
-    created_at: string;
-  }>;
+  history: readonly PaymentHistory[];
   selectedMonth: string;
   overridesByKey: Map<string, PaymentOverride>;
 }): PaymentListItemUnion[] {
@@ -160,9 +164,13 @@ export function computeCombinedList({
   // 1. Payments (real rows: due in this month, or all when "Sva").
   //    A per-occurrence override moves (reschedule) or marks (cancel) the
   //    live occurrence at `payment.due_date` - display only; the DB row and
-  //    mark-paid accounting are untouched.
+  //    mark-paid accounting are untouched. A month leaves out a bill closed in
+  //    history: its entry is one of the rows in step 2.
   for (const payment of payments) {
-    if (selectedMonth !== "all" && !payment.due_date.startsWith(selectedMonth)) continue;
+    if (selectedMonth !== "all") {
+      if (!payment.due_date.startsWith(selectedMonth)) continue;
+      if (isClosedInHistory(payment, history)) continue;
+    }
     const override = overridesByKey.get(overrideKey(payment.id, payment.due_date)) ?? null;
     const effectiveDate =
       override?.action === "reschedule" && override.override_date
