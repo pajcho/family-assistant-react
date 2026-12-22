@@ -106,6 +106,12 @@ export function SettingsScreen({
     if (handledGcal.current === key) return;
     handledGcal.current = key;
     if (gcal === "connected") toast.success("Google kalendar je povezan.");
+    // Google's consent screen lets the member untick calendar access, and the
+    // callback refuses that grant: say which box to tick instead of a code.
+    else if (reason === "calendar_access_denied")
+      toast.error(
+        "Povezivanje nije uspelo: pristup kalendaru nije dozvoljen. Poveži ponovo i označi pristup kalendaru.",
+      );
     else toast.error(`Povezivanje nije uspelo${reason ? ` (${reason})` : ""}.`);
     onGcalHandled();
   }, [gcal, reason, onGcalHandled]);

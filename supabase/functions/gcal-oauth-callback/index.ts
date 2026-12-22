@@ -12,6 +12,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
+import { lacksCalendarScope } from "../_shared/google.ts";
 import { secretKey } from "../_shared/supabaseKeys.ts";
 
 Deno.serve(async (req) => {
@@ -73,6 +74,10 @@ Deno.serve(async (req) => {
     return back("error", "token_exchange_failed");
   }
   if (!tokens.access_token) return back("error", "no_access_token");
+  // The member can untick calendar access on Google's consent screen and still
+  // finish. Saving that grant would show "Povezano" for a connection that can
+  // never sync, so refuse it and let them try again.
+  if (lacksCalendarScope(tokens.scope)) return back("error", "calendar_access_denied");
 
   // The id_token carries which Google account this is (email + stable sub).
   const claims = decodeJwtPayload(tokens.id_token ?? "");
