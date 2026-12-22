@@ -71,12 +71,15 @@ vi.mock("@/hooks/useProfile", () => ({
   useProfile: () => ({ familyId: "fam-1" }),
 }));
 
+import type { Payment } from "@/types/database";
 import { useUpsertPaymentOverride } from "@/hooks/usePaymentOverrides";
 import {
   useCancelPaymentOccurrence,
   useMarkPaymentPaid,
+  useTogglePaymentPause,
   useUndoLastPayment,
   useUpdatePayment,
+  type UpdatePaymentInput,
 } from "@/hooks/usePayments";
 
 // Every bill below is due on this day, and the sheet was opened on it.
@@ -89,6 +92,7 @@ const ONE_TIME: Row = {
   due_date: DUE_DATE,
   due_anchor_day: 31,
   is_paid: false,
+  is_paused: false,
   paid_date: null,
   is_recurring: false,
   recurrence_period: null,
@@ -120,6 +124,8 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
     payment_history: rest.history ?? [],
     payment_overrides: rest.overrides ?? [],
   };
+  // What the sheet and the form keep showing, whatever happens to the bill.
+  const opened = payment as unknown as Payment;
   const client = new QueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -129,6 +135,7 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
       pay: useMarkPaymentPaid(),
       skip: useCancelPaymentOccurrence(),
       undo: useUndoLastPayment(),
+      pause: useTogglePaymentPause(),
       override: useUpsertPaymentOverride(),
       update: useUpdatePayment(),
     }),
@@ -139,16 +146,21 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
     skip: () =>
       act(() => result.current.skip.mutateAsync({ id: "bill", dueDate: DUE_DATE, reason: null })),
     undo: () => act(() => result.current.undo.mutateAsync("bill")),
+    pause: () => act(() => result.current.pause.mutateAsync("bill")),
+    // The form sends back every field it shows, as it was when the form opened.
+    edit: ({ name, due_date, remaining_occurrences, is_paused }: Row) =>
+      act(() =>
+        result.current.update.mutateAsync({
+          payment: opened,
+          payload: { name, due_date, remaining_occurrences, is_paused } as UpdatePaymentInput,
+        }),
+      ),
     // A one-time bill is cancelled and moved in its own way, see PaymentDetailDialog.
     cancelOneTime: () => act(() => result.current.override.mutateAsync(override("cancel"))),
     move: () => act(() => result.current.override.mutateAsync(override("reschedule"))),
     moveOneTime: () =>
       act(() =>
-        result.current.update.mutateAsync({
-          id: "bill",
-          payload: { due_date: MOVED_TO },
-          refuseIfPaid: true,
-        }),
+        result.current.update.mutateAsync({ payment: opened, payload: { due_date: MOVED_TO } }),
       ),
   };
 }
@@ -240,5 +252,43 @@ describe("paying, moving or skipping a bill", () => {
     const { moveOneTime } = setup(ONE_TIME);
     await moveOneTime();
     expect(bill()).toEqual({ ...ONE_TIME, due_date: MOVED_TO, due_anchor_day: 10 });
+  });
+});
+
+describe("saving the edit form of a bill", () => {
+  it.each([
+    ["a payment of a monthly bill", MONTHLY, "pay"],
+    ["a payment of a limited bill", limited(3), "pay"],
+    ["a pause", MONTHLY, "pause"],
+  ] as const)("keeps %s made while the form was open", async (_label, before, action) => {
+    const hooks = setup(before);
+    await hooks[action]();
+    const current = bill();
+
+    await hooks.edit({ ...before, name: "Struja i voda" });
+    expect(bill()).toEqual({ ...current, name: "Struja i voda" });
+  });
+
+  it("refuses a new date once the instalment it shows is paid", async () => {
+    const { pay, edit } = setup(MONTHLY);
+    await pay();
+    const paid = structuredClone(db.tables);
+
+    await expect(edit({ ...MONTHLY, due_date: MOVED_TO })).rejects.toThrow("u međuvremenu plaćeno");
+    expect(db.tables).toEqual(paid);
+  });
+
+  it("saves a new date for a bill that was already paid when the form opened", async () => {
+    const paid = { ...ONE_TIME, is_paid: true };
+    const { edit } = setup(paid);
+    await edit({ ...paid, due_date: MOVED_TO });
+    expect(bill()).toEqual({ ...paid, due_date: MOVED_TO, due_anchor_day: 10 });
+  });
+
+  it("leaves a bill on the 31st when it is edited while due on 28 February", async () => {
+    const february = { ...MONTHLY, due_date: "2026-02-28" };
+    const { edit } = setup(february);
+    await edit({ ...february, name: "Struja i voda" });
+    expect(bill()).toEqual({ ...february, name: "Struja i voda" });
   });
 });

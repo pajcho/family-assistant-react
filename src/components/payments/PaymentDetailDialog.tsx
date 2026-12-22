@@ -288,11 +288,7 @@ export function PaymentDetailDialog({
           reason: reason.trim() || null,
         });
       } else {
-        await updatePayment.mutateAsync({
-          id: payment.id,
-          payload: { due_date: newDate },
-          refuseIfPaid: true,
-        });
+        await updatePayment.mutateAsync({ payment, payload: { due_date: newDate } });
       }
       onOpenChange(false);
     } catch {

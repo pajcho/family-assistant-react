@@ -202,9 +202,9 @@ const ALREADY_PAID = "Ovo plaćanje je već plaćeno";
 const MOVED_ON = "Ovo plaćanje je u međuvremenu plaćeno ili izmenjeno";
 
 /**
- * Throws if the bill is already paid. Paying, moving and skipping check this
- * before they write: the sheet offers none of them on a paid bill, but it may
- * have been open since before the bill was paid on another phone.
+ * Throws if the bill is already paid. Paying, moving, skipping and picking a new
+ * date in the edit form check this before they write: the sheet or form may have
+ * been open since before the bill was paid on another phone.
  *
  * A bill with more instalments to come is never `is_paid`: paying one moves
  * `due_date` to the next. A write meant for one instalment passes the `dueDate`
@@ -343,14 +343,28 @@ export function useUpdatePayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (args: {
-      id: string;
+    mutationFn: async ({
+      payment,
+      payload,
+    }: {
+      /** The bill as the form or sheet shows it. It may have changed since. */
+      payment: Payment;
       payload: UpdatePaymentInput;
-      /** For moving a bill. The edit form leaves it out: a paid bill can be edited. */
-      refuseIfPaid?: boolean;
     }): Promise<Payment> => {
-      if (args.refuseIfPaid) await assertPaymentUnpaid(args.id);
-      const { personIds, ...columns } = args.payload;
+      const { personIds, ...columns } = payload;
+      // The form sends every field back, but paying, skipping or pausing may have
+      // changed these since it opened. Write them only if the user did.
+      for (const key of ["due_date", "remaining_occurrences", "is_paused"] as const) {
+        if (columns[key] === payment[key]) delete columns[key];
+      }
+      // A new date or number of instalments is meant for the instalment the user
+      // sees. A bill that was already paid when they opened it can be edited.
+      if (
+        !payment.is_paid &&
+        (columns.due_date !== undefined || columns.remaining_occurrences !== undefined)
+      ) {
+        await assertPaymentUnpaid(payment.id, payment.due_date);
+      }
       // Re-picking the due date re-anchors the series: editing a bill onto the
       // 31st has to move the anchor too, otherwise the next advance would snap
       // back to the old day.
@@ -361,14 +375,14 @@ export function useUpdatePayment() {
       const { data, error } = await supabase
         .from("payments")
         .update(withAnchor)
-        .eq("id", args.id)
+        .eq("id", payment.id)
         .select()
         .single();
       if (error) throw new Error(error.message);
       // Only touch assignees when the caller passed an explicit set.
       if (personIds !== undefined) {
         if (!familyId) throw new Error("Nema porodice");
-        await replacePaymentParticipants(familyId, args.id, personIds);
+        await replacePaymentParticipants(familyId, payment.id, personIds);
       }
       return data as Payment;
     },

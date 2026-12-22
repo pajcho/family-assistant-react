@@ -329,7 +329,7 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
     setFormError(null);
     try {
       if (editingPayment) {
-        await updatePayment.mutateAsync({ id: editingPayment.id, payload });
+        await updatePayment.mutateAsync({ payment: editingPayment, payload });
       } else {
         await createPayment.mutateAsync(payload);
       }

@@ -501,7 +501,7 @@ export function BudgetPage({
     if (!editingPayment) return;
     setPaymentFormError(null);
     try {
-      await updatePayment.mutateAsync({ id: editingPayment.id, payload });
+      await updatePayment.mutateAsync({ payment: editingPayment, payload });
       setPaymentFormOpen(false);
       setEditingPayment(null);
       setPaymentHasHistory(false);
