@@ -745,12 +745,15 @@ export function useTogglePaymentPause() {
   });
 }
 
+/** The history entry an undo is meant for - a history row, or its list item. */
+export type UndoEntry = Pick<PaymentHistory, "id" | "payment_id">;
+
 /**
  * Multi-step "undo last payment":
  *   1. Read the live `payments` row.
- *   2. Read the last `payment_history` row for this payment. If none exists
- *      surface a friendly already-undone error - the entry has already been
- *      reverted on another device or in a previous attempt.
+ *   2. Read the last `payment_history` row for this payment. Refuse if it is not
+ *      `entry`, the one the sheet shows: that one was undone on another phone, or
+ *      a newer one was recorded, so this would undo a different payment.
  *   3. Delete that history row.
  *   4. Put the live row back to what it was before that entry.
  *
@@ -770,22 +773,20 @@ export function useUndoLastPayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (paymentId: string): Promise<void> => {
+    mutationFn: async (entry: UndoEntry): Promise<void> => {
       // 1. Get payment details
       const { data: payment, error: paymentErr } = await supabase
         .from("payments")
         .select("*")
-        .eq("id", paymentId)
+        .eq("id", entry.payment_id)
         .single();
       if (paymentErr || !payment) {
         throw new Error(paymentErr?.message ?? "Plaćanje nije pronađeno");
       }
 
       // 2. Get the last history entry
-      const lastHistory = await getLastHistoryEntry(paymentId);
-      if (!lastHistory) {
-        throw new Error("Nema istorije za poništavanje");
-      }
+      const lastHistory = await getLastHistoryEntry(entry.payment_id);
+      if (lastHistory?.id !== entry.id) throw new Error(MOVED_ON);
 
       // 3. Delete the history entry
       const { error: deleteErr } = await supabase
@@ -821,7 +822,7 @@ export function useUndoLastPayment() {
         return; // one-time and still open
       }
 
-      const { error } = await supabase.from("payments").update(revert).eq("id", paymentId);
+      const { error } = await supabase.from("payments").update(revert).eq("id", entry.payment_id);
       if (error) throw new Error(error.message);
     },
     onSuccess: () => {

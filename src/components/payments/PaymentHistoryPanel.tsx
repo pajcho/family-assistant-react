@@ -2,8 +2,12 @@ import { ArrowUturnLeftIcon } from "@heroicons/react/24/outline";
 
 import { Button } from "@/components/ui/button";
 import { ResponsiveDialogFooter } from "@/components/ui/responsive-dialog";
-import { usePaymentHistoryByPaymentId, useUndoLastPayment } from "@/hooks/usePayments";
-import type { Payment } from "@/types/database";
+import {
+  usePaymentHistoryByPaymentId,
+  useUndoLastPayment,
+  type UndoEntry,
+} from "@/hooks/usePayments";
+import type { Payment, PaymentHistory } from "@/types/database";
 import { formatDate } from "@/utils/date";
 import { Amount, AmountOriginal } from "@/components/common/Amount";
 import { cn } from "@/lib/cn";
@@ -20,7 +24,7 @@ export type PaymentHistoryListProps = {
   /** The payment whose history we're inspecting; null while closed. */
   payment: Payment | null;
   /** The undo action on the latest entry - the parent pushes its undo view. */
-  onRequestUndo: () => void;
+  onRequestUndo: (entry: PaymentHistory) => void;
 };
 
 /**
@@ -90,7 +94,7 @@ export function PaymentHistoryList({ payment, onRequestUndo }: PaymentHistoryLis
             {index === 0 ? (
               <button
                 type="button"
-                onClick={onRequestUndo}
+                onClick={() => onRequestUndo(entry)}
                 className="inline-flex items-center gap-1 py-1.5 text-xs font-semibold text-neg underline-offset-4 hover:underline"
               >
                 <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
@@ -105,8 +109,8 @@ export function PaymentHistoryList({ payment, onRequestUndo }: PaymentHistoryLis
 }
 
 export type PaymentUndoConfirmProps = {
-  /** Series id - a history row's `payment_id` still works if the series row is gone. */
-  paymentId: string | null;
+  /** The payment to undo, as the user saw it when they asked for it. */
+  entry: UndoEntry | null;
   paymentName: string;
   /** "Odustani" - pop back to the view the undo was requested from. */
   onBack: () => void;
@@ -119,7 +123,7 @@ export type PaymentUndoConfirmProps = {
 
 /** Confirm view for undoing the LAST recorded payment of a series. */
 export function PaymentUndoConfirm({
-  paymentId,
+  entry,
   paymentName,
   onBack,
   onDone,
@@ -127,9 +131,9 @@ export function PaymentUndoConfirm({
   const undoMutation = useUndoLastPayment();
 
   const handleConfirm = async () => {
-    if (!paymentId) return;
+    if (!entry) return;
     try {
-      await undoMutation.mutateAsync(paymentId);
+      await undoMutation.mutateAsync(entry);
       onDone();
     } catch {
       // Toast surfaced by the hook's onError; stay here so the user can

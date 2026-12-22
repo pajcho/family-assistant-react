@@ -48,6 +48,7 @@ import {
   useMarkPaymentPaid,
   useTogglePaymentPause,
   useUpdatePayment,
+  type UndoEntry,
 } from "@/hooks/usePayments";
 import {
   effectivePaymentDueDate,
@@ -134,6 +135,7 @@ export function PaymentDetailDialog({
   const [newDate, setNewDate] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [paidAmount, setPaidAmount] = useState("");
+  const [undoEntry, setUndoEntry] = useState<UndoEntry | null>(null);
   const [linkEditTarget, setLinkEditTarget] = useState<EditableEntityRef | null>(null);
   // The linked entity's DETAIL sheet, opened from the "Povezano sa" chip.
   const [linkViewTarget, setLinkViewTarget] = useState<PaymentLinkTarget | null>(null);
@@ -544,10 +546,16 @@ export function PaymentDetailDialog({
                 ) : view === "delete" ? (
                   <DetailDeleteBody name={payment.name} />
                 ) : view === "history" ? (
-                  <PaymentHistoryList payment={payment} onRequestUndo={() => push("undo")} />
+                  <PaymentHistoryList
+                    payment={payment}
+                    onRequestUndo={(entry) => {
+                      setUndoEntry(entry);
+                      push("undo");
+                    }}
+                  />
                 ) : view === "undo" ? (
                   <PaymentUndoConfirm
-                    paymentId={payment.id}
+                    entry={undoEntry}
                     paymentName={payment.name}
                     onBack={pop}
                     onDone={() => onOpenChange(false)}

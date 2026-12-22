@@ -21,6 +21,7 @@ import {
 import { MemberBadges } from "@/components/common/MemberBadges";
 import { PaymentHistoryList, PaymentUndoConfirm } from "@/components/payments/PaymentHistoryPanel";
 import type { HistoryRowItem, UpcomingRowItem } from "@/components/payments/paymentRowTypes";
+import type { UndoEntry } from "@/hooks/usePayments";
 import type { Payment } from "@/types/database";
 import { formatDate } from "@/utils/date";
 import { Amount } from "@/components/common/Amount";
@@ -53,7 +54,7 @@ type View =
   | { kind: "history" }
   // The undo confirm pops back to wherever it was requested from; a successful
   // undo closes the whole sheet (the occurrence is gone).
-  | { kind: "undo" };
+  | { kind: "undo"; entry: UndoEntry };
 
 export function PaymentOccurrenceDialog({
   open,
@@ -141,11 +142,11 @@ export function PaymentOccurrenceDialog({
               {view.kind === "history" ? (
                 <PaymentHistoryList
                   payment={payment}
-                  onRequestUndo={() => push({ kind: "undo" })}
+                  onRequestUndo={(entry) => push({ kind: "undo", entry })}
                 />
               ) : view.kind === "undo" ? (
                 <PaymentUndoConfirm
-                  paymentId={payment?.id ?? (item.type === "history" ? item.payment_id : null)}
+                  entry={view.entry}
                   paymentName={item.name}
                   onBack={pop}
                   onDone={() => onOpenChange(false)}
@@ -214,7 +215,7 @@ export function PaymentOccurrenceDialog({
                           icon={ArrowUturnLeftIcon}
                           label="Poništi plaćanje"
                           description="Vraća poslednju uplatu kao neplaćenu"
-                          onClick={() => push({ kind: "undo" })}
+                          onClick={() => push({ kind: "undo", entry: item })}
                           tone="primary"
                         />
                       ) : null}

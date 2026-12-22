@@ -71,7 +71,7 @@ vi.mock("@/hooks/useProfile", () => ({
   useProfile: () => ({ familyId: "fam-1" }),
 }));
 
-import type { Payment } from "@/types/database";
+import type { Payment, PaymentHistory } from "@/types/database";
 import { useUpsertPaymentOverride } from "@/hooks/usePaymentOverrides";
 import {
   useCancelPaymentOccurrence,
@@ -117,6 +117,7 @@ const override = (action: "cancel" | "reschedule") => ({
 });
 
 const bill = () => db.tables.payments[0];
+const lastEntry = () => db.tables.payment_history.at(-1) as Row;
 
 function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) {
   db.tables = {
@@ -145,7 +146,8 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
     pay: () => act(() => result.current.pay.mutateAsync({ id: "bill", dueDate: DUE_DATE })),
     skip: () =>
       act(() => result.current.skip.mutateAsync({ id: "bill", dueDate: DUE_DATE, reason: null })),
-    undo: () => act(() => result.current.undo.mutateAsync("bill")),
+    undo: (entry = lastEntry()) =>
+      act(() => result.current.undo.mutateAsync(entry as unknown as PaymentHistory)),
     pause: () => act(() => result.current.pause.mutateAsync("bill")),
     // The form sends back every field it shows, as it was when the form opened.
     edit: ({ name, due_date, remaining_occurrences, is_paused }: Row) =>
@@ -213,6 +215,18 @@ describe("useUndoLastPayment", () => {
     await undo();
     expect(bill()).toEqual(MONTHLY);
     expect(db.tables.payment_history).toEqual([]);
+  });
+
+  it("refuses to undo the same payment twice", async () => {
+    const older = { id: "older", payment_id: "bill", due_date: "2025-12-31" };
+    const { pay, undo } = setup(MONTHLY, { history: [older] });
+    await pay();
+    const entry = lastEntry();
+    await undo(entry);
+
+    await expect(undo(entry)).rejects.toThrow("u međuvremenu plaćeno");
+    expect(bill()).toEqual(MONTHLY);
+    expect(db.tables.payment_history).toEqual([older]);
   });
 });
 
