@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import type { PaymentOverride, PaymentOverrideAction } from "@/types/database";
 import { supabase } from "@/lib/supabase";
+import { assertPaymentUnpaid } from "@/hooks/usePayments";
 import { useProfile } from "@/hooks/useProfile";
 import { effectivePaymentDueDate, isPaymentOccurrenceCanceled, overrideKey } from "@/utils/payment";
 
@@ -67,6 +68,7 @@ export type UpsertPaymentOverrideInput = {
 /**
  * Create or replace the override for one occurrence (keyed by
  * payment_id + occurrence_date). Switching cancel↔reschedule reuses the row.
+ * Refuses a bill that is already paid.
  */
 export function useUpsertPaymentOverride() {
   const { familyId } = useProfile();
@@ -75,6 +77,7 @@ export function useUpsertPaymentOverride() {
   return useMutation({
     mutationFn: async (input: UpsertPaymentOverrideInput): Promise<void> => {
       if (!familyId) throw new Error("Nema porodice");
+      await assertPaymentUnpaid(input.paymentId);
       const { error } = await supabase.from("payment_overrides").upsert(
         {
           payment_id: input.paymentId,
