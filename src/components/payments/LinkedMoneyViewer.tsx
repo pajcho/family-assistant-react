@@ -8,6 +8,7 @@ import { ReceiptScanDialog } from "@/components/budget/receipt/lazyReceiptScanDi
 import { PaymentDetailDialog } from "@/components/payments/PaymentDetailDialog";
 import { useDeleteExpense, useUpdateExpense } from "@/hooks/useExpenses";
 import { usePaymentParticipants } from "@/hooks/usePaymentParticipants";
+import { usePaymentById } from "@/hooks/usePayments";
 import type { Expense, Payment } from "@/types/database";
 
 export type LinkedMoneyTarget =
@@ -34,6 +35,10 @@ export type LinkedMoneyViewerProps = {
  */
 export function LinkedMoneyViewer({ target, onClose }: LinkedMoneyViewerProps) {
   const { byPayment } = usePaymentParticipants();
+  // `target` holds the bill as it was when tapped, and "Izmeni" comes back to
+  // this sheet. Read it live, so that moving or skipping after an edit is not
+  // refused for an old due date.
+  const livePayment = usePaymentById(target?.kind === "payment" ? target.payment.id : null).data;
   const updateExpense = useUpdateExpense();
   const deleteExpense = useDeleteExpense();
   const [expenseError, setExpenseError] = useState<string | null>(null);
@@ -61,7 +66,7 @@ export function LinkedMoneyViewer({ target, onClose }: LinkedMoneyViewerProps) {
       <PaymentDetailDialog
         open
         onOpenChange={handleDismiss}
-        payment={target.payment}
+        payment={livePayment ?? target.payment}
         personIds={byPayment.get(target.payment.id) ?? []}
       />
     );
