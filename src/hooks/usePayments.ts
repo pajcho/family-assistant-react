@@ -202,14 +202,20 @@ const ALREADY_PAID = "Ovo plaćanje je već plaćeno";
 const MOVED_ON = "Ovo plaćanje je u međuvremenu plaćeno ili izmenjeno";
 
 /**
- * Imperative helper - throws if the bill is already paid. Moving and skipping
- * check this before they write: the sheet offers neither on a paid bill, but it
- * may have been open since before the bill was paid on another phone.
+ * Throws if the bill is already paid. Paying, moving and skipping check this
+ * before they write: the sheet offers none of them on a paid bill, but it may
+ * have been open since before the bill was paid on another phone.
  *
  * A bill with more instalments to come is never `is_paid`: paying one moves
  * `due_date` to the next. A write meant for one instalment passes the `dueDate`
  * its sheet shows, and is refused once the bill has moved on from it.
  */
+function assertUnpaid(bill: Pick<Payment, "is_paid" | "due_date">, dueDate?: string): void {
+  if (bill.is_paid) throw new Error(ALREADY_PAID);
+  if (dueDate && bill.due_date !== dueDate) throw new Error(MOVED_ON);
+}
+
+/** Imperative helper - `assertUnpaid` for a write that has not read the bill. */
 export async function assertPaymentUnpaid(paymentId: string, dueDate?: string): Promise<void> {
   const { data, error } = await supabase
     .from("payments")
@@ -217,8 +223,7 @@ export async function assertPaymentUnpaid(paymentId: string, dueDate?: string): 
     .eq("id", paymentId)
     .single();
   if (error || !data) throw new Error(error?.message ?? "Nije pronađeno");
-  if (data.is_paid) throw new Error(ALREADY_PAID);
-  if (dueDate && data.due_date !== dueDate) throw new Error(MOVED_ON);
+  assertUnpaid(data, dueDate);
 }
 
 export function usePaymentsList(filters: PaymentListFilters = {}) {
@@ -396,7 +401,8 @@ export function useDeletePayment() {
 
 /**
  * Multi-step "mark as paid":
- *   1. Read the live `payments` row.
+ *   1. Read the live `payments` row. Refuse if it is paid or has moved on from
+ *      `dueDate`: this would pay the next instalment.
  *   2. Insert a `payment_history` row capturing the snapshot. For a variable-
  *      amount bill the caller passes the actual paid `amount`; otherwise the
  *      live `amount` is snapshotted. Either way the auto-expense trigger picks
@@ -418,6 +424,8 @@ export function useDeletePayment() {
  */
 export type MarkPaymentPaidInput = {
   id: string;
+  /** Due date of the instalment the sheet shows, not the date it was moved to. */
+  dueDate: string;
   /** Actual paid amount (RSD) for a variable bill or a foreign-currency
    *  occurrence. Omit to snapshot the live amount. */
   amount?: number;
@@ -435,6 +443,7 @@ export function useMarkPaymentPaid() {
   return useMutation({
     mutationFn: async ({
       id,
+      dueDate,
       amount,
       currency,
       original_amount,
@@ -446,6 +455,7 @@ export function useMarkPaymentPaid() {
         .eq("id", id)
         .single();
       if (fetchErr || !row) throw new Error(fetchErr?.message ?? "Nije pronađeno");
+      assertUnpaid(row, dueDate);
 
       const now = new Date().toISOString();
       const period = row.recurrence_period as RecurrencePeriod | null;
@@ -603,8 +613,7 @@ export function useCancelPaymentOccurrence() {
         .eq("id", args.id)
         .single();
       if (fetchErr || !row) throw new Error(fetchErr?.message ?? "Nije pronađeno");
-      if (row.is_paid) throw new Error(ALREADY_PAID);
-      if (row.due_date !== args.dueDate) throw new Error(MOVED_ON);
+      assertUnpaid(row, args.dueDate);
 
       const period = row.recurrence_period as RecurrencePeriod | null;
       const interval = Math.max(1, Number(row.recurrence_interval ?? 1));

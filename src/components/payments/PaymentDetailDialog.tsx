@@ -231,7 +231,7 @@ export function PaymentDetailDialog({
       return;
     }
     try {
-      await markPaid.mutateAsync({ id: payment.id });
+      await markPaid.mutateAsync({ id: payment.id, dueDate: payment.due_date });
       onOpenChange(false);
     } catch {
       // Toast surfaced by hook's onError; keep popup open so user can retry.
@@ -251,9 +251,13 @@ export function PaymentDetailDialog({
         // Freeze THIS occurrence's conversion: EUR amount × confirmed rate.
         const frozen = rateControl.freeze(paidAmountNum);
         if (!frozen) return;
-        await markPaid.mutateAsync({ id: payment.id, ...frozen });
+        await markPaid.mutateAsync({ id: payment.id, dueDate: payment.due_date, ...frozen });
       } else {
-        await markPaid.mutateAsync({ id: payment.id, amount: paidAmountNum });
+        await markPaid.mutateAsync({
+          id: payment.id,
+          dueDate: payment.due_date,
+          amount: paidAmountNum,
+        });
       }
       onOpenChange(false);
     } catch {

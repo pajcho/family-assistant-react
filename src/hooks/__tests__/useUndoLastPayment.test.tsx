@@ -135,7 +135,7 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
     { wrapper },
   );
   return {
-    pay: () => act(() => result.current.pay.mutateAsync({ id: "bill" })),
+    pay: () => act(() => result.current.pay.mutateAsync({ id: "bill", dueDate: DUE_DATE })),
     skip: () =>
       act(() => result.current.skip.mutateAsync({ id: "bill", dueDate: DUE_DATE, reason: null })),
     undo: () => act(() => result.current.undo.mutateAsync("bill")),
@@ -205,16 +205,18 @@ describe("useUndoLastPayment", () => {
 });
 
 /**
- * The sheet of a paid bill offers no move or skip, but one that was open while
- * the bill was paid on another phone still does.
+ * The sheet of a paid bill offers none of these, but one that was open while the
+ * bill was paid on another phone still does.
  */
-describe("moving or skipping a bill", () => {
+describe("paying, moving or skipping a bill", () => {
   it.each([
+    ["pay a one-time bill", ONE_TIME, "pay", "već plaćeno"],
     ["skip the last instalment", limited(1), "skip", "već plaćeno"],
     ["move the last instalment", limited(1), "move", "već plaćeno"],
     ["cancel a one-time bill", ONE_TIME, "cancelOneTime", "već plaćeno"],
     ["move a one-time bill", ONE_TIME, "moveOneTime", "već plaćeno"],
     // Paying these moves the bill to its next instalment instead of closing it.
+    ["pay an instalment of a monthly bill", MONTHLY, "pay", "u međuvremenu plaćeno"],
     ["skip an instalment of a monthly bill", MONTHLY, "skip", "u međuvremenu plaćeno"],
     ["move an instalment of a monthly bill", MONTHLY, "move", "u međuvremenu plaćeno"],
   ] as const)("refuses to %s once it is paid", async (_label, before, action, message) => {
