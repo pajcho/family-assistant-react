@@ -76,7 +76,8 @@ import { nextPaymentOccurrenceDate, paymentCancelCopy, recurrenceLabel } from "@
  * `useSheetStack`) - reschedule, cancel, confirm-amount, delete, history and
  * the history's undo confirm each open as their own sheet ON TOP of this one,
  * with a "←" back header; dismissing a sub-view returns one level up instead
- * of closing the flow. Reschedule/cancel branch on recurring vs one-time:
+ * of closing the flow. Reschedule/cancel are for an unpaid bill only, and
+ * branch on recurring vs one-time:
  *   - reschedule: recurring → per-occurrence override ("Pomereno"); one-time →
  *     edits `due_date`.
  *   - cancel: recurring → records a canceled history entry + advances to the
@@ -283,7 +284,11 @@ export function PaymentDetailDialog({
           reason: reason.trim() || null,
         });
       } else {
-        await updatePayment.mutateAsync({ id: payment.id, payload: { due_date: newDate } });
+        await updatePayment.mutateAsync({
+          id: payment.id,
+          payload: { due_date: newDate },
+          refuseIfPaid: true,
+        });
       }
       onOpenChange(false);
     } catch {
@@ -370,7 +375,7 @@ export function PaymentDetailDialog({
   // primary action; "Vrati datum" takes the reschedule row's place instead.
   const rescheduleOverrideActive = override?.action === "reschedule";
   const showOccurrenceActions =
-    !readOnly && !!payment && !cancelOverrideActive && !payment.is_paused;
+    !readOnly && !!payment && !payment.is_paid && !cancelOverrideActive && !payment.is_paused;
 
   const statusBadges: DetailBadge[] = [];
   if (payment) {

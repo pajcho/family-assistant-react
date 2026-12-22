@@ -49,6 +49,7 @@ vi.mock("@/lib/supabase", () => ({
             filters.push([column, value]);
             return query;
           },
+          select: () => ({ single: () => done.then(newest) }),
         });
         return query;
       };
@@ -56,6 +57,8 @@ vi.mock("@/lib/supabase", () => ({
       return {
         select: () => read,
         insert: (row: Row) => write(() => [...rows(), { id: `row-${rows().length}`, ...row }]),
+        // Enough for these tests: no occurrence gets a second override.
+        upsert: (row: Row) => write(() => [...rows(), row]),
         update: (patch: Row) =>
           write(() => rows().map((row) => (matches(row) ? { ...row, ...patch } : row))),
         delete: () => write(() => rows().filter((row) => !matches(row))),
@@ -68,10 +71,12 @@ vi.mock("@/hooks/useProfile", () => ({
   useProfile: () => ({ familyId: "fam-1" }),
 }));
 
+import { useUpsertPaymentOverride } from "@/hooks/usePaymentOverrides";
 import {
   useCancelPaymentOccurrence,
   useMarkPaymentPaid,
   useUndoLastPayment,
+  useUpdatePayment,
 } from "@/hooks/usePayments";
 
 const ONE_TIME: Row = {
@@ -97,6 +102,14 @@ const limited = (remaining: number): Row => ({
   remaining_occurrences: remaining,
 });
 
+const MOVED_TO = "2026-02-10";
+const override = (action: "cancel" | "reschedule") => ({
+  paymentId: "bill",
+  occurrenceDate: "2026-01-31",
+  action,
+  overrideDate: MOVED_TO,
+});
+
 const bill = () => db.tables.payments[0];
 
 function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) {
@@ -114,6 +127,8 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
       pay: useMarkPaymentPaid(),
       skip: useCancelPaymentOccurrence(),
       undo: useUndoLastPayment(),
+      override: useUpsertPaymentOverride(),
+      update: useUpdatePayment(),
     }),
     { wrapper },
   );
@@ -121,6 +136,17 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
     pay: () => act(() => result.current.pay.mutateAsync({ id: "bill" })),
     skip: () => act(() => result.current.skip.mutateAsync({ id: "bill", reason: null })),
     undo: () => act(() => result.current.undo.mutateAsync("bill")),
+    // A one-time bill is cancelled and moved in its own way, see PaymentDetailDialog.
+    cancelOneTime: () => act(() => result.current.override.mutateAsync(override("cancel"))),
+    move: () => act(() => result.current.override.mutateAsync(override("reschedule"))),
+    moveOneTime: () =>
+      act(() =>
+        result.current.update.mutateAsync({
+          id: "bill",
+          payload: { due_date: MOVED_TO },
+          refuseIfPaid: true,
+        }),
+      ),
   };
 }
 
@@ -172,5 +198,39 @@ describe("useUndoLastPayment", () => {
     await undo();
     expect(bill()).toEqual(MONTHLY);
     expect(db.tables.payment_history).toEqual([]);
+  });
+});
+
+/**
+ * The sheet of a paid bill offers no move or skip, but one that was open while
+ * the bill was paid on another phone still does.
+ */
+describe("moving or skipping a bill", () => {
+  it.each([
+    ["skip the last instalment", limited(1), "skip"],
+    ["move the last instalment", limited(1), "move"],
+    ["cancel a one-time bill", ONE_TIME, "cancelOneTime"],
+    ["move a one-time bill", ONE_TIME, "moveOneTime"],
+  ] as const)("refuses to %s once it is paid", async (_label, before, action) => {
+    const hooks = setup(before);
+    await hooks.pay();
+    const paid = structuredClone(db.tables);
+
+    await expect(hooks[action]()).rejects.toThrow("Ovo plaćanje je već plaćeno");
+    expect(db.tables).toEqual(paid);
+  });
+
+  it("still moves an instalment that is not paid", async () => {
+    const { move } = setup(limited(1));
+    await move();
+    expect(db.tables.payment_overrides).toMatchObject([
+      { action: "reschedule", override_date: MOVED_TO },
+    ]);
+  });
+
+  it("still moves a one-time bill that is not paid", async () => {
+    const { moveOneTime } = setup(ONE_TIME);
+    await moveOneTime();
+    expect(bill()).toEqual({ ...ONE_TIME, due_date: MOVED_TO, due_anchor_day: 10 });
   });
 });

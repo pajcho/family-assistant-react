@@ -31,6 +31,7 @@ import {
  *   - `useUndoLastPayment()`                         - multi-step revert
  *   - `hasPaymentHistory(paymentId)`                 - imperative async helper
  *   - `getLastHistoryEntry(paymentId)`               - imperative async helper
+ *   - `assertPaymentUnpaid(paymentId)`               - imperative async helper
  *
  * The recurrence-period branching inside `markAsPaid` / `undoLastPayment`
  * mirrors the Vue source line-for-line. Do not paraphrase - getting it wrong
@@ -197,6 +198,23 @@ export async function getLastHistoryEntry(paymentId: string): Promise<PaymentHis
   return data as PaymentHistory;
 }
 
+const ALREADY_PAID = "Ovo plaćanje je već plaćeno";
+
+/**
+ * Imperative helper - throws if the bill is already paid. Moving and skipping
+ * check this before they write: the sheet offers neither on a paid bill, but it
+ * may have been open since before the bill was paid on another phone.
+ */
+export async function assertPaymentUnpaid(paymentId: string): Promise<void> {
+  const { data, error } = await supabase
+    .from("payments")
+    .select("is_paid")
+    .eq("id", paymentId)
+    .single();
+  if (error || !data) throw new Error(error?.message ?? "Nije pronađeno");
+  if (data.is_paid) throw new Error(ALREADY_PAID);
+}
+
 export function usePaymentsList(filters: PaymentListFilters = {}) {
   const { familyId } = useProfile();
   const hidePaid = filters.hidePaid ?? false;
@@ -314,7 +332,13 @@ export function useUpdatePayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (args: { id: string; payload: UpdatePaymentInput }): Promise<Payment> => {
+    mutationFn: async (args: {
+      id: string;
+      payload: UpdatePaymentInput;
+      /** For moving a bill. The edit form leaves it out: a paid bill can be edited. */
+      refuseIfPaid?: boolean;
+    }): Promise<Payment> => {
+      if (args.refuseIfPaid) await assertPaymentUnpaid(args.id);
       const { personIds, ...columns } = args.payload;
       // Re-picking the due date re-anchors the series: editing a bill onto the
       // 31st has to move the anchor too, otherwise the next advance would snap
@@ -551,6 +575,9 @@ export function useMarkPaymentPaid() {
  * `useMarkPaymentPaid`. One-time payments don't use this (they keep a
  * display-only cancel override). "Undo" of a canceled entry goes through the
  * same `useUndoLastPayment` as a paid one.
+ *
+ * Refuses a bill that is already paid: the skip would be the newest entry, so
+ * undoing it would reopen the bill with its real payment still in history.
  */
 export function useCancelPaymentOccurrence() {
   const { familyId } = useProfile();
@@ -564,6 +591,7 @@ export function useCancelPaymentOccurrence() {
         .eq("id", args.id)
         .single();
       if (fetchErr || !row) throw new Error(fetchErr?.message ?? "Nije pronađeno");
+      if (row.is_paid) throw new Error(ALREADY_PAID);
 
       const period = row.recurrence_period as RecurrencePeriod | null;
       const interval = Math.max(1, Number(row.recurrence_interval ?? 1));
