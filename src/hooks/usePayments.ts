@@ -27,7 +27,7 @@ import {
  *   - `useUpdatePayment()`                           - update mutation
  *   - `useDeletePayment()`                           - delete mutation
  *   - `useMarkPaymentPaid()`                         - multi-step "mark paid"
- *   - `useTogglePaymentPause()`                      - pause/unpause toggle
+ *   - `useSetPaymentPaused()`                        - pause or resume
  *   - `useUndoLastPayment()`                         - multi-step revert
  *   - `hasPaymentHistory(paymentId)`                 - imperative async helper
  *   - `getLastHistoryEntry(paymentId)`               - imperative async helper
@@ -202,9 +202,10 @@ const ALREADY_PAID = "Ovo plaćanje je već plaćeno";
 const MOVED_ON = "Ovo plaćanje je u međuvremenu plaćeno ili izmenjeno";
 
 /**
- * Throws if the bill is already paid. Paying, moving, skipping and picking a new
- * date in the edit form check this before they write: the sheet or form may have
- * been open since before the bill was paid on another phone.
+ * Throws if the bill is already paid. Paying, moving, skipping, pausing and
+ * changing the date or the number of instalments in the edit form check this
+ * before they write: the sheet or form may have been open since before the bill
+ * was paid on another phone.
  *
  * A bill with more instalments to come is never `is_paid`: paying one moves
  * `due_date` to the next. A write meant for one instalment passes the `dueDate`
@@ -708,28 +709,33 @@ export function useCancelPaymentOccurrence() {
 }
 
 /**
- * Toggle the `is_paused` flag. When un-pausing a payment whose `due_date`
- * is already in the past, advance it to the equivalent calendar day in the
- * current month (via `dueDateInCurrentMonth`). Pausing never touches the
- * due date.
+ * Pause or resume a recurring payment. The caller says which one: flipping the
+ * live flag would do the opposite of the tapped button when the sheet was opened
+ * before the same was done on another phone. Refuses a bill that is already paid:
+ * undoing that payment would bring it back paused.
+ *
+ * Resuming a payment whose `due_date` is already in the past advances it to the
+ * equivalent calendar day in the current month (via `dueDateInCurrentMonth`).
+ * Pausing never touches the due date.
  */
-export function useTogglePaymentPause() {
+export function useSetPaymentPaused() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string): Promise<void> => {
+    mutationFn: async ({ id, paused }: { id: string; paused: boolean }): Promise<void> => {
       const { data: row, error: fetchErr } = await supabase
         .from("payments")
-        .select("is_paused, due_date")
+        .select("is_paid, is_paused, due_date")
         .eq("id", id)
         .single();
       if (fetchErr || !row) throw new Error(fetchErr?.message ?? "Nije pronađeno");
 
-      const willUnpause = row.is_paused === true;
-      const updates: { is_paused: boolean; due_date?: string } = { is_paused: !row.is_paused };
+      assertUnpaid(row);
+      if (row.is_paused === paused) return;
 
-      if (willUnpause && row.due_date && isDateBeforeToday(row.due_date)) {
+      const updates: { is_paused: boolean; due_date?: string } = { is_paused: paused };
+      if (!paused && isDateBeforeToday(row.due_date)) {
         updates.due_date = dueDateInCurrentMonth(row.due_date);
       }
 

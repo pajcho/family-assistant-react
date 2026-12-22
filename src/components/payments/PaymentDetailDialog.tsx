@@ -46,7 +46,7 @@ import {
   useCancelPaymentOccurrence,
   useDeletePayment,
   useMarkPaymentPaid,
-  useTogglePaymentPause,
+  useSetPaymentPaused,
   useUpdatePayment,
   type UndoEntry,
 } from "@/hooks/usePayments";
@@ -145,7 +145,7 @@ export function PaymentDetailDialog({
   const upsertOverride = useUpsertPaymentOverride();
   const deleteOverride = useDeletePaymentOverride();
   const cancelOccurrence = useCancelPaymentOccurrence();
-  const togglePause = useTogglePaymentPause();
+  const setPaymentPaused = useSetPaymentPaused();
   const deletePayment = useDeletePayment();
   const { byKey: overridesByKey } = usePaymentOverrides();
   const linkTarget = usePaymentLinkTarget(payment);
@@ -184,7 +184,7 @@ export function PaymentDetailDialog({
     upsertOverride.isPending ||
     deleteOverride.isPending ||
     cancelOccurrence.isPending ||
-    togglePause.isPending ||
+    setPaymentPaused.isPending ||
     deletePayment.isPending;
 
   // Back to the root view whenever the subject payment changes underneath
@@ -331,10 +331,10 @@ export function PaymentDetailDialog({
     }
   };
 
-  const handleTogglePause = async () => {
+  const handleSetPaused = async (paused: boolean) => {
     if (!payment) return;
     try {
-      await togglePause.mutateAsync(payment.id);
+      await setPaymentPaused.mutateAsync({ id: payment.id, paused });
       onOpenChange(false);
     } catch {
       // Error toast surfaced by the hook.
@@ -636,7 +636,7 @@ export function PaymentDetailDialog({
                           label="Nastavi ponavljanje"
                           description="Rate ponovo dospevaju po rasporedu"
                           onClick={() => {
-                            void handleTogglePause();
+                            void handleSetPaused(false);
                           }}
                           disabled={saving}
                           tone="primary"
@@ -711,7 +711,7 @@ export function PaymentDetailDialog({
                               label="Pauziraj ponavljanje"
                               description="Serija miruje dok je ne nastaviš"
                               onClick={() => {
-                                void handleTogglePause();
+                                void handleSetPaused(true);
                               }}
                               disabled={saving}
                             />

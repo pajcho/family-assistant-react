@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
  * "Poništi plaćanje" is the only way back from a bill marked as paid by
@@ -76,7 +76,7 @@ import { useUpsertPaymentOverride } from "@/hooks/usePaymentOverrides";
 import {
   useCancelPaymentOccurrence,
   useMarkPaymentPaid,
-  useTogglePaymentPause,
+  useSetPaymentPaused,
   useUndoLastPayment,
   useUpdatePayment,
   type UpdatePaymentInput,
@@ -136,7 +136,7 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
       pay: useMarkPaymentPaid(),
       skip: useCancelPaymentOccurrence(),
       undo: useUndoLastPayment(),
-      pause: useTogglePaymentPause(),
+      setPaused: useSetPaymentPaused(),
       override: useUpsertPaymentOverride(),
       update: useUpdatePayment(),
     }),
@@ -148,7 +148,8 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
       act(() => result.current.skip.mutateAsync({ id: "bill", dueDate: DUE_DATE, reason: null })),
     undo: (entry = lastEntry()) =>
       act(() => result.current.undo.mutateAsync(entry as unknown as PaymentHistory)),
-    pause: () => act(() => result.current.pause.mutateAsync("bill")),
+    pause: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: true })),
+    resume: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: false })),
     // The form sends back every field it shows, as it was when the form opened.
     edit: ({ name, due_date, remaining_occurrences, is_paused }: Row) =>
       act(() =>
@@ -234,13 +235,14 @@ describe("useUndoLastPayment", () => {
  * The sheet of a paid bill offers none of these, but one that was open while the
  * bill was paid on another phone still does.
  */
-describe("paying, moving or skipping a bill", () => {
+describe("paying, moving, skipping or pausing a bill", () => {
   it.each([
     ["pay a one-time bill", ONE_TIME, "pay", "već plaćeno"],
     ["skip the last instalment", limited(1), "skip", "već plaćeno"],
     ["move the last instalment", limited(1), "move", "već plaćeno"],
     ["cancel a one-time bill", ONE_TIME, "cancelOneTime", "već plaćeno"],
     ["move a one-time bill", ONE_TIME, "moveOneTime", "već plaćeno"],
+    ["pause a limited bill", limited(1), "pause", "već plaćeno"],
     // Paying these moves the bill to its next instalment instead of closing it.
     ["pay an instalment of a monthly bill", MONTHLY, "pay", "u međuvremenu plaćeno"],
     ["skip an instalment of a monthly bill", MONTHLY, "skip", "u međuvremenu plaćeno"],
@@ -267,6 +269,36 @@ describe("paying, moving or skipping a bill", () => {
     await moveOneTime();
     expect(bill()).toEqual({ ...ONE_TIME, due_date: MOVED_TO, due_anchor_day: 10 });
   });
+});
+
+describe("pausing or resuming a bill", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("pauses a bill, then resumes it with its due date in the current month", async () => {
+    vi.useFakeTimers({ now: new Date("2026-03-20T12:00:00"), toFake: ["Date"] });
+    const { pause, resume } = setup(MONTHLY);
+
+    await pause();
+    expect(bill()).toEqual({ ...MONTHLY, is_paused: true });
+
+    await resume();
+    expect(bill()).toEqual({ ...MONTHLY, due_date: "2026-03-31" });
+  });
+
+  it.each([
+    ["pause", true],
+    ["resume", false],
+  ] as const)(
+    "changes nothing on %s when another phone did it first",
+    async (action, is_paused) => {
+      const current = { ...MONTHLY, is_paused };
+      const hooks = setup(current);
+      await hooks[action]();
+      expect(bill()).toEqual(current);
+    },
+  );
 });
 
 describe("saving the edit form of a bill", () => {

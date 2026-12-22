@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { PaymentDetailDialog } from "@/components/payments/PaymentDetailDialog";
@@ -9,6 +9,12 @@ import type { Payment } from "@/types/database";
 // fetched and it shows the bill it was given.
 vi.mock("@/lib/supabase", () => ({ supabase: {} }));
 vi.mock("@/hooks/useProfile", () => ({ useProfile: () => ({ familyId: null }) }));
+
+const setPaused = vi.hoisted(() => vi.fn<(input: { id: string; paused: boolean }) => void>());
+vi.mock("@/hooks/usePayments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/usePayments")>()),
+  useSetPaymentPaused: () => ({ mutateAsync: setPaused, isPending: false }),
+}));
 
 const oneTime = {
   id: "bill",
@@ -50,5 +56,14 @@ describe("PaymentDetailDialog", () => {
     expect(screen.getByRole("button", { name: /^Izmeni plaćanje/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: move })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: skip })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [/^Pauziraj ponavljanje/, { is_paused: false }, { id: "bill", paused: true }],
+    [/^Nastavi ponavljanje/, { is_paused: true }, { id: "bill", paused: false }],
+  ])("asks for what the button says: %s", (button, state, expected) => {
+    openSheet({ ...limited, ...state });
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(setPaused).toHaveBeenLastCalledWith(expected);
   });
 });
