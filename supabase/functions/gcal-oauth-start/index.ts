@@ -10,13 +10,16 @@
 //
 // We request `calendar.readonly` (read-only mirror - never write back) plus
 // `openid email` so the callback can read which Google account just connected.
-// `access_type=offline` + `prompt=consent` guarantee a refresh_token every time.
+// Google lets the member untick calendar access on the consent screen; the
+// callback refuses such a grant. `access_type=offline` + `prompt=consent`
+// guarantee a refresh_token every time.
 
 import {
   CONNECTED_APP_REFUSAL,
   decodeAccessTokenClaims,
   isOAuthClientToken,
 } from "../_shared/authProof.ts";
+import { CALENDAR_SCOPE } from "../_shared/google.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -25,7 +28,7 @@ const corsHeaders = {
 };
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
-const SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.readonly"].join(" ");
+const SCOPES = ["openid", "email", CALENDAR_SCOPE].join(" ");
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
