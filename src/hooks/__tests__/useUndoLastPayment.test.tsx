@@ -1,0 +1,176 @@
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+/**
+ * "Poništi plaćanje" is the only way back from a bill marked as paid by
+ * mistake, so paying (or skipping) and then undoing has to leave the bill
+ * exactly as it was. Bills with no next date - a one-time bill, or the last
+ * instalment of a limited one - used to stay marked as paid while their history
+ * entry and expense were already gone.
+ *
+ * The real hooks run here, against rows held in memory.
+ */
+
+type Row = Record<string, unknown>;
+
+const db = vi.hoisted(() => ({ tables: {} as Record<string, Row[]> }));
+
+vi.mock("@/lib/supabase", () => ({
+  supabase: {
+    // Only what the payment hooks use. Rows are appended in order, so the last
+    // match is also the newest one.
+    from: (table: string) => {
+      const rows = () => db.tables[table] ?? [];
+      const filters: Array<[column: string, value: unknown]> = [];
+      const matches = (row: Row) => filters.every(([column, value]) => row[column] === value);
+
+      const newest = async () => ({ data: rows().filter(matches).at(-1) ?? null, error: null });
+      const read = {
+        eq: (column: string, value: unknown): unknown => {
+          filters.push([column, value]);
+          return read;
+        },
+        order: (): unknown => read,
+        limit: (): unknown => read,
+        single: newest,
+        maybeSingle: newest,
+      };
+
+      // Runs in the next microtask, once every `.eq()` of the chain is in.
+      const write = (next: () => Row[]) => {
+        const done = Promise.resolve().then(() => {
+          db.tables[table] = next();
+          return { error: null };
+        });
+        const query: unknown = Object.assign(done, {
+          eq: (column: string, value: unknown) => {
+            filters.push([column, value]);
+            return query;
+          },
+        });
+        return query;
+      };
+
+      return {
+        select: () => read,
+        insert: (row: Row) => write(() => [...rows(), { id: `row-${rows().length}`, ...row }]),
+        update: (patch: Row) =>
+          write(() => rows().map((row) => (matches(row) ? { ...row, ...patch } : row))),
+        delete: () => write(() => rows().filter((row) => !matches(row))),
+      };
+    },
+  },
+}));
+
+vi.mock("@/hooks/useProfile", () => ({
+  useProfile: () => ({ familyId: "fam-1" }),
+}));
+
+import {
+  useCancelPaymentOccurrence,
+  useMarkPaymentPaid,
+  useUndoLastPayment,
+} from "@/hooks/usePayments";
+
+const ONE_TIME: Row = {
+  id: "bill",
+  family_id: "fam-1",
+  name: "Struja",
+  amount: 4000,
+  due_date: "2026-01-31",
+  due_anchor_day: 31,
+  is_paid: false,
+  paid_date: null,
+  is_recurring: false,
+  recurrence_period: null,
+  recurrence_interval: 1,
+  remaining_occurrences: null,
+};
+const MONTHLY: Row = { ...ONE_TIME, is_recurring: true, recurrence_period: "monthly" };
+const WEEKLY: Row = { ...ONE_TIME, is_recurring: true, recurrence_period: "weekly" };
+const limited = (remaining: number): Row => ({
+  ...ONE_TIME,
+  is_recurring: true,
+  recurrence_period: "limited",
+  remaining_occurrences: remaining,
+});
+
+const bill = () => db.tables.payments[0];
+
+function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) {
+  db.tables = {
+    payments: [payment],
+    payment_history: rest.history ?? [],
+    payment_overrides: rest.overrides ?? [],
+  };
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(
+    () => ({
+      pay: useMarkPaymentPaid(),
+      skip: useCancelPaymentOccurrence(),
+      undo: useUndoLastPayment(),
+    }),
+    { wrapper },
+  );
+  return {
+    pay: () => act(() => result.current.pay.mutateAsync({ id: "bill" })),
+    skip: () => act(() => result.current.skip.mutateAsync({ id: "bill", reason: null })),
+    undo: () => act(() => result.current.undo.mutateAsync("bill")),
+  };
+}
+
+describe("useUndoLastPayment", () => {
+  it.each([
+    ["a one-time bill", ONE_TIME],
+    ["the last instalment of a limited bill", limited(1)],
+    ["an earlier instalment of a limited bill", limited(3)],
+    ["a monthly bill", MONTHLY],
+    ["a weekly bill", WEEKLY],
+  ])("puts %s back as it was before paying", async (_label, before) => {
+    const { pay, undo } = setup(before);
+
+    await pay();
+    expect(bill()).not.toEqual(before);
+
+    await undo();
+    expect(bill()).toEqual(before);
+    expect(db.tables.payment_history).toEqual([]);
+  });
+
+  it("reopens a skipped last instalment", async () => {
+    const { skip, undo } = setup(limited(1));
+    await skip();
+    await undo();
+    expect(bill()).toEqual(limited(1));
+  });
+
+  it("keeps the due date of a last instalment that was paid on a moved date", async () => {
+    const { pay, undo } = setup(limited(1), {
+      overrides: [
+        {
+          payment_id: "bill",
+          occurrence_date: ONE_TIME.due_date,
+          action: "reschedule",
+          override_date: "2026-02-10",
+        },
+      ],
+    });
+    await pay();
+    await undo();
+    expect(bill()).toEqual(limited(1));
+  });
+
+  it("does not roll the date back when the payment stopped before moving it", async () => {
+    const { undo } = setup(MONTHLY, {
+      history: [{ id: "entry", payment_id: "bill", due_date: MONTHLY.due_date }],
+    });
+    await undo();
+    expect(bill()).toEqual(MONTHLY);
+    expect(db.tables.payment_history).toEqual([]);
+  });
+});

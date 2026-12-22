@@ -110,7 +110,10 @@ export type PaymentUndoConfirmProps = {
   paymentName: string;
   /** "Odustani" - pop back to the view the undo was requested from. */
   onBack: () => void;
-  /** Called after a successful undo (queries refresh underneath). */
+  /**
+   * Called after a successful undo. Close the whole sheet here: it still holds
+   * the bill as it was when opened, so it would keep showing it as paid.
+   */
   onDone: () => void;
 };
 
@@ -141,7 +144,7 @@ export function PaymentUndoConfirm({
           {`Da li ste sigurni da želite da poništite poslednje plaćanje za "${paymentName}"?`}
         </p>
         <p className="text-sm text-muted-foreground">
-          Ovo će obrisati zapis iz istorije i vratiti datum dospeća na prethodni mesec.
+          Ovo će obrisati zapis iz istorije i vratiti plaćanje u prethodno stanje.
         </p>
       </div>
       <ResponsiveDialogFooter>

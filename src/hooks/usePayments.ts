@@ -688,20 +688,18 @@ export function useTogglePaymentPause() {
  *      surface a friendly already-undone error - the entry has already been
  *      reverted on another device or in a previous attempt.
  *   3. Delete that history row.
- *   4. Revert the live row based on `recurrence_period`, guarded by an
- *      "already reverted" idempotency check: if the deleted history row's
- *      `due_date` matches the current live `due_date`, the previous attempt
- *      already rolled the live row back (only the history delete failed) -
- *      skip the write to avoid double-reverting.
+ *   4. Put the live row back to what it was before that entry.
  *
- * Revert rules:
- *   - one-time / non-recurring → `is_paid: false, paid_date: null`.
- *   - monthly → roll `due_date` back one month via `subtractMonthAnchored`, so
- *     an instalment undone out of March returns to the 31st, not the 28th.
- *   - limited → increment `remaining_occurrences`; if the payment was marked
- *     `is_paid: true` (because the prior mark-paid drove `remaining_occurrences`
- *     to 0), additionally flip `is_paid: false, paid_date: null`. Always roll
- *     `due_date` back.
+ * Revert rules, first match wins:
+ *   - `is_paid` → the entry closed the bill: a one-time one, or the last
+ *     instalment of a limited one. Closing never moves `due_date`, so it reopens
+ *     on the same date (a limited one also gets its instalment back).
+ *   - the entry carries the live `due_date` → its payment stopped before the
+ *     bill moved on, so there is nothing to roll back.
+ *   - monthly → roll `due_date` back by the interval via `subtractMonthAnchored`,
+ *     so an instalment undone out of March returns to the 31st, not the 28th.
+ *   - weekly → roll `due_date` back by the interval.
+ *   - limited → roll `due_date` back one month, increment `remaining_occurrences`.
  */
 export function useUndoLastPayment() {
   const { familyId } = useProfile();
@@ -732,83 +730,35 @@ export function useUndoLastPayment() {
         .eq("id", lastHistory.id);
       if (deleteErr) throw new Error(deleteErr.message);
 
-      // 4. Revert payment state based on type
-      const period = payment.recurrence_period as RecurrencePeriod | null;
-      const isRecurring = payment.is_recurring === true;
+      // 4. Revert the live row (see the rules above)
+      const period: RecurrencePeriod | null = payment.is_recurring
+        ? payment.recurrence_period
+        : "one-time";
       const interval = Math.max(1, Number(payment.recurrence_interval ?? 1));
       const anchorDay = anchorDayOf(payment);
+      const remaining = (payment.remaining_occurrences ?? 0) + 1;
 
-      // Check if due_date was already reverted (history due_date matches current payment due_date)
-      // This can happen if previous undo attempt failed to delete history but succeeded in reverting
-      const alreadyReverted = lastHistory.due_date === payment.due_date;
-
-      if (!isRecurring || period === "one-time") {
-        // One-time: just mark as unpaid (only if not already reverted)
-        if (!alreadyReverted) {
-          const { error } = await supabase
-            .from("payments")
-            .update({ is_paid: false, paid_date: null })
-            .eq("id", paymentId);
-          if (error) throw new Error(error.message);
-        }
+      let revert: Partial<Payment>;
+      if (payment.is_paid) {
+        revert = { is_paid: false, paid_date: null };
+        if (period === "limited") revert.remaining_occurrences = remaining;
+      } else if (lastHistory.due_date === payment.due_date) {
         return;
+      } else if (period === "monthly") {
+        revert = { due_date: subtractMonthAnchored(payment.due_date, anchorDay, interval) };
+      } else if (period === "weekly") {
+        revert = { due_date: subtractWeek(payment.due_date, interval) };
+      } else if (period === "limited") {
+        revert = {
+          due_date: subtractMonthAnchored(payment.due_date, anchorDay),
+          remaining_occurrences: remaining,
+        };
+      } else {
+        return; // one-time and still open
       }
 
-      if (period === "monthly") {
-        // Monthly: move due_date back by interval months (only if not already reverted)
-        if (!alreadyReverted) {
-          const { error } = await supabase
-            .from("payments")
-            .update({
-              due_date: subtractMonthAnchored(payment.due_date, anchorDay, interval),
-            })
-            .eq("id", paymentId);
-          if (error) throw new Error(error.message);
-        }
-        return;
-      }
-
-      if (period === "weekly") {
-        // Weekly: move due_date back by interval weeks (only if not already reverted)
-        if (!alreadyReverted) {
-          const { error } = await supabase
-            .from("payments")
-            .update({
-              due_date: subtractWeek(payment.due_date, interval),
-            })
-            .eq("id", paymentId);
-          if (error) throw new Error(error.message);
-        }
-        return;
-      }
-
-      if (period === "limited") {
-        // Limited: move due_date back + increment remaining_occurrences (only if not already reverted)
-        if (!alreadyReverted) {
-          const updates: {
-            due_date?: string;
-            remaining_occurrences?: number;
-            is_paid?: boolean;
-            paid_date?: null;
-          } = {};
-
-          // If payment was marked as fully paid (is_paid=true), revert that
-          if (payment.is_paid) {
-            updates.is_paid = false;
-            updates.paid_date = null;
-          }
-
-          // Move due_date back
-          updates.due_date = subtractMonthAnchored(payment.due_date, anchorDay);
-
-          // Increment remaining occurrences
-          updates.remaining_occurrences = (payment.remaining_occurrences ?? 0) + 1;
-
-          const { error } = await supabase.from("payments").update(updates).eq("id", paymentId);
-          if (error) throw new Error(error.message);
-        }
-        return;
-      }
+      const { error } = await supabase.from("payments").update(revert).eq("id", paymentId);
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => {
       invalidateAll(queryClient, familyId);

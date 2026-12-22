@@ -541,7 +541,7 @@ export function PaymentDetailDialog({
                     paymentId={payment.id}
                     paymentName={payment.name}
                     onBack={pop}
-                    onDone={pop}
+                    onDone={() => onOpenChange(false)}
                   />
                 ) : (
                   <>
