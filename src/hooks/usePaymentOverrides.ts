@@ -68,7 +68,7 @@ export type UpsertPaymentOverrideInput = {
 /**
  * Create or replace the override for one occurrence (keyed by
  * payment_id + occurrence_date). Switching cancel↔reschedule reuses the row.
- * Refuses a bill that is already paid.
+ * Refuses a bill that is already paid or has moved on from that occurrence.
  */
 export function useUpsertPaymentOverride() {
   const { familyId } = useProfile();
@@ -77,7 +77,7 @@ export function useUpsertPaymentOverride() {
   return useMutation({
     mutationFn: async (input: UpsertPaymentOverrideInput): Promise<void> => {
       if (!familyId) throw new Error("Nema porodice");
-      await assertPaymentUnpaid(input.paymentId);
+      await assertPaymentUnpaid(input.paymentId, input.occurrenceDate);
       const { error } = await supabase.from("payment_overrides").upsert(
         {
           payment_id: input.paymentId,

@@ -31,7 +31,7 @@ import {
  *   - `useUndoLastPayment()`                         - multi-step revert
  *   - `hasPaymentHistory(paymentId)`                 - imperative async helper
  *   - `getLastHistoryEntry(paymentId)`               - imperative async helper
- *   - `assertPaymentUnpaid(paymentId)`               - imperative async helper
+ *   - `assertPaymentUnpaid(paymentId, dueDate?)`     - imperative async helper
  *
  * The recurrence-period branching inside `markAsPaid` / `undoLastPayment`
  * mirrors the Vue source line-for-line. Do not paraphrase - getting it wrong
@@ -199,20 +199,26 @@ export async function getLastHistoryEntry(paymentId: string): Promise<PaymentHis
 }
 
 const ALREADY_PAID = "Ovo plaćanje je već plaćeno";
+const MOVED_ON = "Ovo plaćanje je u međuvremenu plaćeno ili izmenjeno";
 
 /**
  * Imperative helper - throws if the bill is already paid. Moving and skipping
  * check this before they write: the sheet offers neither on a paid bill, but it
  * may have been open since before the bill was paid on another phone.
+ *
+ * A bill with more instalments to come is never `is_paid`: paying one moves
+ * `due_date` to the next. A write meant for one instalment passes the `dueDate`
+ * its sheet shows, and is refused once the bill has moved on from it.
  */
-export async function assertPaymentUnpaid(paymentId: string): Promise<void> {
+export async function assertPaymentUnpaid(paymentId: string, dueDate?: string): Promise<void> {
   const { data, error } = await supabase
     .from("payments")
-    .select("is_paid")
+    .select("is_paid, due_date")
     .eq("id", paymentId)
     .single();
   if (error || !data) throw new Error(error?.message ?? "Nije pronađeno");
   if (data.is_paid) throw new Error(ALREADY_PAID);
+  if (dueDate && data.due_date !== dueDate) throw new Error(MOVED_ON);
 }
 
 export function usePaymentsList(filters: PaymentListFilters = {}) {
@@ -578,13 +584,19 @@ export function useMarkPaymentPaid() {
  *
  * Refuses a bill that is already paid: the skip would be the newest entry, so
  * undoing it would reopen the bill with its real payment still in history.
+ * Also refuses once the bill has moved on from `dueDate`, the instalment the
+ * sheet shows: the skip would hit the next one.
  */
 export function useCancelPaymentOccurrence() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (args: { id: string; reason: string | null }): Promise<void> => {
+    mutationFn: async (args: {
+      id: string;
+      dueDate: string;
+      reason: string | null;
+    }): Promise<void> => {
       const { data: row, error: fetchErr } = await supabase
         .from("payments")
         .select("*")
@@ -592,6 +604,7 @@ export function useCancelPaymentOccurrence() {
         .single();
       if (fetchErr || !row) throw new Error(fetchErr?.message ?? "Nije pronađeno");
       if (row.is_paid) throw new Error(ALREADY_PAID);
+      if (row.due_date !== args.dueDate) throw new Error(MOVED_ON);
 
       const period = row.recurrence_period as RecurrencePeriod | null;
       const interval = Math.max(1, Number(row.recurrence_interval ?? 1));

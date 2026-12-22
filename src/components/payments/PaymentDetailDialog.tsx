@@ -300,7 +300,11 @@ export function PaymentDetailDialog({
     if (!payment) return;
     try {
       if (isRecurring) {
-        await cancelOccurrence.mutateAsync({ id: payment.id, reason: reason.trim() || null });
+        await cancelOccurrence.mutateAsync({
+          id: payment.id,
+          dueDate: payment.due_date,
+          reason: reason.trim() || null,
+        });
       } else {
         await upsertOverride.mutateAsync({
           paymentId: payment.id,

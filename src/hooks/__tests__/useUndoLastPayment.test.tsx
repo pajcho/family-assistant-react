@@ -79,12 +79,14 @@ import {
   useUpdatePayment,
 } from "@/hooks/usePayments";
 
+// Every bill below is due on this day, and the sheet was opened on it.
+const DUE_DATE = "2026-01-31";
 const ONE_TIME: Row = {
   id: "bill",
   family_id: "fam-1",
   name: "Struja",
   amount: 4000,
-  due_date: "2026-01-31",
+  due_date: DUE_DATE,
   due_anchor_day: 31,
   is_paid: false,
   paid_date: null,
@@ -105,7 +107,7 @@ const limited = (remaining: number): Row => ({
 const MOVED_TO = "2026-02-10";
 const override = (action: "cancel" | "reschedule") => ({
   paymentId: "bill",
-  occurrenceDate: "2026-01-31",
+  occurrenceDate: DUE_DATE,
   action,
   overrideDate: MOVED_TO,
 });
@@ -134,7 +136,8 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
   );
   return {
     pay: () => act(() => result.current.pay.mutateAsync({ id: "bill" })),
-    skip: () => act(() => result.current.skip.mutateAsync({ id: "bill", reason: null })),
+    skip: () =>
+      act(() => result.current.skip.mutateAsync({ id: "bill", dueDate: DUE_DATE, reason: null })),
     undo: () => act(() => result.current.undo.mutateAsync("bill")),
     // A one-time bill is cancelled and moved in its own way, see PaymentDetailDialog.
     cancelOneTime: () => act(() => result.current.override.mutateAsync(override("cancel"))),
@@ -207,16 +210,19 @@ describe("useUndoLastPayment", () => {
  */
 describe("moving or skipping a bill", () => {
   it.each([
-    ["skip the last instalment", limited(1), "skip"],
-    ["move the last instalment", limited(1), "move"],
-    ["cancel a one-time bill", ONE_TIME, "cancelOneTime"],
-    ["move a one-time bill", ONE_TIME, "moveOneTime"],
-  ] as const)("refuses to %s once it is paid", async (_label, before, action) => {
+    ["skip the last instalment", limited(1), "skip", "već plaćeno"],
+    ["move the last instalment", limited(1), "move", "već plaćeno"],
+    ["cancel a one-time bill", ONE_TIME, "cancelOneTime", "već plaćeno"],
+    ["move a one-time bill", ONE_TIME, "moveOneTime", "već plaćeno"],
+    // Paying these moves the bill to its next instalment instead of closing it.
+    ["skip an instalment of a monthly bill", MONTHLY, "skip", "u međuvremenu plaćeno"],
+    ["move an instalment of a monthly bill", MONTHLY, "move", "u međuvremenu plaćeno"],
+  ] as const)("refuses to %s once it is paid", async (_label, before, action, message) => {
     const hooks = setup(before);
     await hooks.pay();
     const paid = structuredClone(db.tables);
 
-    await expect(hooks[action]()).rejects.toThrow("Ovo plaćanje je već plaćeno");
+    await expect(hooks[action]()).rejects.toThrow(message);
     expect(db.tables).toEqual(paid);
   });
 
