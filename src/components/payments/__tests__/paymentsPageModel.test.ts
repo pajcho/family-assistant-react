@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+
+import { computeCombinedList, computeSummary } from "@/components/payments/paymentsPageModel";
+import type { Payment, PaymentHistory } from "@/types/database";
+
+/**
+ * Paying or skipping the last instalment of a limited bill leaves two rows
+ * behind: the bill itself, now closed, and the instalment's history entry. The
+ * month view has to list and count that instalment once, as what really
+ * happened to it.
+ *
+ * Imports the pure module - CI has no Supabase env.
+ */
+
+const CLOSED_AT = "2026-12-20T09:00:00+00:00";
+
+/** A limited bill whose last instalment was just paid: closed, same `due_date`. */
+function bill(over: Partial<Payment> = {}): Payment {
+  return {
+    created_by_id: null,
+    updated_by_id: null,
+    id: "bill",
+    family_id: "fam",
+    name: "Rata za frižider",
+    description: null,
+    amount: 2500,
+    currency: "RSD",
+    original_amount: null,
+    exchange_rate: null,
+    due_date: "2026-12-22",
+    due_anchor_day: 22,
+    is_recurring: true,
+    recurrence_period: "limited",
+    recurrence_interval: 1,
+    remaining_occurrences: 0,
+    is_paid: true,
+    is_paused: false,
+    is_variable_amount: false,
+    paid_date: CLOSED_AT,
+    remind_days_before: null,
+    activity_id: null,
+    event_id: null,
+    birthday_id: null,
+    category_id: null,
+    created_at: "",
+    updated_at: "",
+    ...over,
+  };
+}
+
+/** The history entry that closing the bill added. */
+function closingEntry(over: Partial<PaymentHistory> = {}): PaymentHistory {
+  return {
+    id: "closing",
+    payment_id: "bill",
+    family_id: "fam",
+    name: "Rata za frižider",
+    amount: 2500,
+    currency: "RSD",
+    original_amount: null,
+    exchange_rate: null,
+    due_date: "2026-12-22",
+    paid_date: CLOSED_AT,
+    status: "paid",
+    note: null,
+    created_at: CLOSED_AT,
+    ...over,
+  };
+}
+
+/** The instalment before it, paid a month earlier. */
+const earlierEntry = closingEntry({
+  id: "earlier",
+  due_date: "2026-11-22",
+  paid_date: "2026-11-20T09:00:00+00:00",
+  created_at: "2026-11-20T09:00:00+00:00",
+});
+
+/** The page for one month: its rows as "type date", and the summary card's totals. */
+function view(selectedMonth: string, payments: Payment[], history: PaymentHistory[]) {
+  const input = { payments, history, selectedMonth, overridesByKey: new Map() };
+  return {
+    rows: computeCombinedList(input).map((row) => `${row.type} ${row.due_date}`),
+    summary: computeSummary(input),
+  };
+}
+
+const monthTotals = (paidTotal: number) => ({ type: "month", paidTotal, unpaidTotal: 0 });
+
+describe("the last instalment of a limited bill", () => {
+  it.each([
+    ["on its due date", "2026-12-22"],
+    ["on a later date it was moved to", "2026-12-28"],
+    ["on an earlier date it was moved to", "2026-12-18"],
+  ])("is listed and counted once when paid %s", (_label, due_date) => {
+    const history = [earlierEntry, closingEntry({ due_date })];
+    expect(view("2026-12", [bill()], history)).toEqual({
+      rows: [`history ${due_date}`],
+      summary: monthTotals(2500),
+    });
+  });
+
+  it("belongs to the month it was moved to", () => {
+    const history = [earlierEntry, closingEntry({ due_date: "2027-01-05" })];
+    expect(view("2026-12", [bill()], history)).toEqual({ rows: [], summary: monthTotals(0) });
+    expect(view("2027-01", [bill()], history)).toEqual({
+      rows: ["history 2027-01-05"],
+      summary: monthTotals(2500),
+    });
+  });
+
+  it("is not counted as paid when it was skipped", () => {
+    const skipped = closingEntry({ status: "canceled", paid_date: null });
+    expect(view("2026-12", [bill({ paid_date: null })], [earlierEntry, skipped])).toEqual({
+      rows: ["history 2026-12-22"],
+      summary: monthTotals(0),
+    });
+  });
+
+  it.each([
+    ["has no history at all", []],
+    ["has history only for earlier instalments", [earlierEntry]],
+  ])("is shown by the bill itself when the bill %s", (_label, history) => {
+    expect(view("2026-12", [bill()], history)).toEqual({
+      rows: ["payment 2026-12-22"],
+      summary: monthTotals(2500),
+    });
+  });
+
+  it("is shown by the bill itself in the view of all months, which has no history", () => {
+    expect(view("all", [bill()], [earlierEntry, closingEntry()]).rows).toEqual([
+      "payment 2026-12-22",
+    ]);
+  });
+});
+
+describe("a paid one-time bill", () => {
+  it("is listed and counted once, by the bill itself", () => {
+    const oneTime = bill({ is_recurring: false, recurrence_period: "one-time" });
+    expect(view("2026-12", [oneTime], [closingEntry()])).toEqual({
+      rows: ["payment 2026-12-22"],
+      summary: monthTotals(2500),
+    });
+  });
+});
