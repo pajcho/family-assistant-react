@@ -35,9 +35,6 @@ export type LinkedMoneyViewerProps = {
  */
 export function LinkedMoneyViewer({ target, onClose }: LinkedMoneyViewerProps) {
   const { byPayment } = usePaymentParticipants();
-  // `target` holds the bill as it was when tapped, and "Izmeni" comes back to
-  // this sheet. Read it live, so that moving or skipping after an edit is not
-  // refused for an old due date.
   const livePayment = usePaymentById(target?.kind === "payment" ? target.payment.id : null).data;
   const updateExpense = useUpdateExpense();
   const deleteExpense = useDeleteExpense();
@@ -62,11 +59,16 @@ export function LinkedMoneyViewer({ target, onClose }: LinkedMoneyViewerProps) {
   if (!target) return null;
 
   if (target.kind === "payment") {
+    // The target is the bill as it was when tapped, and "Izmeni" comes back to
+    // this sheet: show a newer version once there is one, or paying, moving and
+    // skipping would be refused for the old due date. The tapped bill stays
+    // otherwise, because the sheet goes back to its first view on a new object.
+    const isNewer = !!livePayment && livePayment.updated_at > target.payment.updated_at;
     return (
       <PaymentDetailDialog
         open
         onOpenChange={handleDismiss}
-        payment={livePayment ?? target.payment}
+        payment={isNewer ? livePayment : target.payment}
         personIds={byPayment.get(target.payment.id) ?? []}
       />
     );
