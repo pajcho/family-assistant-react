@@ -8,6 +8,20 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 type Admin = ReturnType<typeof createClient>;
 
+/** The one Google scope the mirror needs. gcal-oauth-start asks for it. */
+export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+
+/**
+ * True when Google's granted-scope list (the space-separated `scope` it returns
+ * with every token) is known and leaves calendar access out. Google's consent
+ * screen lets the member grant only some of the requested scopes, so a member
+ * can finish the flow with sign-in only: that grant refreshes fine, but every
+ * Calendar call fails with 403. A missing list proves nothing, so it is false.
+ */
+export function lacksCalendarScope(scope: string | undefined): boolean {
+  return typeof scope === "string" && !scope.split(" ").includes(CALENDAR_SCOPE);
+}
+
 export interface Connection {
   id: string;
   access_token: string | null;
@@ -16,10 +30,11 @@ export interface Connection {
 }
 
 /**
- * Thrown when a connection can no longer be refreshed (refresh token revoked or
- * expired - e.g. the 7-day Testing-mode expiry). The connection is flagged
- * `needs_reauth` before throwing so the UI can prompt a reconnect; callers
- * should catch this and skip that connection rather than fail the whole request.
+ * Thrown when a connection can no longer be used: the refresh token is revoked
+ * or expired (e.g. the 7-day Testing-mode expiry), or the grant lacks calendar
+ * access. The connection is flagged `needs_reauth` before throwing so the UI
+ * can prompt a reconnect; callers should catch this and skip that connection
+ * rather than fail the whole request.
  */
 export class ReauthRequiredError extends Error {
   connectionId: string;
@@ -60,8 +75,10 @@ export async function getFreshAccessToken(admin: Admin, conn: Connection): Promi
     await flagReauth(admin, conn.id);
     throw new ReauthRequiredError(conn.id);
   }
-  const tok = (await res.json()) as { access_token?: string; expires_in?: number };
-  if (!tok.access_token) {
+  const tok = (await res.json()) as { access_token?: string; expires_in?: number; scope?: string };
+  // A grant without calendar access refreshes fine but can never sync, so it
+  // needs the same reconnect as a dead refresh token.
+  if (!tok.access_token || lacksCalendarScope(tok.scope)) {
     await flagReauth(admin, conn.id);
     throw new ReauthRequiredError(conn.id);
   }
