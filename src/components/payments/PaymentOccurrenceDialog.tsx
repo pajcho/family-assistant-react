@@ -52,8 +52,8 @@ type View =
   | { kind: "detail" }
   | { kind: "history" }
   // The undo confirm pops back to wherever it was requested from; a successful
-  // undo from the detail root closes the whole sheet (the occurrence is gone).
-  | { kind: "undo"; from: "detail" | "history" };
+  // undo closes the whole sheet (the occurrence is gone).
+  | { kind: "undo" };
 
 export function PaymentOccurrenceDialog({
   open,
@@ -141,17 +141,14 @@ export function PaymentOccurrenceDialog({
               {view.kind === "history" ? (
                 <PaymentHistoryList
                   payment={payment}
-                  onRequestUndo={() => push({ kind: "undo", from: "history" })}
+                  onRequestUndo={() => push({ kind: "undo" })}
                 />
               ) : view.kind === "undo" ? (
                 <PaymentUndoConfirm
                   paymentId={payment?.id ?? (item.type === "history" ? item.payment_id : null)}
                   paymentName={item.name}
                   onBack={pop}
-                  onDone={() => {
-                    if (view.from === "history") pop();
-                    else onOpenChange(false);
-                  }}
+                  onDone={() => onOpenChange(false)}
                 />
               ) : (
                 <>
@@ -217,7 +214,7 @@ export function PaymentOccurrenceDialog({
                           icon={ArrowUturnLeftIcon}
                           label="Poništi plaćanje"
                           description="Vraća poslednju uplatu kao neplaćenu"
-                          onClick={() => push({ kind: "undo", from: "detail" })}
+                          onClick={() => push({ kind: "undo" })}
                           tone="primary"
                         />
                       ) : null}
