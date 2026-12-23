@@ -36,7 +36,7 @@ function SwitchCard() {
         <CardTitle>AI aplikacije</CardTitle>
         <CardDescription>
           Članovi porodice mogu da povežu Claude ili ChatGPT sa Porodičnim asistentom i da ga pitaju
-          za raspored, zadatke, plaćanja i troškove.
+          za raspored, školu, zadatke, plaćanja i troškove.
         </CardDescription>
       </CardHeader>
       <CardContent>
