@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { PaymentDetailDialog } from "@/components/payments/PaymentDetailDialog";
 import type { Payment, PaymentHistory, PaymentOverride } from "@/types/database";
 
-// Every query of the sheet waits for a family, so without one nothing is
-// fetched and it shows the bill it was given, with what a test stores for it.
+// Nothing is fetched here: without a family the sheet shows the bill it was given,
+// and `openSheet` stores its moved instalments and its history.
 vi.mock("@/lib/supabase", () => ({ supabase: {} }));
 vi.mock("@/hooks/useProfile", () => ({ useProfile: () => ({ familyId: null }) }));
 

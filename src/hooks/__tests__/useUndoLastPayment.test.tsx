@@ -295,14 +295,16 @@ describe("useUndoLastPayment", () => {
 
   it("refuses to undo the same payment twice", async () => {
     const older = { id: "older", payment_id: "bill", due_date: "2025-12-31" };
-    const { pay, undo } = setup(MONTHLY, { history: [older] });
+    const { pay, undo, loadLists, willReload } = setup(MONTHLY, { history: [older] });
     await pay();
     const entry = lastEntry();
     await undo(entry);
+    loadLists();
 
     await expect(undo(entry)).rejects.toThrow("u međuvremenu plaćeno");
     expect(bill()).toEqual(MONTHLY);
     expect(db.tables.payment_history).toEqual([older]);
+    expect(willReload()).toBe(true);
   });
 });
 
