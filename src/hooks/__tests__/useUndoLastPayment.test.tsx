@@ -164,6 +164,7 @@ const override = (action: "cancel" | "reschedule") => ({
 });
 
 const VID_INSTEAD_OF_ANA: AssigneeChanges = { added: ["vid"], removed: ["ana"] };
+const NEW_NAME = { name: "Struja i voda" };
 
 const bill = () => db.tables.payments[0];
 const people = () => db.tables.payment_participants.map((row) => row.person_id);
@@ -398,16 +399,19 @@ describe("saving the edit form of a bill", () => {
   it.each([
     // The type alone would leave a limited bill without its number of
     // instalments, and the next payment would close it.
-    ["type", limited(4), { recurrence_period: "monthly", remaining_occurrences: null }],
-    ["amount", MONTHLY, { amount: 5000 }],
-    ["category", MONTHLY, { category_id: "category" }],
-    ["link", MONTHLY, { event_id: "event" }],
-  ])("keeps a new %s from another phone", async (_label, before, elsewhere) => {
+    ["type", limited(4), { recurrence_period: "monthly", remaining_occurrences: null }, NEW_NAME],
+    ["amount", MONTHLY, { amount: 5000 }, NEW_NAME],
+    ["category", MONTHLY, { category_id: "category" }, NEW_NAME],
+    ["link", MONTHLY, { event_id: "event" }, NEW_NAME],
+    // How a bill repeats and its pause do not go together.
+    ["number of instalments", limited(3), { remaining_occurrences: 10 }, { is_paused: true }],
+    ["pause", MONTHLY, { is_paused: true }, { recurrence_interval: 2 }],
+  ])("keeps a new %s from another phone", async (_label, before, elsewhere, changes) => {
     const { edit } = setup(before);
     db.tables.payments = [{ ...before, ...elsewhere }];
 
-    await edit({ name: "Struja i voda" });
-    expect(bill()).toEqual({ ...before, ...elsewhere, name: "Struja i voda" });
+    await edit(changes);
+    expect(bill()).toEqual({ ...before, ...elsewhere, ...changes });
   });
 
   it.each([

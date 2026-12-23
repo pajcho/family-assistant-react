@@ -114,7 +114,6 @@ const REPEAT_COLUMNS: ReadonlyArray<PaymentColumn> = [
   "recurrence_period",
   "recurrence_interval",
   "remaining_occurrences",
-  "is_paused",
 ];
 
 /** Columns that only make sense together: when one changed, all are saved. */
@@ -396,7 +395,7 @@ export function useCreatePayment() {
 
 /**
  * Save an edited bill: only what the user changed (see `changedColumns`), and a
- * new date or repeat rule only while the instalment they see is still unpaid.
+ * new date, repeat rule or pause only while the instalment they see is unpaid.
  *
  * The assignees go first and the bill last. The check compares the due date, so a
  * save that stopped halfway still passes it when the user tries again.
@@ -420,7 +419,7 @@ export function useUpdatePayment() {
       // A bill that was already paid when the user opened it can be edited.
       const mustBeUnpaid =
         !payment.is_paid &&
-        (newDueDate !== undefined || REPEAT_COLUMNS.some((key) => key in columns));
+        ["due_date", "is_paused", ...REPEAT_COLUMNS].some((key) => key in columns);
       if (mustBeUnpaid) await assertPaymentUnpaid(payment.id, payment.due_date, newDueDate);
       if (assignees) {
         if (!familyId) throw new Error("Nema porodice");
@@ -433,6 +432,9 @@ export function useUpdatePayment() {
           // to show who edited it last even when only its assignees changed.
           id: payment.id,
           ...columns,
+          // The form has no pause for a one-time bill. One set on another phone must
+          // not stay behind, because a paused bill never shows as due.
+          ...(columns.recurrence_period === "one-time" ? { is_paused: false } : null),
           // Re-picking the due date re-anchors the series: editing a bill onto the
           // 31st has to move the anchor too, otherwise the next advance would snap
           // back to the old day.
