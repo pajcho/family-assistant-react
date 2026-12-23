@@ -59,6 +59,13 @@ type View = { kind: "form" | PaymentFormViewKind | "link" };
 
 const personIdsFromSeed = (seed: string) => (seed ? seed.split(",") : []);
 
+/** The loaded assignees with the user's changes, which they made to `before`. */
+function withPicks(loaded: string[], before: string[], picked: string[]): string[] {
+  const isRemoved = (id: string) => before.includes(id) && !picked.includes(id);
+  const added = picked.filter((id) => !before.includes(id) && !loaded.includes(id));
+  return [...loaded.filter((id) => !isRemoved(id)), ...added];
+}
+
 /**
  * The "Brzi unos" shell around PaymentForm.
  *
@@ -69,7 +76,7 @@ const personIdsFromSeed = (seed: string) => (seed ? seed.split(",") : []);
  *     sub-view opening over the form (which remounts the form's subtree
  *     behind it) can't drop what the user already typed;
  *   - the reseed: state resets on every open and when the edited payment
- *     changes. Its assignees load on their own, and fill in only themselves.
+ *     changes. Its assignees load on their own and change nothing else.
  *
  * On desktop (sm+) the form renders fully expanded and none of the sub-views
  * are reachable - the dialog behaves exactly like the pre-redesign one.
@@ -115,18 +122,17 @@ export function PaymentFormDialog({
     personSeedRef.current = personSeed;
   }, [today.str, personSeed]);
 
-  // The assignees load on their own, and a save that stopped halfway has already
-  // changed them. Fill in only them, and only until the user picks someone: the
-  // user can then save again what they typed and picked.
-  // Adjusted during render instead of in an effect.
+  // The assignees can load after the form opened, and load again when a save
+  // stopped halfway. What the user typed and picked stays, so that they can save
+  // again. Adjusted during render instead of in an effect.
+  const savedPersonIds = personIdsFromSeed(personSeed);
   const [filledPersonSeed, setFilledPersonSeed] = useState(personSeed);
   if (personSeed !== filledPersonSeed) {
     setFilledPersonSeed(personSeed);
-    setForm((s) =>
-      s.personIds.join(",") === filledPersonSeed
-        ? { ...s, personIds: personIdsFromSeed(personSeed) }
-        : s,
-    );
+    setForm((s) => ({
+      ...s,
+      personIds: withPicks(savedPersonIds, personIdsFromSeed(filledPersonSeed), s.personIds),
+    }));
   }
 
   // The dialog stays mounted at the route level, so state must reseed on
@@ -196,6 +202,7 @@ export function PaymentFormDialog({
                 setForm={setForm}
                 ca={ca}
                 payment={payment}
+                savedPersonIds={savedPersonIds}
                 hasHistory={hasHistory}
                 saving={saving}
                 onSubmit={onSubmit}

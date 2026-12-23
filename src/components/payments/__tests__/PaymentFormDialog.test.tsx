@@ -54,26 +54,32 @@ function openForm(personIds: string[]) {
 
 // They load on their own, after the bill. They also load again when a save
 // stopped after writing them, and saving again has to finish the rest.
-describe("when only the assignees load under an open form", () => {
-  it("fills them in and keeps what the user typed", () => {
-    const { onSubmit, loadAssignees } = openForm([]);
-    loadAssignees(["ana"]);
-    tap("Sačuvaj izmene");
-    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ name: "Struja i voda", personIds: ["ana"] }),
+describe("when the assignees load under an open form", () => {
+  it.each([
+    ["fills them in", [], [], ["ana"], "Ana", { added: [], removed: [] }],
+    ["adds them to a pick", [], ["Vid"], ["ana"], "Ana, Vid", { added: ["vid"], removed: [] }],
+    // Vid was saved, and then Ana could not be removed.
+    [
+      "keeps the picks after a save that stopped",
+      ["ana"],
+      ["Ana", "Vid"],
+      ["ana", "vid"],
+      "Vid",
+      { added: [], removed: ["ana"] },
+    ],
+  ])("%s and keeps what the user typed", (_label, opened, taps, loaded, shown, assignees) => {
+    const { onSubmit, loadAssignees } = openForm(opened);
+    if (taps.length > 0) tap(/^Više detalja/);
+    for (const name of taps) tap(name);
+    loadAssignees(loaded);
+    // The row sums up the details: the people, then how many details are filled in.
+    expect(screen.getByRole("button", { name: /^Više detalja/, hidden: true })).toHaveTextContent(
+      `Više detalja${shown}1`,
     );
-  });
 
-  it("keeps the ones the user picked", () => {
-    const { onSubmit, loadAssignees } = openForm(["ana"]);
-    tap(/^Više detalja/);
-    tap("Ana");
-    tap("Vid");
-    // Vid was added, and then Ana could not be removed.
-    loadAssignees(["ana", "vid"]);
     tap("Sačuvaj izmene");
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ name: "Struja i voda", personIds: ["vid"] }),
+      expect.objectContaining({ name: "Struja i voda", assignees }),
     );
   });
 });

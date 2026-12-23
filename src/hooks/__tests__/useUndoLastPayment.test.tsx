@@ -17,8 +17,9 @@ type Row = Record<string, unknown>;
 
 const db = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
-  /** The next write that fails, e.g. "payments.update". `saved`: only its answer is lost. */
-  failure: null as { at: string; saved: boolean } | null,
+  writes: 0,
+  /** Runs before each write. Can stop it, or change the bill as another phone would. */
+  onWrite: undefined as ((write: number) => "fails" | "loses its answer" | undefined) | undefined,
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -43,52 +44,56 @@ vi.mock("@/lib/supabase", () => ({
       };
 
       // Runs in the next microtask, once every `.eq()` of the chain is in.
-      const write = (kind: string, next: () => Row[]) => {
+      const write = (next: () => Row[]) => {
         const done = Promise.resolve().then(() => {
-          const failure = db.failure?.at === `${table}.${kind}` ? db.failure : null;
-          if (failure) db.failure = null;
-          if (!failure || failure.saved) db.tables[table] = next();
-          return { error: failure && { message: "Nema veze" } };
+          db.writes += 1;
+          const outcome = db.onWrite?.(db.writes);
+          if (outcome !== "fails") db.tables[table] = next();
+          return { error: outcome ? { message: "Nema veze" } : null };
         });
+        const saved = async () => {
+          const { error } = await done;
+          return error ? { data: null, error } : newest();
+        };
         const query: unknown = Object.assign(done, {
           eq: (column: string, value: unknown) => {
             filters.push((row) => row[column] === value);
             return query;
           },
-          not: (column: string, _in: "in", list: string) => {
-            const values = list.slice(1, -1).split(",");
-            filters.push((row) => !values.includes(row[column] as string));
+          in: (column: string, values: unknown[]) => {
+            filters.push((row) => values.includes(row[column]));
             return query;
           },
-          select: () => ({
-            single: async () => {
-              const { error } = await done;
-              return error ? { data: null, error } : newest();
-            },
-          }),
+          select: () => ({ single: saved }),
         });
         return query;
       };
 
       return {
         select: () => read,
-        insert: (row: Row) =>
-          write("insert", () => [...rows(), { id: `row-${rows().length}`, ...row }]),
-        // Enough for these tests: a row that is already there never changes.
-        upsert: (added: Row | Row[], { onConflict }: { onConflict: string }) =>
-          write("upsert", () => {
+        insert: (added: Row | Row[]) =>
+          write(() => [
+            ...rows(),
+            ...[added].flat().map((row, i) => ({ id: `row-${rows().length + i}`, ...row })),
+          ]),
+        upsert: (
+          added: Row | Row[],
+          { onConflict, ignoreDuplicates }: { onConflict: string; ignoreDuplicates?: boolean },
+        ) =>
+          write(() => {
             const isThere = (row: Row) =>
               rows().some((old) => onConflict.split(",").every((key) => old[key] === row[key]));
+            // Without this option it changes the row, which no test here does, and
+            // which members may not do to an assignee.
+            if (!ignoreDuplicates && [added].flat().some(isThere)) throw new Error("Not allowed");
             return [...rows(), ...[added].flat().filter((row) => !isThere(row))];
           }),
         update: (patch: Row) => {
           // The API skips an update without columns, and returns no row.
           if (Object.keys(patch).length === 0) filters.push(() => false);
-          return write("update", () =>
-            rows().map((row) => (matches(row) ? { ...row, ...patch } : row)),
-          );
+          return write(() => rows().map((row) => (matches(row) ? { ...row, ...patch } : row)));
         },
-        delete: () => write("delete", () => rows().filter((row) => !matches(row))),
+        delete: () => write(() => rows().filter((row) => !matches(row))),
       };
     },
   },
@@ -100,6 +105,7 @@ vi.mock("@/hooks/useProfile", () => ({
 
 import type { Payment, PaymentHistory } from "@/types/database";
 import { useUpsertPaymentOverride } from "@/hooks/usePaymentOverrides";
+import type { AssigneeChanges } from "@/hooks/usePaymentParticipants";
 import {
   useCancelPaymentOccurrence,
   useMarkPaymentPaid,
@@ -157,6 +163,8 @@ const override = (action: "cancel" | "reschedule") => ({
   overrideDate: MOVED_TO,
 });
 
+const VID_INSTEAD_OF_ANA: AssigneeChanges = { added: ["vid"], removed: ["ana"] };
+
 const bill = () => db.tables.payments[0];
 const people = () => db.tables.payment_participants.map((row) => row.person_id);
 const lastEntry = () => db.tables.payment_history.at(-1) as Row;
@@ -168,7 +176,8 @@ function setup(
   payment: Row,
   rest: { history?: Row[]; overrides?: Row[]; personIds?: string[] } = {},
 ) {
-  db.failure = null;
+  db.writes = 0;
+  db.onWrite = undefined;
   db.tables = {
     payments: [payment],
     payment_history: rest.history ?? [],
@@ -214,13 +223,13 @@ function setup(
     pause: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: true })),
     resume: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: false })),
     // The form sends back every field it shows, also the ones nobody touched.
-    edit: (changes: Row, personIds = rest.personIds ?? []) =>
+    edit: (changes: Row, assignees: AssigneeChanges = { added: [], removed: [] }) =>
       act(() => {
         const fields = Object.keys(FORM_FIELDS).map((key) => [key, payment[key]]);
         const payload: UpdatePaymentInput = {
           ...Object.fromEntries(fields),
           ...changes,
-          personIds,
+          assignees,
         };
         return result.current.update.mutateAsync({ payment: opened, payload });
       }),
@@ -437,7 +446,7 @@ describe("saving the edit form of a bill", () => {
       await pay();
       const paid = structuredClone(db.tables);
 
-      await expect(edit(changes, ["vid"])).rejects.toThrow(message);
+      await expect(edit(changes, VID_INSTEAD_OF_ANA)).rejects.toThrow(message);
       expect(db.tables).toEqual(paid);
     },
   );
@@ -456,30 +465,30 @@ describe("saving the edit form of a bill", () => {
     expect(bill()).toEqual({ ...february, name: "Struja i voda" });
   });
 
-  it("saves new assignees alone", async () => {
-    const { edit } = setup(MONTHLY, { personIds: ["ana"] });
-    await expect(edit({}, ["vid"])).resolves.toEqual(MONTHLY);
-    expect(people()).toEqual(["vid"]);
+  it.each([
+    ["someone else", VID_INSTEAD_OF_ANA, ["mia", "vid"]],
+    ["nobody", { added: [], removed: ["ana"] }, ["mia"]],
+  ])("assigns %s without touching anyone added elsewhere", async (_label, assignees, expected) => {
+    const { edit } = setup(MONTHLY, { personIds: ["ana", "mia"] });
+    await expect(edit({}, assignees)).resolves.toEqual(MONTHLY);
+    expect(people()).toEqual(expected);
   });
 
-  // `saved` is a write that went through, but its answer got lost. The bill then
-  // has the new date already, so only that same date can be saved again.
+  // It goes out in three writes: the new assignees, the ones to remove, the bill.
+  // When only the last answer gets lost, the bill already has the new date, and
+  // just that date can be saved again.
   it.each([
-    ["the new assignees", { at: "payment_participants.upsert", saved: false }, "2026-02-12"],
-    [
-      "removing the old assignees",
-      { at: "payment_participants.delete", saved: false },
-      "2026-02-12",
-    ],
-    ["the bill", { at: "payments.update", saved: false }, "2026-02-12"],
-    ["the last answer", { at: "payments.update", saved: true }, MOVED_TO],
-  ])("can be repeated when it stopped at %s", async (_label, failure, nextDate) => {
+    [1, "fails", "2026-02-12"],
+    [2, "fails", "2026-02-12"],
+    [3, "fails", "2026-02-12"],
+    [3, "loses its answer", MOVED_TO],
+  ] as const)("can be repeated when write %i %s", async (at, outcome, nextDate) => {
     const { edit } = setup(MONTHLY, { personIds: ["ana"] });
-    db.failure = failure;
-    await expect(edit({ due_date: MOVED_TO }, ["vid"])).rejects.toThrow("Nema veze");
+    db.onWrite = (write) => (write === at ? outcome : undefined);
+    await expect(edit({ due_date: MOVED_TO }, VID_INSTEAD_OF_ANA)).rejects.toThrow("Nema veze");
     expect(people()).not.toEqual([]);
 
-    await edit({ due_date: nextDate }, ["vid"]);
+    await edit({ due_date: nextDate }, VID_INSTEAD_OF_ANA);
     expect(bill()).toEqual({
       ...MONTHLY,
       due_date: nextDate,

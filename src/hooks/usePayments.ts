@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import type { Payment, PaymentHistory, RecurrencePeriod } from "@/types/database";
 import { supabase } from "@/lib/supabase";
 import { useProfile } from "@/hooks/useProfile";
-import { replacePaymentParticipants } from "@/hooks/usePaymentParticipants";
+import { changePaymentParticipants, type AssigneeChanges } from "@/hooks/usePaymentParticipants";
 import {
   addMonthAnchored,
   addWeek,
@@ -75,8 +75,8 @@ export type CreatePaymentInput = {
   birthday_id?: string | null;
   /** Optional budget category - inherited by each paid occurrence's auto-expense. */
   category_id?: string | null;
-  /** Family members this payment is for. Omit/empty = unassigned. */
-  personIds?: string[];
+  /** Family members this payment is for, all of them `added`. Omit = unassigned. */
+  assignees?: AssigneeChanges;
 };
 
 export type UpdatePaymentInput = Partial<
@@ -102,14 +102,11 @@ export type UpdatePaymentInput = Partial<
     | "category_id"
   >
 > & {
-  /**
-   * Replace the payment's assignees. `undefined` leaves them untouched; any
-   * array - including empty - replaces the full set.
-   */
-  personIds?: string[];
+  /** Omit = no change. */
+  assignees?: AssigneeChanges;
 };
 
-type PaymentColumns = Omit<UpdatePaymentInput, "personIds">;
+type PaymentColumns = Omit<UpdatePaymentInput, "assignees">;
 type PaymentColumn = keyof PaymentColumns;
 
 const REPEAT_COLUMNS: ReadonlyArray<PaymentColumn> = [
@@ -368,7 +365,7 @@ export function useCreatePayment() {
   return useMutation({
     mutationFn: async (payload: CreatePaymentInput): Promise<Payment> => {
       if (!familyId) throw new Error("Nema porodice");
-      const { personIds, ...columns } = payload;
+      const { assignees, ...columns } = payload;
       const { data, error } = await supabase
         .from("payments")
         .insert({
@@ -384,9 +381,7 @@ export function useCreatePayment() {
         .single();
       if (error) throw new Error(error.message);
       const payment = data as Payment;
-      if (personIds && personIds.length > 0) {
-        await replacePaymentParticipants(familyId, payment.id, personIds);
-      }
+      if (assignees) await changePaymentParticipants(familyId, payment.id, assignees);
       return payment;
     },
     onSuccess: () => {
@@ -418,7 +413,7 @@ export function useUpdatePayment() {
       payment: Payment;
       payload: UpdatePaymentInput;
     }): Promise<Payment> => {
-      const { personIds, ...fields } = payload;
+      const { assignees, ...fields } = payload;
       const columns = changedColumns(payment, fields);
       const newDueDate = columns.due_date;
       // A bill that was already paid when the user opened it can be edited.
@@ -428,10 +423,9 @@ export function useUpdatePayment() {
       ) {
         await assertPaymentUnpaid(payment.id, payment.due_date, newDueDate);
       }
-      // Only touch assignees when the caller passed an explicit set.
-      if (personIds !== undefined) {
+      if (assignees) {
         if (!familyId) throw new Error("Nema porodice");
-        await replacePaymentParticipants(familyId, payment.id, personIds);
+        await changePaymentParticipants(familyId, payment.id, assignees);
       }
       const { data, error } = await supabase
         .from("payments")

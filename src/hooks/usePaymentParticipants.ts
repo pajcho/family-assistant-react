@@ -9,7 +9,7 @@ import { useProfile } from "@/hooks/useProfile";
  * Junction-table rows linking payments to the family members they're for.
  * Mirrors `useEventParticipants`: a payment may have ZERO participants, and
  * the write isn't its own mutation hook - `useCreatePayment` /
- * `useUpdatePayment` call `replacePaymentParticipants` so one submit persists
+ * `useUpdatePayment` call `changePaymentParticipants` so one submit persists
  * the payment and its assignees together.
  */
 async function fetchPaymentParticipants(familyId: string): Promise<PaymentParticipant[]> {
@@ -51,34 +51,41 @@ export function usePaymentParticipants(): UsePaymentParticipantsResult {
   return { participants, byPayment, isLoading: query.isLoading };
 }
 
+/** Whom the user added to a payment, and whom they took off it. */
+export type AssigneeChanges = { added: string[]; removed: string[] };
+
 /**
- * Replace the full set of assignees for one payment. Empty `personIds` clears
- * the assignment. Not a hook - called from the payment mutations.
+ * Save the changed assignees of one payment. Not a hook - called from the
+ * payment mutations.
  *
- * The new ones go in before the others are removed: when it stops in between,
- * the payment has someone extra, instead of nobody.
+ * Nobody else is touched: the payment may have assignees this phone has not
+ * loaded. The new ones go in before the others are removed: when it stops in
+ * between, the payment has someone extra, instead of nobody.
  */
-export async function replacePaymentParticipants(
+export async function changePaymentParticipants(
   familyId: string,
   paymentId: string,
-  personIds: ReadonlyArray<string>,
+  { added, removed }: AssigneeChanges,
 ): Promise<void> {
-  if (personIds.length > 0) {
-    const rows = personIds.map((personId) => ({
+  if (added.length > 0) {
+    const rows = added.map((personId) => ({
       payment_id: paymentId,
       family_id: familyId,
       person_id: personId,
     }));
-    const { error: insertError } = await supabase
+    // They are already in when an earlier try stopped after this.
+    const { error } = await supabase
       .from("payment_participants")
       .upsert(rows, { onConflict: "payment_id,person_id", ignoreDuplicates: true });
-    if (insertError) throw new Error(insertError.message);
+    if (error) throw new Error(error.message);
   }
 
-  const { error: deleteError } = await supabase
-    .from("payment_participants")
-    .delete()
-    .eq("payment_id", paymentId)
-    .not("person_id", "in", `(${personIds.join(",")})`);
-  if (deleteError) throw new Error(deleteError.message);
+  if (removed.length > 0) {
+    const { error } = await supabase
+      .from("payment_participants")
+      .delete()
+      .eq("payment_id", paymentId)
+      .in("person_id", removed);
+    if (error) throw new Error(error.message);
+  }
 }
