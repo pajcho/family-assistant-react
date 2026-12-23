@@ -60,6 +60,11 @@ export type UpdateListInput = {
 
 /** Every new dimension is optional: `list_id` + `name` alone is a list item. */
 export type CreateTaskInput = {
+  /**
+   * From a form that stays open after an error: saving again sends the same one, see
+   * `useCreateTask`. Omitted = the database makes it.
+   */
+  id?: string;
   name: string;
   /** Omitted or null = a standalone task; it lands in the Inbox smart list. */
   list_id?: string | null;
@@ -519,6 +524,11 @@ function maxPersistedSortOrder(tasks: readonly Task[] | undefined): number {
   );
 }
 
+/**
+ * Adds a task: the row, then its people. When that stops halfway, saving again from
+ * the form sends the same `id`, so the row that got in is written over instead of
+ * doubled.
+ */
 export function useCreateTask() {
   const { familyId } = useProfile();
   const { user } = useAuth();
@@ -545,7 +555,8 @@ export function useCreateTask() {
 
       const { data, error } = await supabase
         .from("tasks")
-        .insert({
+        .upsert({
+          id: payload.id,
           list_id: listId,
           name: payload.name,
           sort_order: maxOrder + 1,
@@ -569,7 +580,8 @@ export function useCreateTask() {
       if (error) throw new Error(error.message);
       const created = data as Task;
 
-      if (payload.assigneeIds && payload.assigneeIds.length > 0) {
+      // With an id an empty set too, because the first try may have saved some people.
+      if (payload.assigneeIds && (payload.id || payload.assigneeIds.length > 0)) {
         if (!familyId) throw new Error("Nema porodice");
         await replaceTaskAssignees(familyId, created.id, payload.assigneeIds);
       }
@@ -633,18 +645,23 @@ export function useCreateTask() {
         updated_at: nowIso,
       };
 
+      // The first try may have added the task already, and it is not shown twice.
+      const withPlaceholder = (tasks: Task[]) => [
+        ...tasks.filter((task) => task.id !== payload.id),
+        optimistic,
+      ];
       if (previous.lists && listId) {
         queryClient.setQueryData(
           ["lists", familyId],
           previous.lists.map((list) =>
             list.id === listId
-              ? applyTaskOrdering({ ...list, tasks: [...list.tasks, optimistic] })
+              ? applyTaskOrdering({ ...list, tasks: withPlaceholder(list.tasks) })
               : list,
           ),
         );
       }
       if (previous.tasks) {
-        queryClient.setQueryData(["tasks", familyId], [...previous.tasks, optimistic]);
+        queryClient.setQueryData(["tasks", familyId], withPlaceholder(previous.tasks));
       }
       return { previous, tempId };
     },

@@ -93,6 +93,9 @@ export function TaskQuickAddFlow({
     initialDraft ? { ...initialDraft } : blankDraft(defaultListId(initialListId), viewerId),
   );
   const [listId, setListId] = useState<string>(() => defaultListId(initialListId));
+  // Made at the first try to save and kept, so that saving again after an error
+  // sends the same id.
+  const [taskId, setTaskId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useSelfAssignWhenPrivate(setDraft);
 
@@ -138,6 +141,7 @@ export function TaskQuickAddFlow({
     const target = defaultListId(initialListId);
     setDraft(blankDraft(target, viewerId));
     setListId(target);
+    setTaskId(null);
     setError(null);
   };
 
@@ -167,6 +171,7 @@ export function TaskQuickAddFlow({
       const target = defaultListId(initialListId);
       setDraft(initialDraft ? { ...initialDraft } : blankDraft(target, viewerId));
       setListId(target);
+      setTaskId(null);
       setError(null);
     }
     wasOpen.current = open;
@@ -192,7 +197,9 @@ export function TaskQuickAddFlow({
     setError(null);
     const target = listId === NO_LIST ? null : listId;
     try {
-      await createTask.mutateAsync(taskDraftToCreateInput({ ...draft, name }, target));
+      const id = taskId ?? crypto.randomUUID();
+      setTaskId(id);
+      await createTask.mutateAsync({ ...taskDraftToCreateInput({ ...draft, name }, target), id });
       // "I used this list" - the other of exactly two places that record it, so
       // the chip row above and the list grid put it on top. It no longer decides
       // where the sheet OPENS (that is always the Inbox), only what is one tap
