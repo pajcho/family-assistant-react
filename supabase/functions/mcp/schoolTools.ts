@@ -9,9 +9,9 @@ import { z } from "npm:zod@4.6.7";
 
 import { assertRange } from "../_shared/mcp/dates.ts";
 import { resolveByName } from "../_shared/mcp/names.ts";
-import { memberName } from "../_shared/mcp/reads.ts";
 import { schoolDaysAnswer } from "../_shared/mcp/schoolDays.ts";
 import { READ_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
+import { namedMembers } from "../_shared/mcp/writes.ts";
 import type { BellScheduleRow, SchoolAnchorRow } from "../_shared/school.ts";
 import { type Deps, loadMembers, row, rows, SHIFT_ANCHOR_COLUMNS, today } from "./db.ts";
 import { readTool } from "./register.ts";
@@ -61,11 +61,7 @@ async function getSchool(
     db.from("school_break_members").select("break_id, person_id").eq("family_id", familyId),
   ]);
   const personId = args.person
-    ? resolveByName(
-        members.map((m) => ({ id: m.id, name: memberName(m) })),
-        args.person,
-        "member",
-      ).id
+    ? resolveByName(namedMembers(members), args.person, "member").id
     : null;
 
   return schoolDaysAnswer({

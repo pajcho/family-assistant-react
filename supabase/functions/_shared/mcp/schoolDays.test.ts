@@ -140,7 +140,12 @@ describe("get_school", () => {
   });
 
   it("says when nobody typed in a child's subjects, and who is not a pupil", () => {
-    expect(ask({ entries: [] }).children[0].no_timetable).toContain("has not entered");
+    const missing = (args: Partial<SchoolDaysInput>) =>
+      ask({ to: "2026-12-28", ...args }).children[0].weeks.map((w) => "no_timetable" in w);
+    expect(missing({ entries: [] })).toEqual([true, true]);
+    // Only one of the two alternating weeks was typed in.
+    expect(missing({ entries: [entry(LUCA.id, "A", 1, "Matematika")] })).toEqual([false, true]);
+    expect(missing({})).toEqual([false, false]);
     expect(() => ask({ personId: JELENA.id })).toThrow(
       "Jelena has no school set up in the app. Who does: Luca, Bianca.",
     );

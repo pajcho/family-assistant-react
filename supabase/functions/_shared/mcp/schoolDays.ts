@@ -75,11 +75,11 @@ export function schoolDaysAnswer(input: SchoolDaysInput) {
           shift: week.shift,
           first_bell: times[0].start,
           timetable: week.timetable,
+          // Without this, a week whose subjects nobody typed in looks free.
+          ...(input.entries.some((e) => e.person_id === pupil.id && e.variant === week.timetable)
+            ? {}
+            : { no_timetable: "The family has not entered this week's subjects in the app." }),
         })),
-        // Without this, a pupil whose subjects nobody typed in looks free all week.
-        ...(input.entries.some((e) => e.person_id === pupil.id)
-          ? {}
-          : { no_timetable: "The family has not entered this child's subjects in the app." }),
         days: days.map((date) => {
           const inWeek = weeks.find((w) => w.monday === mondayOfWeek(date));
           const breaks = input.breaks.filter(
