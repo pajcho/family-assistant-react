@@ -108,10 +108,12 @@ import { useUpsertPaymentOverride } from "@/hooks/usePaymentOverrides";
 import type { AssigneeChanges } from "@/hooks/usePaymentParticipants";
 import {
   useCancelPaymentOccurrence,
+  useCreatePayment,
   useMarkPaymentPaid,
   useSetPaymentPaused,
   useUndoLastPayment,
   useUpdatePayment,
+  type CreatePaymentInput,
   type UpdatePaymentInput,
 } from "@/hooks/usePayments";
 
@@ -209,6 +211,7 @@ function setup(
       setPaused: useSetPaymentPaused(),
       override: useUpsertPaymentOverride(),
       update: useUpdatePayment(),
+      add: useCreatePayment(),
     }),
     { wrapper },
   );
@@ -223,6 +226,8 @@ function setup(
       act(() => result.current.undo.mutateAsync(entry as unknown as PaymentHistory)),
     pause: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: true })),
     resume: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: false })),
+    add: (payload: Row) =>
+      act(() => result.current.add.mutateAsync(payload as unknown as CreatePaymentInput)),
     // The form sends back every field it shows, also the ones nobody touched.
     edit: (changes: Row, assignees: AssigneeChanges = { added: [], removed: [] }) =>
       act(() => {
@@ -382,6 +387,18 @@ describe("pausing or resuming a bill", () => {
   );
 });
 
+describe("adding a bill", () => {
+  it("saves the people it is for", async () => {
+    const { add } = setup(ONE_TIME);
+    await add({ ...FORM_FIELDS, assignees: { added: ["ana", "vid"], removed: [] } });
+    const { id } = db.tables.payments[1];
+    expect(db.tables.payment_participants).toEqual([
+      { payment_id: id, family_id: "fam-1", person_id: "ana" },
+      { payment_id: id, family_id: "fam-1", person_id: "vid" },
+    ]);
+  });
+});
+
 describe("saving the edit form of a bill", () => {
   it.each([
     ["a payment of a monthly bill", MONTHLY, "pay"],
@@ -478,21 +495,28 @@ describe("saving the edit form of a bill", () => {
     expect(bill()).toEqual({ ...february, name: "Struja i voda" });
   });
 
-  it("refuses a new date when the bill is paid while the assignees are saved", async () => {
-    const { edit } = setup(MONTHLY, { personIds: ["ana"] });
-    const paid = { ...MONTHLY, due_date: "2026-02-28" };
-    db.onWrite = (write) => {
-      if (write === 1) db.tables.payments = [paid];
-      return undefined;
-    };
-    await expect(edit({ due_date: MOVED_TO }, VID_INSTEAD_OF_ANA)).rejects.toThrow(
-      "u međuvremenu plaćeno",
-    );
-    expect(bill()).toEqual(paid);
-  });
+  it.each([
+    ["a one-time bill", ONE_TIME, { is_paid: true }],
+    ["a monthly bill", MONTHLY, { due_date: "2026-02-28" }],
+  ])(
+    "refuses a new date when %s is paid while the assignees are saved",
+    async (_label, before, payment) => {
+      const { edit } = setup(before, { personIds: ["ana"] });
+      const paid = { ...before, ...payment };
+      db.onWrite = (write) => {
+        if (write === 1) db.tables.payments = [paid];
+        return undefined;
+      };
+      await expect(edit({ due_date: MOVED_TO }, VID_INSTEAD_OF_ANA)).rejects.toThrow(
+        "u međuvremenu plaćeno",
+      );
+      expect(bill()).toEqual(paid);
+    },
+  );
 
   it.each([
     ["someone else", VID_INSTEAD_OF_ANA, ["mia", "vid"]],
+    ["one more person", { added: ["vid"], removed: [] }, ["ana", "mia", "vid"]],
     ["nobody", { added: [], removed: ["ana"] }, ["mia"]],
   ])("assigns %s without touching anyone added elsewhere", async (_label, assignees, expected) => {
     const { edit } = setup(MONTHLY, { personIds: ["ana", "mia"] });

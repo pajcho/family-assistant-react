@@ -58,6 +58,7 @@ describe("when the assignees load under an open form", () => {
   it.each([
     ["fills them in", [], [], ["ana"], "Ana", { added: [], removed: [] }],
     ["adds them to a pick", [], ["Vid"], ["ana"], "Ana, Vid", { added: ["vid"], removed: [] }],
+    ["drops one removed elsewhere", ["ana", "vid"], [], ["ana"], "Ana", { added: [], removed: [] }],
     // Vid was saved, and then Ana could not be removed.
     [
       "keeps the picks after a save that stopped",
