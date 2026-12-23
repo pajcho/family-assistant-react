@@ -15,7 +15,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Row = Record<string, unknown>;
 
-const db = vi.hoisted(() => ({ tables: {} as Record<string, Row[]> }));
+const db = vi.hoisted(() => ({
+  tables: {} as Record<string, Row[]>,
+  /** The next write that fails, e.g. "payments.update". `saved`: only its answer is lost. */
+  failure: null as { at: string; saved: boolean } | null,
+}));
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
@@ -23,13 +27,13 @@ vi.mock("@/lib/supabase", () => ({
     // match is also the newest one.
     from: (table: string) => {
       const rows = () => db.tables[table] ?? [];
-      const filters: Array<[column: string, value: unknown]> = [];
-      const matches = (row: Row) => filters.every(([column, value]) => row[column] === value);
+      const filters: Array<(row: Row) => boolean> = [];
+      const matches = (row: Row) => filters.every((filter) => filter(row));
 
       const newest = async () => ({ data: rows().filter(matches).at(-1) ?? null, error: null });
       const read = {
         eq: (column: string, value: unknown): unknown => {
-          filters.push([column, value]);
+          filters.push((row) => row[column] === value);
           return read;
         },
         order: (): unknown => read,
@@ -39,29 +43,47 @@ vi.mock("@/lib/supabase", () => ({
       };
 
       // Runs in the next microtask, once every `.eq()` of the chain is in.
-      const write = (next: () => Row[]) => {
+      const write = (kind: string, next: () => Row[]) => {
         const done = Promise.resolve().then(() => {
-          db.tables[table] = next();
-          return { error: null };
+          const failure = db.failure?.at === `${table}.${kind}` ? db.failure : null;
+          if (failure) db.failure = null;
+          if (!failure || failure.saved) db.tables[table] = next();
+          return { error: failure && { message: "Nema veze" } };
         });
         const query: unknown = Object.assign(done, {
           eq: (column: string, value: unknown) => {
-            filters.push([column, value]);
+            filters.push((row) => row[column] === value);
             return query;
           },
-          select: () => ({ single: () => done.then(newest) }),
+          not: (column: string, _in: "in", list: string) => {
+            const values = list.slice(1, -1).split(",");
+            filters.push((row) => !values.includes(row[column] as string));
+            return query;
+          },
+          select: () => ({
+            single: async () => {
+              const { error } = await done;
+              return error ? { data: null, error } : newest();
+            },
+          }),
         });
         return query;
       };
 
       return {
         select: () => read,
-        insert: (row: Row) => write(() => [...rows(), { id: `row-${rows().length}`, ...row }]),
-        // Enough for these tests: no occurrence gets a second override.
-        upsert: (row: Row) => write(() => [...rows(), row]),
+        insert: (row: Row) =>
+          write("insert", () => [...rows(), { id: `row-${rows().length}`, ...row }]),
+        // Enough for these tests: a row that is already there never changes.
+        upsert: (added: Row | Row[], { onConflict }: { onConflict: string }) =>
+          write("upsert", () => {
+            const isThere = (row: Row) =>
+              rows().some((old) => onConflict.split(",").every((key) => old[key] === row[key]));
+            return [...rows(), ...[added].flat().filter((row) => !isThere(row))];
+          }),
         update: (patch: Row) =>
-          write(() => rows().map((row) => (matches(row) ? { ...row, ...patch } : row))),
-        delete: () => write(() => rows().filter((row) => !matches(row))),
+          write("update", () => rows().map((row) => (matches(row) ? { ...row, ...patch } : row))),
+        delete: () => write("delete", () => rows().filter((row) => !matches(row))),
       };
     },
   },
@@ -82,22 +104,36 @@ import {
   type UpdatePaymentInput,
 } from "@/hooks/usePayments";
 
-// Every bill below is due on this day, and the sheet was opened on it.
+// The bills below are due on this day, and the sheet was opened on it.
 const DUE_DATE = "2026-01-31";
-const ONE_TIME: Row = {
-  id: "bill",
-  family_id: "fam-1",
+/** What the edit form sends back, see `PaymentFormPayload`. */
+const FORM_FIELDS: Row = {
   name: "Struja",
+  description: null,
   amount: 4000,
+  currency: "RSD",
+  original_amount: null,
+  exchange_rate: null,
   due_date: DUE_DATE,
-  due_anchor_day: 31,
-  is_paid: false,
-  is_paused: false,
-  paid_date: null,
   is_recurring: false,
-  recurrence_period: null,
+  recurrence_period: "one-time",
   recurrence_interval: 1,
   remaining_occurrences: null,
+  is_variable_amount: false,
+  is_paused: false,
+  remind_days_before: null,
+  activity_id: null,
+  event_id: null,
+  birthday_id: null,
+  category_id: null,
+};
+const ONE_TIME: Row = {
+  ...FORM_FIELDS,
+  id: "bill",
+  family_id: "fam-1",
+  due_anchor_day: 31,
+  is_paid: false,
+  paid_date: null,
 };
 const MONTHLY: Row = { ...ONE_TIME, is_recurring: true, recurrence_period: "monthly" };
 const WEEKLY: Row = { ...ONE_TIME, is_recurring: true, recurrence_period: "weekly" };
@@ -117,13 +153,22 @@ const override = (action: "cancel" | "reschedule") => ({
 });
 
 const bill = () => db.tables.payments[0];
+const people = () => db.tables.payment_participants.map((row) => row.person_id);
 const lastEntry = () => db.tables.payment_history.at(-1) as Row;
 
-function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) {
+function setup(
+  payment: Row,
+  rest: { history?: Row[]; overrides?: Row[]; personIds?: string[] } = {},
+) {
+  db.failure = null;
   db.tables = {
     payments: [payment],
     payment_history: rest.history ?? [],
     payment_overrides: rest.overrides ?? [],
+    payment_participants: (rest.personIds ?? []).map((person_id) => ({
+      payment_id: "bill",
+      person_id,
+    })),
   };
   // What the sheet and the form keep showing, whatever happens to the bill.
   const opened = payment as unknown as Payment;
@@ -150,14 +195,17 @@ function setup(payment: Row, rest: { history?: Row[]; overrides?: Row[] } = {}) 
       act(() => result.current.undo.mutateAsync(entry as unknown as PaymentHistory)),
     pause: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: true })),
     resume: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: false })),
-    // The form sends back every field it shows, as it was when the form opened.
-    edit: ({ name, due_date, remaining_occurrences, is_paused }: Row) =>
-      act(() =>
-        result.current.update.mutateAsync({
-          payment: opened,
-          payload: { name, due_date, remaining_occurrences, is_paused } as UpdatePaymentInput,
-        }),
-      ),
+    // The form sends back every field it shows, also the ones nobody touched.
+    edit: (changes: Row, personIds = rest.personIds ?? []) =>
+      act(() => {
+        const fields = Object.keys(FORM_FIELDS).map((key) => [key, payment[key]]);
+        const payload: UpdatePaymentInput = {
+          ...Object.fromEntries(fields),
+          ...changes,
+          personIds,
+        };
+        return result.current.update.mutateAsync({ payment: opened, payload });
+      }),
     // A one-time bill is cancelled and moved in its own way, see PaymentDetailDialog.
     cancelOneTime: () => act(() => result.current.override.mutateAsync(override("cancel"))),
     move: () => act(() => result.current.override.mutateAsync(override("reschedule"))),
@@ -311,30 +359,62 @@ describe("saving the edit form of a bill", () => {
     await hooks[action]();
     const current = bill();
 
-    await hooks.edit({ ...before, name: "Struja i voda" });
+    await hooks.edit({ name: "Struja i voda" });
     expect(bill()).toEqual({ ...current, name: "Struja i voda" });
   });
 
-  it("refuses a new date once the instalment it shows is paid", async () => {
-    const { pay, edit } = setup(MONTHLY);
-    await pay();
-    const paid = structuredClone(db.tables);
+  it.each([
+    ["date", MONTHLY, { due_date: MOVED_TO }, "u međuvremenu plaćeno"],
+    ["number of instalments", limited(3), { remaining_occurrences: 5 }, "u međuvremenu plaćeno"],
+  ])(
+    "refuses a new %s once the instalment it shows is paid",
+    async (_label, before, changes, message) => {
+      const { pay, edit } = setup(before, { personIds: ["ana"] });
+      await pay();
+      const paid = structuredClone(db.tables);
 
-    await expect(edit({ ...MONTHLY, due_date: MOVED_TO })).rejects.toThrow("u međuvremenu plaćeno");
-    expect(db.tables).toEqual(paid);
-  });
+      await expect(edit(changes, ["vid"])).rejects.toThrow(message);
+      expect(db.tables).toEqual(paid);
+    },
+  );
 
   it("saves a new date for a bill that was already paid when the form opened", async () => {
     const paid = { ...ONE_TIME, is_paid: true };
     const { edit } = setup(paid);
-    await edit({ ...paid, due_date: MOVED_TO });
+    await edit({ due_date: MOVED_TO });
     expect(bill()).toEqual({ ...paid, due_date: MOVED_TO, due_anchor_day: 10 });
   });
 
   it("leaves a bill on the 31st when it is edited while due on 28 February", async () => {
     const february = { ...MONTHLY, due_date: "2026-02-28" };
     const { edit } = setup(february);
-    await edit({ ...february, name: "Struja i voda" });
+    await edit({ name: "Struja i voda" });
     expect(bill()).toEqual({ ...february, name: "Struja i voda" });
+  });
+
+  // `saved` is a write that went through, but its answer got lost. The bill then
+  // has the new date already, so only that same date can be saved again.
+  it.each([
+    ["the new assignees", { at: "payment_participants.upsert", saved: false }, "2026-02-12"],
+    [
+      "removing the old assignees",
+      { at: "payment_participants.delete", saved: false },
+      "2026-02-12",
+    ],
+    ["the bill", { at: "payments.update", saved: false }, "2026-02-12"],
+    ["the last answer", { at: "payments.update", saved: true }, MOVED_TO],
+  ])("can be repeated when it stopped at %s", async (_label, failure, nextDate) => {
+    const { edit } = setup(MONTHLY, { personIds: ["ana"] });
+    db.failure = failure;
+    await expect(edit({ due_date: MOVED_TO }, ["vid"])).rejects.toThrow("Nema veze");
+    expect(people()).not.toEqual([]);
+
+    await edit({ due_date: nextDate }, ["vid"]);
+    expect(bill()).toEqual({
+      ...MONTHLY,
+      due_date: nextDate,
+      due_anchor_day: Number(nextDate.slice(-2)),
+    });
+    expect(people()).toEqual(["vid"]);
   });
 });

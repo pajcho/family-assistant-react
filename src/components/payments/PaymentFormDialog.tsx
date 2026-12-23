@@ -57,6 +57,8 @@ export type PaymentFormDialogProps = {
 // "link" is one level deeper than the other sub-views: more details -> link to.
 type View = { kind: "form" | PaymentFormViewKind | "link" };
 
+const personIdsFromSeed = (seed: string) => (seed ? seed.split(",") : []);
+
 /**
  * The "Brzi unos" shell around PaymentForm.
  *
@@ -66,8 +68,8 @@ type View = { kind: "form" | PaymentFormViewKind | "link" };
  *   - the form state + currency control - lifted here so the SheetStack's
  *     sub-view opening over the form (which remounts the form's subtree
  *     behind it) can't drop what the user already typed;
- *   - the reseed: state resets on every open and when the edited payment /
- *     its async-loaded assignees change.
+ *   - the reseed: state resets on every open and when the edited payment
+ *     changes. Its assignees load on their own, and fill in only themselves.
  *
  * On desktop (sm+) the form renders fully expanded and none of the sub-views
  * are reachable - the dialog behaves exactly like the pre-redesign one.
@@ -99,18 +101,33 @@ export function PaymentFormDialog({
   const { reset: resetCurrency } = ca;
   const { reset: resetStack } = stack;
 
-  // Serialized so the effect reseeds when the assignees finish loading
-  // without firing on every render from a fresh array reference.
+  // Serialized, because callers build a fresh array on every render.
   const personSeed = (initialPersonIds ?? []).join(",");
   // Same trick for the link - callers build `initialLink` inline.
   const linkSeed = paymentLinkSeed(seedLink);
-  // Read through a ref so a midnight rollover doesn't wipe a form mid-typing.
-  // Synced in an effect declared before the reseed effect, so the reseed
-  // always reads the current day without depending on it.
+  // Read through refs so a midnight rollover or reloaded assignees don't wipe a
+  // form mid-typing. Synced in an effect declared before the reseed effect, so
+  // the reseed always reads the current values without depending on them.
   const todayRef = useRef(today.str);
+  const personSeedRef = useRef(personSeed);
   useEffect(() => {
     todayRef.current = today.str;
-  }, [today.str]);
+    personSeedRef.current = personSeed;
+  }, [today.str, personSeed]);
+
+  // The assignees load on their own, and a save that stopped halfway has already
+  // changed them. Fill in only them, and only until the user picks someone: the
+  // user can then save again what they typed and picked.
+  // Adjusted during render instead of in an effect.
+  const [filledPersonSeed, setFilledPersonSeed] = useState(personSeed);
+  if (personSeed !== filledPersonSeed) {
+    setFilledPersonSeed(personSeed);
+    setForm((s) =>
+      s.personIds.join(",") === filledPersonSeed
+        ? { ...s, personIds: personIdsFromSeed(personSeed) }
+        : s,
+    );
+  }
 
   // The dialog stays mounted at the route level, so state must reseed on
   // every open - and while open, whenever the edited entity itself changes.
@@ -120,7 +137,7 @@ export function PaymentFormDialog({
     setForm({
       ...initialPaymentFormState(
         payment,
-        personSeed ? personSeed.split(",") : [],
+        personIdsFromSeed(personSeedRef.current),
         todayRef.current,
       ),
       ...(payment ? null : initialName ? { name: initialName } : null),
@@ -128,7 +145,7 @@ export function PaymentFormDialog({
     });
     resetCurrency(payment?.currency, payment?.exchange_rate);
     resetStack();
-  }, [open, payment, initialName, personSeed, linkSeed, resetCurrency, resetStack]);
+  }, [open, payment, initialName, linkSeed, resetCurrency, resetStack]);
 
   // Warm the scanner chunk while the form is open - same reason as
   // ExpenseFormDialog: a cold hop otherwise reads as "the dialog just closed".

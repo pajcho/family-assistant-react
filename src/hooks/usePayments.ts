@@ -31,7 +31,7 @@ import {
  *   - `useUndoLastPayment()`                         - multi-step revert
  *   - `hasPaymentHistory(paymentId)`                 - imperative async helper
  *   - `getLastHistoryEntry(paymentId)`               - imperative async helper
- *   - `assertPaymentUnpaid(paymentId, dueDate?)`     - imperative async helper
+ *   - `assertPaymentUnpaid(paymentId, dueDate)`      - imperative async helper
  *
  * The recurrence-period branching inside `markAsPaid` / `undoLastPayment`
  * mirrors the Vue source line-for-line. Do not paraphrase - getting it wrong
@@ -216,15 +216,23 @@ function assertUnpaid(bill: Pick<Payment, "is_paid" | "due_date">, dueDate?: str
   if (dueDate && bill.due_date !== dueDate) throw new Error(MOVED_ON);
 }
 
-/** Imperative helper - `assertUnpaid` for a write that has not read the bill. */
-export async function assertPaymentUnpaid(paymentId: string, dueDate?: string): Promise<void> {
+/**
+ * Imperative helper - `assertUnpaid` for a write that has not read the bill.
+ * A write that sets a new due date passes it too. A bill that already has that
+ * date was saved by an earlier try whose answer got lost, so it can go again.
+ */
+export async function assertPaymentUnpaid(
+  paymentId: string,
+  dueDate: string,
+  newDueDate?: string,
+): Promise<void> {
   const { data, error } = await supabase
     .from("payments")
     .select("is_paid, due_date")
     .eq("id", paymentId)
     .single();
   if (error || !data) throw new Error(error?.message ?? "Nije pronađeno");
-  assertUnpaid(data, dueDate);
+  assertUnpaid(data, data.due_date === newDueDate ? newDueDate : dueDate);
 }
 
 export function usePaymentsList(filters: PaymentListFilters = {}) {
@@ -339,6 +347,13 @@ export function useCreatePayment() {
   });
 }
 
+/**
+ * Save an edited bill. A new date or number of instalments only while the
+ * instalment the user sees is still unpaid.
+ *
+ * The assignees go first and the bill last. The check compares the due date, so a
+ * save that stopped halfway still passes it when the user tries again.
+ */
 export function useUpdatePayment() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -358,33 +373,32 @@ export function useUpdatePayment() {
       for (const key of ["due_date", "remaining_occurrences", "is_paused"] as const) {
         if (columns[key] === payment[key]) delete columns[key];
       }
-      // A new date or number of instalments is meant for the instalment the user
-      // sees. A bill that was already paid when they opened it can be edited.
+      const newDueDate = columns.due_date;
+      // A bill that was already paid when the user opened it can be edited.
       if (
         !payment.is_paid &&
-        (columns.due_date !== undefined || columns.remaining_occurrences !== undefined)
+        (newDueDate !== undefined || columns.remaining_occurrences !== undefined)
       ) {
-        await assertPaymentUnpaid(payment.id, payment.due_date);
+        await assertPaymentUnpaid(payment.id, payment.due_date, newDueDate);
       }
-      // Re-picking the due date re-anchors the series: editing a bill onto the
-      // 31st has to move the anchor too, otherwise the next advance would snap
-      // back to the old day.
-      const withAnchor =
-        columns.due_date != null
-          ? { ...columns, due_anchor_day: dayOfMonth(columns.due_date) }
-          : columns;
-      const { data, error } = await supabase
-        .from("payments")
-        .update(withAnchor)
-        .eq("id", payment.id)
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
       // Only touch assignees when the caller passed an explicit set.
       if (personIds !== undefined) {
         if (!familyId) throw new Error("Nema porodice");
         await replacePaymentParticipants(familyId, payment.id, personIds);
       }
+      const { data, error } = await supabase
+        .from("payments")
+        .update({
+          ...columns,
+          // Re-picking the due date re-anchors the series: editing a bill onto the
+          // 31st has to move the anchor too, otherwise the next advance would snap
+          // back to the old day.
+          ...(newDueDate != null ? { due_anchor_day: dayOfMonth(newDueDate) } : null),
+        })
+        .eq("id", payment.id)
+        .select()
+        .single();
+      if (error) throw new Error(error.message);
       return data as Payment;
     },
     onSuccess: () => {

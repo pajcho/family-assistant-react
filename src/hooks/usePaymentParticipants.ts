@@ -52,28 +52,33 @@ export function usePaymentParticipants(): UsePaymentParticipantsResult {
 }
 
 /**
- * Replace the full set of assignees for one payment: delete existing rows,
- * then insert the new ones in a single round-trip. Empty `personIds` clears
+ * Replace the full set of assignees for one payment. Empty `personIds` clears
  * the assignment. Not a hook - called from the payment mutations.
+ *
+ * The new ones go in before the others are removed: when it stops in between,
+ * the payment has someone extra, instead of nobody.
  */
 export async function replacePaymentParticipants(
   familyId: string,
   paymentId: string,
   personIds: ReadonlyArray<string>,
 ): Promise<void> {
+  if (personIds.length > 0) {
+    const rows = personIds.map((personId) => ({
+      payment_id: paymentId,
+      family_id: familyId,
+      person_id: personId,
+    }));
+    const { error: insertError } = await supabase
+      .from("payment_participants")
+      .upsert(rows, { onConflict: "payment_id,person_id", ignoreDuplicates: true });
+    if (insertError) throw new Error(insertError.message);
+  }
+
   const { error: deleteError } = await supabase
     .from("payment_participants")
     .delete()
-    .eq("payment_id", paymentId);
+    .eq("payment_id", paymentId)
+    .not("person_id", "in", `(${personIds.join(",")})`);
   if (deleteError) throw new Error(deleteError.message);
-
-  if (personIds.length === 0) return;
-
-  const rows = personIds.map((personId) => ({
-    payment_id: paymentId,
-    family_id: familyId,
-    person_id: personId,
-  }));
-  const { error: insertError } = await supabase.from("payment_participants").insert(rows);
-  if (insertError) throw new Error(insertError.message);
 }
