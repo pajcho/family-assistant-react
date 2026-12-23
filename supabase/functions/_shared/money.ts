@@ -5,8 +5,8 @@
 // and src/utils/budget.ts (`computeMonthlyCycle`), plus the expense form's
 // currency conversion (`convertToRsd`, src/utils/currency.ts). `mcp` answers
 // an AI app's `get_agenda`, `list_payments` and `get_budget_month` with them,
-// and those numbers have to match the Budget page and the agenda for the same
-// month.
+// and pays a bill by them (`mark_payment_paid`). Those numbers and dates have
+// to match the Budget page and the agenda for the same month.
 // The two copies cannot import each other (different runtimes, no bundler on
 // the edge), so `money.parity.test.ts` compares their output over a generated
 // corpus.
@@ -48,6 +48,28 @@ export function paymentOverridesByKey(rows: PaymentOverrideRow[]): Map<string, P
   return new Map(rows.map((o) => [paymentOverrideKey(o.payment_id, o.occurrence_date), o]));
 }
 
+/** How many occurrences a series still has, the live one included. */
+function occurrencesLeft(payment: PaymentSeries): number {
+  if (payment.recurrence_period !== "limited") return Number.POSITIVE_INFINITY;
+  return Math.max(1, payment.remaining_occurrences ?? 1);
+}
+
+/** One step of the series' cadence from `date`, or null for a one-time payment. */
+function stepOccurrence(payment: PaymentSeries, date: string): string | null {
+  const interval = Math.max(1, payment.recurrence_interval ?? 1);
+  const anchorDay = payment.due_anchor_day ?? dayOfMonth(payment.due_date);
+  switch (payment.recurrence_period) {
+    case "weekly":
+      return addWeeks(date, interval);
+    case "monthly":
+      return addMonthAnchored(date, anchorDay, interval);
+    case "limited":
+      return addMonthAnchored(date, anchorDay); // monthly cadence; interval ignored
+    default:
+      return null;
+  }
+}
+
 /**
  * Every occurrence date of a series from its live `due_date` up to and
  * including `to`, oldest first, with no overrides applied: weekly +N weeks,
@@ -55,30 +77,25 @@ export function paymentOverridesByKey(rows: PaymentOverrideRow[]): Map<string, P
  * one-time a single date. Mirrors `walkOccurrenceDates` in src/utils/payment.ts.
  */
 function walkOccurrenceDates(payment: PaymentSeries, to: string): string[] {
-  const period = payment.recurrence_period;
-  const interval = Math.max(1, payment.recurrence_interval ?? 1);
-  const anchorDay = payment.due_anchor_day ?? dayOfMonth(payment.due_date);
-
-  const step = (date: string): string | null => {
-    if (period === "weekly") return addWeeks(date, interval);
-    if (period === "monthly") return addMonthAnchored(date, anchorDay, interval);
-    if (period === "limited") return addMonthAnchored(date, anchorDay); // monthly cadence; interval ignored
-    return null; // one-time / null
-  };
-
-  let remaining =
-    period === "limited"
-      ? Math.max(1, payment.remaining_occurrences ?? 1)
-      : Number.POSITIVE_INFINITY;
-
+  let remaining = occurrencesLeft(payment);
   const dates: string[] = [];
   let cur: string | null = payment.due_date;
   while (cur !== null && cur <= to && remaining > 0) {
     dates.push(cur);
     remaining -= 1;
-    cur = step(cur);
+    cur = stepOccurrence(payment, cur);
   }
   return dates;
+}
+
+/**
+ * Where a payment's `due_date` goes once its live occurrence is paid, or null
+ * when nothing is left and the payment closes. Mirrors the update in
+ * `useMarkPaymentPaid` (src/hooks/usePayments.ts), and is by construction the
+ * next date `expandPaymentOccurrences` already shows.
+ */
+export function nextDueDateAfterPaying(payment: PaymentSeries): string | null {
+  return occurrencesLeft(payment) > 1 ? stepOccurrence(payment, payment.due_date) : null;
 }
 
 /**
