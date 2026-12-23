@@ -43,11 +43,11 @@ vi.mock("@/lib/supabase", () => ({
         maybeSingle: newest,
       };
 
-      // A table that is missing here cannot be read.
+      // `null` stands for a table that cannot be read.
       const count = async (column: string, value: unknown) =>
-        db.tables[table]
-          ? { count: rows().filter((row) => row[column] === value).length, error: null }
-          : { count: null, error: { message: "Nema veze" } };
+        db.tables[table] === null
+          ? { count: null, error: { message: "Nema veze" } }
+          : { count: rows().filter((row) => row[column] === value).length, error: null };
 
       // Runs in the next microtask, once every `.eq()` of the chain is in.
       const write = (next: () => Row[] | { code: string }) => {
@@ -435,7 +435,7 @@ describe("adding a bill", () => {
 
   it.each([
     ["was paid", [{ payment_id: "new" }], "u međuvremenu plaćeno"],
-    ["may have been paid", undefined, "Nema veze"],
+    ["may have been paid", null, "Nema veze"],
   ])("does not set back a bill that %s since the first try", async (_label, history, message) => {
     const { add } = setup(ONE_TIME);
     db.onWrite = (write) => (write === 2 ? "fails" : undefined);
