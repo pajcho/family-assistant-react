@@ -46,7 +46,11 @@ import {
   assertReminderAhead,
   eventReminder,
   firstRepeat,
+  firstRepeatReminder,
+  hasReminder,
+  newSeries,
   NO_REMINDER,
+  noReminderLeft,
   type ReminderColumns,
   type ReminderMoment,
   reminderAudience,
@@ -69,6 +73,7 @@ import {
   srDate,
   srDay,
   srList,
+  srOnDate,
   WEEKDAYS_PLURAL,
 } from "./serbian.ts";
 
@@ -197,6 +202,7 @@ export function prepareAddEvent(
     { ...NO_REMINDER, remind_minutes_before: minutes },
     { date, time: start },
     now,
+    endDate !== null,
   );
   assertReminderAhead(reminder, name);
   return {
@@ -233,9 +239,11 @@ export function addEventResult(input: {
         ? ` Učesnici: ${names}.`
         : ` Učesnici (${names}) nisu sačuvani: dodaj ih u aplikaciji.`;
   const past = eventLastDay(event) < today ? " Pažnja: datum je u prošlosti." : "";
-  const remind = reminder ? ` Ima ${reminder.text}.${reminderAudience([{ personal: false }])}` : "";
+  const remind = reminder
+    ? ` Ima podsetnik ${reminder.when}.${reminderAudience([{ personal: false }])}`
+    : "";
   return {
-    done: `Dodat događaj „${event.name}", ${eventWhen(event, today)}.${who}${remind}${past}${PUSHED}`,
+    done: `${sentence(`Dodat događaj „${event.name}", ${eventWhen(event, today)}`)}${who}${remind}${past}${PUSHED}`,
     fix_in_app: appLinks(input.appUrl).day(event.date),
     event_id: input.eventId,
   };
@@ -282,7 +290,8 @@ export interface PlannedTask {
   assignees: Named[];
   /** The date it is first due: a repeat need not start on its `due_date`. */
   firstDue: string | null;
-  reminder: ReminderMoment | null;
+  /** How `done` says the reminder, null with none. */
+  reminder: string | null;
 }
 
 /** The list add_tasks names, among the lists the member can see. */
@@ -325,6 +334,12 @@ export function prepareAddTasks(input: {
     let scope: TaskScope;
     if (list) {
       scope = list.scope === "family" ? "family" : "personal";
+      const other = assignees.find((a) => a.id !== callerId);
+      if (scope === "personal" && other) {
+        throw new ToolError(
+          `Only you see the list "${list.name}", so ${field} cannot be given to ${other.name}. Use a list the family sees, or no list.`,
+        );
+      }
     } else {
       // The app's add outside a list (`privateDraftDefaults`): private to the
       // author and assigned to them, unless someone else is assigned.
@@ -342,11 +357,18 @@ export function prepareAddTasks(input: {
     }
     const firstDue = dueDate && repeats ? firstRepeat(dueDate, repeat, field) : dueDate;
     const remind = taskReminder(item, { date: dueDate, time: dueTime }, `${field}.`);
-    const reminder = firstDue
-      ? reminderMoment(remind, { date: firstDue, time: dueTime }, now)
-      : null;
-    // A repeating task reminds every time, so a passed first one is only said.
-    if (!repeats) assertReminderAhead(reminder, name);
+    let reminder: string | null = null;
+    if (dueDate && repeats && hasReminder(remind)) {
+      const series = newSeries(dueDate, repeat);
+      const first = firstRepeatReminder(series, dueTime, remind, new Map(), now);
+      if (!first) throw noReminderLeft(remind, name);
+      const late = first.on === firstDue ? "" : `, prvi ${first.when}`;
+      reminder = `${repeatReminderText(remind)}${late}`;
+    } else if (dueDate) {
+      const moment = reminderMoment(remind, { date: dueDate, time: dueTime }, now);
+      assertReminderAhead(moment, name);
+      reminder = moment && `podsetnik ${moment.when}`;
+    }
 
     return {
       scope,
@@ -373,14 +395,10 @@ export function prepareAddTasks(input: {
 function plannedWhen(task: PlannedTask, today: string): string {
   const { row, firstDue, reminder } = task;
   if (!row.due_date || !firstDue) return "";
-  const day = `${srDate(firstDue, today)}${row.due_time ? ` u ${row.due_time}` : ""}`;
-  if (row.recurrence_period === null) {
-    return ` (rok: ${day}${reminder ? `, ${reminder.text}` : ""})`;
-  }
-  const remind = reminder
-    ? `, ${repeatReminderText(row)}${reminder.past ? ", tek od sledećeg puta" : ""}`
-    : "";
-  return ` (${srRepeat(row, row.due_date)}, prvi put ${day}${remind})`;
+  const rest = `${row.due_time ? ` u ${row.due_time}` : ""}${reminder ? `, ${reminder}` : ""}`;
+  return row.recurrence_period === null
+    ? ` (rok: ${srDate(firstDue, today)}${rest})`
+    : ` (${srRepeat(row, row.due_date)}, prvi put ${srOnDate(firstDue, today)}${rest})`;
 }
 
 export function addTasksResult(input: {
@@ -440,9 +458,16 @@ export function addTasksResult(input: {
   const remind = reminderAudience(
     tasks.filter((t) => t.reminder).map((t) => ({ personal: t.scope === "personal" })),
   );
+  const late = tasks.filter((t) => t.firstDue && t.firstDue < today).map((t) => t.row.name);
+  const past =
+    late.length === 0
+      ? ""
+      : tasks.length === 1
+        ? " Pažnja: datum je u prošlosti."
+        : ` ${sentence(`Pažnja, datum je u prošlosti za: ${late.join(", ")}`)}`;
 
   return {
-    done: `${sentence(`Dodato ${where}: ${tasks.map(describe).join("; ")}`)}${privacy}${unsaved}${remind}${push}`,
+    done: `${sentence(`Dodato ${where}: ${tasks.map(describe).join("; ")}`)}${privacy}${unsaved}${remind}${past}${push}`,
     fix_in_app: list ? links.list(list.id) : links.inbox,
     tasks: tasks.map((task, i) => ({
       task_id: input.taskIds[i],
@@ -575,7 +600,7 @@ export function addExpenseResult(input: {
   const who = planned.person ? `, ${planned.person.name}` : "";
   const note = planned.note ? `, „${planned.note}"` : "";
   return {
-    done: `Dodat trošak ${srMoney(columns)}, kategorija ${planned.category.name}, ${srDate(planned.spentOn, today)}${who}${note}. Ispravka može i ovde, a briše se u aplikaciji.`,
+    done: `${sentence(`Dodat trošak ${srMoney(columns)}, kategorija ${planned.category.name}, ${srDate(planned.spentOn, today)}${who}${note}`)} Može da se ispravi i ovde, a briše se u aplikaciji.`,
     fix_in_app: appLinks(input.appUrl).expenses,
     expense_id: input.expenseId,
   };
@@ -656,7 +681,7 @@ export function moveEventResult(input: {
 }) {
   const { before, move, today } = input;
   return {
-    done: `Pomeren događaj „${before.name}": bilo je ${eventWhen(before, today)}, sada je ${eventWhen(move, today)}.${because(move.reschedule_reason)}`,
+    done: `${sentence(`Pomeren događaj „${before.name}": bilo je ${eventWhen(before, today)}, sada je ${eventWhen(move, today)}`)}${because(move.reschedule_reason)}`,
     fix_in_app: appLinks(input.appUrl).day(move.date),
     event_id: before.id,
   };
@@ -676,7 +701,7 @@ export function cancelEventResult(input: {
 }) {
   const { event, today } = input;
   return {
-    done: `Otkazan događaj „${event.name}", ${eventWhen(event, today)}. Ostaje u kalendaru kao otkazan i može da se vrati.${because(input.reason)}`,
+    done: `${sentence(`Otkazan događaj „${event.name}", ${eventWhen(event, today)}`)} Ostaje u kalendaru kao otkazan i može da se vrati.${because(input.reason)}`,
     // Not the day: the Kalendar leaves a cancelled event out, the events list
     // shows it struck through, and its sheet has "Vrati događaj".
     fix_in_app: appLinks(input.appUrl).events,
@@ -693,7 +718,7 @@ export function planRestoreEvent(event: StoredEvent) {
 export function restoreEventResult(input: { event: StoredEvent; today: string; appUrl: string }) {
   const { event, today } = input;
   return {
-    done: `Vraćen događaj „${event.name}", ${eventWhen(event, today)}. Više nije otkazan.`,
+    done: `${sentence(`Vraćen događaj „${event.name}", ${eventWhen(event, today)}`)} Više nije otkazan.`,
     fix_in_app: appLinks(input.appUrl).day(event.date),
     event_id: event.id,
   };
@@ -828,7 +853,7 @@ function terminBlocker(setup: TerminSetup, date: string): string {
         : from
           ? `od ${srDay(from)}`
           : `do ${srDay(to as string)}`;
-    return `${activity.name} tada nije u sezoni (${season}).`;
+    return sentence(`${activity.name} tada nije u sezoni (${season})`);
   }
 
   const rule = sameDay[0];

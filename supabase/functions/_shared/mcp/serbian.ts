@@ -11,6 +11,12 @@ import { hhmm } from "./dates.ts";
 /** Monday first, as `done` names a day. */
 const WEEKDAYS = ["ponedeljak", "utorak", "sreda", "četvrtak", "petak", "subota", "nedelja"];
 
+/** "u sredu": the day something happens on, in the accusative. */
+const WEEKDAYS_ON = ["ponedeljak", "utorak", "sredu", "četvrtak", "petak", "subotu", "nedelju"];
+
+/** "od petka do nedelje": the edges of a span, in the genitive. */
+const WEEKDAYS_SPAN = ["ponedeljka", "utorka", "srede", "četvrtka", "petka", "subote", "nedelje"];
+
 /** "On Mondays": how a weekly schedule is said. */
 export const WEEKDAYS_PLURAL = [
   "ponedeljkom",
@@ -39,19 +45,28 @@ const MONTHS = [
 ];
 
 /**
- * Said when a write pushes to every other member: a new event, or a family
- * task with a due date and no assignee.
+ * Said when a write pushes to every other member: a new event, a new family
+ * list, or a family task with a due date and no assignee.
  */
 export const PUSHED = " Ostali članovi dobijaju obaveštenje.";
+
+function dateText(weekdays: string[], date: string, today?: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  const otherYear = today !== undefined && today.slice(0, 4) !== date.slice(0, 4);
+  return `${weekdays[mondayFirstDowFor(date)]} ${day}. ${MONTHS[month - 1]}${otherYear ? ` ${year}.` : ""}`;
+}
 
 /**
  * "utorak 22. decembra". With `today`, the year is added when it is not
  * today's year: "utorak 5. januara 2027.".
  */
 export function srDate(date: string, today?: string): string {
-  const [year, month, day] = date.split("-").map(Number);
-  const otherYear = today !== undefined && today.slice(0, 4) !== date.slice(0, 4);
-  return `${WEEKDAYS[mondayFirstDowFor(date)]} ${day}. ${MONTHS[month - 1]}${otherYear ? ` ${year}.` : ""}`;
+  return dateText(WEEKDAYS, date, today);
+}
+
+/** "u sredu 23. decembra": the day something happens on. */
+export function srOnDate(date: string, today?: string): string {
+  return `u ${dateText(WEEKDAYS_ON, date, today)}`;
 }
 
 /** "1. septembra 2026.": a season's or a repeat's bound, always with its year. */
@@ -83,7 +98,8 @@ export interface EventTimes {
 
 /**
  * "nedelja 20. decembra, 14:00-17:00", or for an event over several days
- * "od petka..." with its times on the edges of the span, as the app shows it.
+ * "od petka 25. decembra u 18:00 do nedelje 27. decembra", with its times on
+ * the edges of the span, as the app shows it.
  */
 export function eventWhen(event: EventTimes, today: string): string {
   const last = eventLastDay(event);
@@ -92,7 +108,9 @@ export function eventWhen(event: EventTimes, today: string): string {
   }
   const s = hhmm(event.start_time);
   const e = hhmm(event.end_time);
-  return `od ${srDate(event.date, today)}${s ? ` u ${s}` : ""} do ${srDate(last, today)}${e ? ` u ${e}` : ""}`;
+  const edge = (date: string, time: string | null) =>
+    `${dateText(WEEKDAYS_SPAN, date, today)}${time ? ` u ${time}` : ""}`;
+  return `od ${edge(event.date, s)} do ${edge(last, e)}`;
 }
 
 /** " Razlog: <reason>.", the member's own closing punctuation dropped, or nothing. */
@@ -101,9 +119,16 @@ export function because(reason: string | null | undefined): string {
   return text ? ` Razlog: ${text}.` : "";
 }
 
-/** Ends a sentence. A date with its year brings its own period: "5. januara 2027.". */
+/** A year with another mark right after its period: "5. januara 2027., od 10:00". */
+const YEAR_BEFORE_MARK = new RegExp(`((?:${MONTHS.join("|")}) \\d{4})\\.(?=[,;:)])`, "g");
+
+/**
+ * Ends a sentence. A date with its year brings its own period: it ends the
+ * sentence ("5. januara 2027.") and goes before another mark ("2027, od 10:00").
+ */
 export function sentence(text: string): string {
-  return text.endsWith(".") ? text : `${text}.`;
+  const tidy = text.replace(YEAR_BEFORE_MARK, "$1");
+  return tidy.endsWith(".") ? tidy : `${tidy}.`;
 }
 
 /** An amount as `done` says it: "3200", "5858,76". No grouping, as in the plan's examples. */

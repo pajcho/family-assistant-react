@@ -11,12 +11,15 @@ import {
 } from "@/components/tasks/taskDraft";
 import { EVENT_REMINDER_OPTIONS } from "@/components/ui/reminder-select";
 import { eventLocalFireTime } from "../../send-due-pushes/plan.ts";
+import type { TaskOccurrenceRecord } from "../expandTask.ts";
 import type { Today } from "./dates.ts";
 import {
   assertReminderAhead,
   EVENT_REMIND_MINUTES,
   eventReminder,
   firstRepeat,
+  firstRepeatReminder,
+  newSeries,
   NO_REMINDER,
   NO_REPEAT,
   REPEAT_EVERY,
@@ -103,11 +106,17 @@ describe("reminders", () => {
   });
 
   it("say when they go out, and refuse a minute that has passed", () => {
-    const at = (date: string, time: string, minutes: number) =>
-      reminderMoment({ ...NO_REMINDER, remind_minutes_before: minutes }, { date, time }, NOW);
-    expect(at("2026-12-21", "17:00", 15)).toEqual({ text: "podsetnik u 16:45", past: false });
+    const at = (date: string, time: string, minutes: number, nameDay = false) =>
+      reminderMoment(
+        { ...NO_REMINDER, remind_minutes_before: minutes },
+        { date, time },
+        NOW,
+        nameDay,
+      );
+    expect(at("2026-12-21", "17:00", 15)).toEqual({ when: "u 16:45", past: false });
+    expect(at("2026-12-23", "17:00", 15, true)?.when).toBe("u sredu 23. decembra u 16:45");
     expect(at("2026-12-21", "00:15", 30)).toEqual({
-      text: "podsetnik nedelja 20. decembra u 23:45",
+      when: "u nedelju 20. decembra u 23:45",
       past: false,
     });
     // The current minute's run has already started.
@@ -117,7 +126,7 @@ describe("reminders", () => {
     const morning = (date: string, days: number) =>
       reminderMoment({ ...NO_REMINDER, remind_days_before: days }, { date, time: null }, NOW);
     expect(morning("2026-12-21", 0)).toEqual({
-      text: "podsetnik ponedeljak 21. decembra ujutru (obično u 08:00)",
+      when: "u ponedeljak 21. decembra ujutru (obično u 08:00)",
       past: false,
     });
     expect(morning("2026-12-21", 1)?.past).toBe(true);
@@ -126,6 +135,60 @@ describe("reminders", () => {
       '„Zvati majstora": podsetnik u 09:45 ne bi stigao, jer je to vreme već prošlo. Ništa nije promenjeno.',
     );
     expect(() => assertReminderAhead(null, "x")).not.toThrow();
+  });
+
+  it("on a repeating task start with the first repeat that is far enough away", () => {
+    const first = (
+      repeat: RepeatArgs,
+      due: string,
+      args: Parameters<typeof taskReminder>[0],
+      rows: TaskOccurrenceRecord[] = [],
+    ) => {
+      const time = args.remind_minutes_before === undefined ? null : "17:00";
+      return firstRepeatReminder(
+        newSeries(due, taskRepeatColumns(repeat, due)),
+        time,
+        taskReminder(args, { date: due, time }),
+        Map.groupBy(rows, (row) => `new|${row.occurrence_date}`),
+        NOW,
+      );
+    };
+    const row = (occurrence_date: string, over: Partial<TaskOccurrenceRecord>) => ({
+      task_id: "new",
+      occurrence_date,
+      person_id: null,
+      status: "done" as const,
+      moved_to_date: null,
+      ...over,
+    });
+    const weekly: RepeatArgs = { unit: "week" };
+    // Two weeks' notice: the repeats on 21 and 28 December are too close.
+    expect(first(weekly, "2026-12-21", { remind_days_before: 14 })).toEqual({
+      on: "2027-01-04",
+      when: "u ponedeljak 21. decembra ujutru (obično u 08:00)",
+      past: false,
+    });
+    // A finished and a skipped repeat have no reminder, and a moved one goes with its day.
+    expect(
+      first(weekly, "2026-12-21", { remind_minutes_before: 60 }, [
+        row("2026-12-21", {}),
+        row("2026-12-28", { status: "skipped" }),
+        row("2027-01-04", { status: "moved", moved_to_date: "2027-01-06" }),
+      ]),
+    ).toMatchObject({ on: "2027-01-06", when: "u sredu 6. januara 2027. u 16:00" });
+    // The first repeat can be moved to before the series starts.
+    expect(
+      first(weekly, "2026-12-28", { remind_minutes_before: 60 }, [
+        row("2026-12-28", { status: "moved", moved_to_date: "2026-12-26" }),
+      ]),
+    ).toMatchObject({ on: "2026-12-26", when: "u subotu 26. decembra u 16:00" });
+    // Twice a year, two weeks ahead, just missed: the widest wait the form can make.
+    expect(
+      first({ unit: "month", every: 6 }, "2027-01-02", { remind_days_before: 14 }),
+    ).toMatchObject({ on: "2027-07-02" });
+    expect(
+      first({ unit: "day", until: "2026-12-22" }, "2026-12-20", { remind_days_before: 3 }),
+    ).toBeNull();
   });
 
   it("say who gets them, without promising that a push arrives", () => {

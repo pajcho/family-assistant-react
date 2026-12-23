@@ -15,12 +15,13 @@
 import { addDays, mondayFirstDowFor } from "../agenda.ts";
 import {
   expandTaskOccurrences,
+  type TaskOccurrenceRecord,
   type TaskRecurrencePeriod,
   type TaskSeries,
 } from "../expandTask.ts";
 import { assertDate, minutesOf, timeOf, type Today } from "./dates.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
-import { srDate, srDay, srList, WEEKDAYS_PLURAL } from "./serbian.ts";
+import { srDay, srList, srOnDate, WEEKDAYS_PLURAL } from "./serbian.ts";
 
 // ──── Reminders ────
 
@@ -43,6 +44,10 @@ export const NO_REMINDER: ReminderColumns = {
   remind_minutes_before: null,
   remind_days_before: null,
 };
+
+export function hasReminder(reminder: ReminderColumns): boolean {
+  return reminder.remind_minutes_before !== null || reminder.remind_days_before !== null;
+}
 
 /** Throws unless `value` is one of the app's choices; the AI app asks with them. */
 function assertChoice(value: number, choices: readonly number[], field: string, unit: string) {
@@ -117,10 +122,10 @@ function isPast(at: { date: string; time: string }, now: Today): boolean {
   return at.date < now.date || (at.date === now.date && at.time <= now.time);
 }
 
-/** One reminder of something due on `date`: when it goes out, and how `done` says it. */
+/** One reminder of something due on `date`: when it goes out, as `done` says it. */
 export interface ReminderMoment {
-  /** "podsetnik u 16:45" */
-  text: string;
+  /** "u 16:45", or with its day: "u utorak 22. decembra u 23:45". */
+  when: string;
   past: boolean;
 }
 
@@ -128,16 +133,18 @@ export function reminderMoment(
   reminder: ReminderColumns,
   due: { date: string; time: string | null },
   now: Today,
+  /** Set where the sentence does not already say the due date. */
+  nameDay = false,
 ): ReminderMoment | null {
   if (reminder.remind_minutes_before !== null && due.time) {
     const at = reminderMinute(due.date, due.time, reminder.remind_minutes_before);
-    const day = at.date === due.date ? "" : ` ${srDate(at.date, now.date)}`;
-    return { text: `podsetnik${day} u ${at.time}`, past: isPast(at, now) };
+    const day = nameDay || at.date !== due.date ? `${srOnDate(at.date, now.date)} ` : "";
+    return { when: `${day}u ${at.time}`, past: isPast(at, now) };
   }
   if (reminder.remind_days_before !== null && !due.time) {
     const date = addDays(due.date, -reminder.remind_days_before);
     return {
-      text: `podsetnik ${srDate(date, now.date)} ujutru (obično u ${USUAL_MORNING})`,
+      when: `${srOnDate(date, now.date)} ujutru (obično u ${USUAL_MORNING})`,
       past: isPast({ date, time: USUAL_MORNING }, now),
     };
   }
@@ -147,8 +154,50 @@ export function reminderMoment(
 /** Refuses a reminder whose minute has passed: it would never arrive. `what` is the title. */
 export function assertReminderAhead(moment: ReminderMoment | null, what: string): void {
   if (moment?.past) {
-    throw new MemberRefusal(`„${what}": ${moment.text} ne bi stigao, jer je to vreme već prošlo.`);
+    throw new MemberRefusal(
+      `„${what}": podsetnik ${moment.when} ne bi stigao, jer je to vreme već prošlo.`,
+    );
   }
+}
+
+/** Past the widest gap between two repeats (6 months) and the earliest notice (14 days). */
+const FIRST_REMINDER_HORIZON_DAYS = 400;
+
+/**
+ * The first reminder of a repeating task that will still go out, and the day
+ * of the repeat it is for. A finished or a skipped repeat has none, as in
+ * send-due-pushes. Null when none is left.
+ */
+export function firstRepeatReminder(
+  series: TaskSeries,
+  time: string | null,
+  reminder: ReminderColumns,
+  occurrencesByKey: Map<string, TaskOccurrenceRecord[]>,
+  now: Today,
+): (ReminderMoment & { on: string }) | null {
+  const start = series.due_date && series.due_date > now.date ? series.due_date : now.date;
+  // From today, not from the start: the first repeat may be moved to before it.
+  const ahead = expandTaskOccurrences(
+    series,
+    now.date,
+    addDays(start, FIRST_REMINDER_HORIZON_DAYS),
+    occurrencesByKey,
+  )
+    .filter((instance) => !instance.isDone && !instance.isSkipped)
+    .map((instance) => instance.effectiveDate)
+    .sort();
+  for (const on of ahead) {
+    const moment = reminderMoment(reminder, { date: on, time }, now, true);
+    if (moment && !moment.past) return { ...moment, on };
+  }
+  return null;
+}
+
+/** The refusal of a reminder that no repeat is far enough away for. */
+export function noReminderLeft(reminder: ReminderColumns, what: string): MemberRefusal {
+  return new MemberRefusal(
+    `„${what}": ${repeatReminderText(reminder)} ne bi stigao, jer je njegovo vreme prošlo za sva ponavljanja.`,
+  );
 }
 
 /** How a reminder on every repeat is said: "podsetnik 15 minuta ranije". */
@@ -262,6 +311,17 @@ export function taskRepeatColumns(
   };
 }
 
+/** A new repeating task, as the expander reads it. */
+export function newSeries(dueDate: string, columns: RepeatColumns): TaskSeries {
+  return {
+    id: "new",
+    due_date: dueDate,
+    ...columns,
+    completion_mode: "shared",
+    is_completed: false,
+  };
+}
+
 /** A weekly repeat starts within four weeks of its first date's week; the others start on it. */
 const FIRST_REPEAT_HORIZON_DAYS = 40;
 
@@ -270,15 +330,8 @@ const FIRST_REPEAT_HORIZON_DAYS = 40;
  * `due_date`: from Tuesday 22 December, "every Monday" starts on the 28th.
  */
 export function firstRepeat(dueDate: string, columns: RepeatColumns, field: string): string {
-  const series: TaskSeries = {
-    id: "new",
-    due_date: dueDate,
-    ...columns,
-    completion_mode: "shared",
-    is_completed: false,
-  };
   const horizon = addDays(dueDate, FIRST_REPEAT_HORIZON_DAYS);
-  const first = expandTaskOccurrences(series, dueDate, horizon, new Map())[0];
+  const first = expandTaskOccurrences(newSeries(dueDate, columns), dueDate, horizon, new Map())[0];
   if (!first) {
     throw new ToolError(
       `${field}: with this repeat.until there is no date left to repeat on. Check until and weekdays.`,

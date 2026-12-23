@@ -7,6 +7,7 @@
 // read as d. No match, or more than one: a `ToolError` that lists the choices,
 // so the AI app can retry or ask the member.
 
+import { transliterateToLatin } from "../receipt/transliterate.ts";
 import { ToolError } from "./results.ts";
 
 export interface Named {
@@ -14,9 +15,9 @@ export interface Named {
   name: string;
 }
 
-/** Lowercase, Serbian diacritics folded (đ becomes dj), punctuation gone. */
+/** Lowercase, Cyrillic read as Latin, diacritics folded (đ becomes dj), punctuation gone. */
 export function fold(text: string): string {
-  return text
+  return transliterateToLatin(text)
     .toLowerCase()
     .replace(/đ/g, "dj")
     .normalize("NFD")
@@ -39,11 +40,10 @@ export function resolveByName<T extends Named>(items: T[], value: string, what: 
   const byId = items.find((item) => item.id === wanted);
   if (byId) return byId;
 
-  const stages: ((item: T) => boolean)[] = [
-    (item) => item.name === wanted,
-    (item) => fold(item.name) === fold(wanted),
-    (item) => foldLoose(item.name) === foldLoose(wanted),
-  ];
+  // A name of emoji alone folds to nothing, and nothing is not a match.
+  const same = (read: (text: string) => string) => (item: T) =>
+    read(wanted) !== "" && read(item.name) === read(wanted);
+  const stages = [(item: T) => item.name === wanted, same(fold), same(foldLoose)];
   for (const matches of stages) {
     const found = items.filter(matches);
     if (found.length === 1) return found[0];

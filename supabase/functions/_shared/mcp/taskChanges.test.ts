@@ -199,6 +199,15 @@ describe("complete_tasks", () => {
     expect(completeTasksResult({ ...saved, repeatsSaved: false }).done).toBe(
       "Završeno: Zvati majstora. Već je bilo završeno: Hleb; Izbaciti smeće (četvrtak 17. decembra). Nije sačuvano: Izbaciti smeće (utorak 22. decembra). Pokušaj ponovo samo to.",
     );
+    // Somebody else ticked the task between the read and the write.
+    const beaten = { ...saved, savedTaskIds: new Set<string>() };
+    expect(completeTasksResult({ ...beaten, repeatsSaved: true }).done).toBe(
+      "Završeno: Izbaciti smeće (utorak 22. decembra). Već je bilo završeno: Hleb; Izbaciti smeće (četvrtak 17. decembra); Zvati majstora.",
+    );
+    const one = plan([{ task_id: id(1) }], context());
+    expect(() => completeTasksResult({ ...beaten, plan: one, repeatsSaved: true })).toThrow(
+      "Već je završeno: Zvati majstora. Ništa nije promenjeno.",
+    );
   });
 
   it("ticks only the member's own copy when each person finishes the task", () => {
@@ -341,12 +350,13 @@ describe("change_task", () => {
     expect(said(timed, { remove: ["date"] })).toBe(
       'Izmenjen zadatak „Zvati majstora": više nema rok (bio je utorak 22. decembra u 17:00); podsetnik je skinut.',
     );
+    // Only the reminder changes, so its day has to be said.
     expect(said({ ...timed, scope: "personal" }, { remind_minutes_before: 0 })).toBe(
-      'Izmenjen zadatak „Zvati majstora": podsetnik u 17:00. Podsetnik važi samo za tebe, ako su ti obaveštenja uključena.',
+      'Izmenjen zadatak „Zvati majstora": podsetnik u utorak 22. decembra u 17:00. Podsetnik važi samo za tebe, ako su ti obaveštenja uključena.',
     );
     // An earlier reminder that the new date leaves behind does not block the change...
-    expect(said(timed, { new_date: "2026-12-20", new_time: "10:15" })).toContain(
-      "podsetnik u 09:45 neće stići, jer je to vreme već prošlo",
+    expect(said(timed, { new_date: "2026-12-20", new_time: "10:15" })).toBe(
+      'Izmenjen zadatak „Zvati majstora": rok je bio utorak 22. decembra u 17:00, sada je nedelja 20. decembra u 10:15; podsetnik u 09:45 neće stići, jer je to vreme već prošlo.',
     );
     // ...but a new one that could never arrive does.
     expect(() =>
@@ -354,6 +364,20 @@ describe("change_task", () => {
     ).toThrow("podsetnik u 09:45 ne bi stigao");
     expect(said({ due_date: null }, { new_date: "2026-12-24" })).toContain(
       "rok je četvrtak 24. decembra (pre nije imao rok)",
+    );
+    expect(said({}, { new_date: "2026-12-18" })).toContain("Pažnja: datum je u prošlosti.");
+  });
+
+  it("promises no reminder on a finished task, which has none", () => {
+    const finished = context({
+      task: task({ is_completed: true, due_time: "17:00:00", remind_minutes_before: 30 }),
+    });
+    const change = planChangeTask(finished, { new_time: "18:00" }, NOW);
+    expect(changeTaskResult({ task: finished.task, change, appUrl: APP }).done).toBe(
+      'Izmenjen zadatak „Zvati majstora": rok je bio utorak 22. decembra u 17:00, sada je utorak 22. decembra u 18:00. Zadatak je i dalje završen.',
+    );
+    expect(() => planChangeTask(finished, { remind_minutes_before: 60 }, NOW)).toThrow(
+      "je završen, pa podsetnik ne bi stigao. Prvo ga vrati",
     );
   });
 
@@ -363,8 +387,12 @@ describe("change_task", () => {
     expect(change.patch).toEqual({ due_time: "20:00", remind_minutes_before: 15 });
     expect(change.said).toEqual([
       "sva ponavljanja su bila u 19:00, sada su u 20:00",
-      "podsetnik 15 minuta ranije",
+      "podsetnik 15 minuta ranije, prvi u ponedeljak 21. decembra u 19:45",
     ]);
+    const ended = context({ task: trash({ due_time: "19:00", recurrence_until: "2026-12-18" }) });
+    expect(() => planChangeTask(ended, { remind_minutes_before: 15 }, NOW)).toThrow(
+      '„Izbaciti smeće": podsetnik 15 minuta ranije ne bi stigao, jer je njegovo vreme prošlo za sva ponavljanja.',
+    );
     expect(() => planChangeTask(ctx, { new_date: "2026-12-22" }, NOW)).toThrow(
       "To move one repeat, use move_task_repeat.",
     );
@@ -423,7 +451,7 @@ describe("move_task_repeat and skip_task_repeat", () => {
     expect(move("2026-12-23").from).toBe("2026-12-22");
     expect(() => move("2026-12-22")).toThrow("already on 2026-12-22");
     expect(() => move("2026-12-21")).toThrow(
-      "ponedeljak 21. decembra je redovan dan tog ponavljanja, a na njega se vraća samo u aplikaciji.",
+      "Redovan dan tog ponavljanja je ponedeljak 21. decembra, a na njega se vraća samo u aplikaciji.",
     );
   });
 

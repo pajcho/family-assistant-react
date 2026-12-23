@@ -272,9 +272,7 @@ async function completeTasks(
       ),
     );
   }
-  if (savedTaskIds.size === 0 && !(repeatsSaved && plan.occurrences.length > 0)) {
-    throw new DataError("no tick was saved");
-  }
+  if (savedTaskIds.size === 0 && !repeatsSaved) throw new DataError("no tick was saved");
   return completeTasksResult({ plan, savedTaskIds, repeatsSaved, appUrl });
 }
 

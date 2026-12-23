@@ -9,8 +9,8 @@
 // `useSkipOccurrence`.
 //
 // Two things stay in the app because they delete a row: unticking one repeat,
-// and bringing back a skipped or moved one. How a task repeats, who does it and
-// which list it is in stay there too.
+// and bringing back a skipped or moved one. How a task repeats and who does it
+// stay there too. No screen moves a task to another list, so no tool does.
 //
 // Pure: no Supabase client and no Deno globals, so vitest runs it as is.
 
@@ -29,7 +29,10 @@ import { appLinks, type ListRow, type TaskRow } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import {
   assertReminderAhead,
+  firstRepeatReminder,
+  hasReminder,
   NO_REMINDER,
+  noReminderLeft,
   type ReminderColumns,
   reminderAudience,
   reminderMoment,
@@ -181,7 +184,9 @@ function assertRepeats(task: StoredTask): void {
 function assertNotSkipped(ctx: TaskContext, repeat: Repeat, today: string): void {
   if (repeat.skipped) {
     throw new MemberRefusal(
-      `„${ctx.task.name}", ${srDate(repeat.date, today)}: to ponavljanje je preskočeno. Vraća se samo u aplikaciji.`,
+      sentence(
+        `„${ctx.task.name}", ${srDate(repeat.date, today)}: to ponavljanje je preskočeno. Vraća se samo u aplikaciji`,
+      ),
     );
   }
 }
@@ -203,7 +208,7 @@ function openRepeat(ctx: TaskContext, value: string | undefined, today: string):
   assertNotSkipped(ctx, repeat, today);
   if (wholeRepeatDone(ctx, repeat)) {
     throw new MemberRefusal(
-      `„${ctx.task.name}", ${srDate(repeat.on, today)}: to ponavljanje je već završeno.`,
+      sentence(`„${ctx.task.name}", ${srDate(repeat.on, today)}: to ponavljanje je već završeno`),
     );
   }
   return repeat;
@@ -355,15 +360,13 @@ export function planCompleteTasks(input: {
       ...stamp,
     });
   }
-  if (plan.taskIds.length === 0 && plan.occurrences.length === 0) {
-    throw new MemberRefusal(sentence(`Već je završeno: ${plan.already.join("; ")}`));
-  }
+  if (plan.taskIds.length === 0 && plan.occurrences.length === 0) throw allFinished(plan.already);
   return plan;
 }
 
 export function completeTasksResult(input: {
   plan: PlannedTicks;
-  /** The one-time tasks whose tick landed. */
+  /** The one-time tasks this call ticked. One it did not was ticked by somebody else meanwhile. */
   savedTaskIds: ReadonlySet<string>;
   /** False when the repeats' ticks, one statement, did not land. */
   repeatsSaved: boolean;
@@ -375,14 +378,11 @@ export function completeTasksResult(input: {
     ...plan.tasks.filter((_, i) => landed[i]),
     ...(repeatsSaved ? plan.repeats : []),
   ];
-  const unsaved = [
-    ...plan.tasks.filter((_, i) => !landed[i]),
-    ...(repeatsSaved ? [] : plan.repeats),
-  ];
+  const before = [...plan.already, ...plan.tasks.filter((_, i) => !landed[i])];
+  const unsaved = repeatsSaved ? [] : plan.repeats;
+  if (finished.length === 0 && unsaved.length === 0) throw allFinished(before);
   const already =
-    plan.already.length > 0
-      ? ` ${sentence(`Već je bilo završeno: ${plan.already.join("; ")}`)}`
-      : "";
+    before.length > 0 ? ` ${sentence(`Već je bilo završeno: ${before.join("; ")}`)}` : "";
   const failed =
     unsaved.length > 0
       ? ` ${sentence(`Nije sačuvano: ${unsaved.join("; ")}`)} Pokušaj ponovo samo to.`
@@ -391,6 +391,10 @@ export function completeTasksResult(input: {
     done: `${sentence(`Završeno: ${finished.join("; ")}`)}${already}${failed}`,
     fix_in_app: appLinks(input.appUrl).finishedTasks,
   };
+}
+
+function allFinished(names: string[]): MemberRefusal {
+  return new MemberRefusal(sentence(`Već je završeno: ${names.join("; ")}`));
 }
 
 /** What reopen_task writes: `useToggleTask`'s untick of a one-time task. */
@@ -410,7 +414,7 @@ export function reopenTaskResult(input: { task: StoredTask; today: string; appUr
   const { task } = input;
   const due = task.due_date ? ` (rok: ${dueText(task.due_date, task.due_time, input.today)})` : "";
   return {
-    done: `Vraćen zadatak „${task.name}"${due}. Više nije završen.`,
+    done: `${sentence(`Vraćen zadatak „${task.name}"${due}`)} Više nije završen.`,
     fix_in_app: listLink(task, input.appUrl),
     task_id: task.id,
   };
@@ -446,8 +450,8 @@ export interface PlannedTaskChange {
   patch: Partial<TaskPatch>;
   /** What changed, as `done` lists it. */
   said: string[];
-  /** Set when the task has a reminder after the change that the member should hear about. */
-  reminds: boolean;
+  /** The sentences after that list: who a reminder goes to, and what to watch out for. */
+  notes: string;
 }
 
 /**
@@ -535,25 +539,39 @@ export function planChangeTask(
     else said.push(is ? `rok je ${is} (pre nije imao rok)` : `više nema rok (bio je ${was})`);
   }
 
-  const hasReminder =
-    reminder.remind_minutes_before !== null || reminder.remind_days_before !== null;
-  const hadReminder = task.remind_minutes_before !== null || task.remind_days_before !== null;
-  // A kept reminder goes with the new date, so the member hears when it is now.
-  const touched = remindGiven || patch.due_date !== undefined || patch.due_time !== undefined;
-  if (hasReminder && touched) {
-    const moment = date && !repeats ? reminderMoment(reminder, { date, time }, now) : null;
-    if (remindGiven) assertReminderAhead(moment, name);
-    said.push(
-      repeats
-        ? repeatReminderText(reminder)
-        : moment?.past
-          ? `${moment.text} neće stići, jer je to vreme već prošlo`
-          : (moment?.text ?? ""),
-    );
-  } else if (hadReminder && !hasReminder) {
-    said.push("podsetnik je skinut");
+  const newDue = patch.due_date !== undefined || patch.due_time !== undefined;
+  const finished = !repeats && task.is_completed;
+  let audience = "";
+  if (!hasReminder(reminder)) {
+    if (hasReminder(task)) said.push("podsetnik je skinut");
+  } else if (finished) {
+    // A finished task has no reminder, so a kept one is not promised here.
+    if (remindGiven) {
+      throw new MemberRefusal(
+        `Zadatak „${task.name}" je završen, pa podsetnik ne bi stigao. Prvo ga vrati, pa onda dodaj podsetnik.`,
+      );
+    }
+  } else if (date && (remindGiven || newDue)) {
+    // A kept reminder goes with the new date or time, so the member hears when it is now.
+    let ahead: boolean;
+    if (repeats) {
+      const first = firstRepeatReminder(task, time, reminder, rowsByKey(ctx), now);
+      if (!first && remindGiven) throw noReminderLeft(reminder, name);
+      ahead = first !== null;
+      const text = repeatReminderText(reminder);
+      said.push(first ? `${text}, prvi ${first.when}` : `${text} više neće stići`);
+    } else {
+      const moment = reminderMoment(reminder, { date, time }, now, !newDue);
+      if (remindGiven) assertReminderAhead(moment, name);
+      ahead = moment?.past === false;
+      const late = ahead ? "" : " neće stići, jer je to vreme već prošlo";
+      said.push(`podsetnik ${moment?.when}${late}`);
+    }
+    if (ahead) audience = reminderAudience([{ personal: task.scope === "personal" }]);
   }
-  return { patch, said, reminds: hasReminder && touched };
+  const still = finished ? " Zadatak je i dalje završen." : "";
+  const past = patch.due_date && patch.due_date < now.date ? " Pažnja: datum je u prošlosti." : "";
+  return { patch, said, notes: `${audience}${still}${past}` };
 }
 
 export function changeTaskResult(input: {
@@ -562,11 +580,8 @@ export function changeTaskResult(input: {
   appUrl: string;
 }) {
   const { task, change } = input;
-  const audience = change.reminds
-    ? reminderAudience([{ personal: task.scope === "personal" }])
-    : "";
   return {
-    done: `${sentence(`Izmenjen zadatak „${task.name}": ${change.said.join("; ")}`)}${audience}`,
+    done: `${sentence(`Izmenjen zadatak „${task.name}": ${change.said.join("; ")}`)}${change.notes}`,
     fix_in_app: listLink(task, input.appUrl),
     task_id: task.id,
   };
@@ -622,7 +637,9 @@ export function planMoveRepeat(
   if (newDate === repeat.date) {
     // The app's "Vrati ponavljanje" deletes the row.
     throw new MemberRefusal(
-      `${srDate(newDate, today)} je redovan dan tog ponavljanja, a na njega se vraća samo u aplikaciji.`,
+      sentence(
+        `Redovan dan tog ponavljanja je ${srDate(newDate, today)}, a na njega se vraća samo u aplikaciji`,
+      ),
     );
   }
   return repeatOverride(ctx, repeat, { status: "moved", moved_to_date: newDate });

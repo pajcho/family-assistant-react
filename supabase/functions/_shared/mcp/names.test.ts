@@ -17,6 +17,13 @@ describe("fold", () => {
     expect(fold("Đurđa")).toBe("djurdja");
     expect(fold("  Hor, (petak)! ")).toBe("hor petak");
   });
+
+  it("reads Cyrillic as the same name in Latin", () => {
+    expect(fold("Љубица Ђурђа")).toBe(fold("Ljubica Đurđa"));
+    // Dropped instead, both of these would be "2".
+    expect(fold("Списак 2")).not.toBe(fold("Куповина 2"));
+    expect(resolveByName(members, "Лука", "member").id).toBe("m6");
+  });
 });
 
 describe("resolveByName", () => {
@@ -36,6 +43,12 @@ describe("resolveByName", () => {
       { id: "l2", name: "kupovina" },
     ];
     expect(resolveByName(lists, "kupovina", "list").id).toBe("l2");
+  });
+
+  it("does not take one name of emoji alone for another", () => {
+    const lists = [{ id: "l1", name: "🎁" }];
+    expect(resolveByName(lists, "🎁", "list").id).toBe("l1");
+    expect(() => resolveByName(lists, "🛒", "list")).toThrow('No list called "🛒". Lists: 🎁.');
   });
 
   it("lists the members when nothing matches", () => {

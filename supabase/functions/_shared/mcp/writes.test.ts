@@ -84,7 +84,48 @@ describe("Serbian dates", () => {
         { date: "2026-12-26", end_date: "2026-12-28", start_time: "10:00", end_time: null },
         TODAY,
       ),
-    ).toBe("od subota 26. decembra u 10:00 do ponedeljak 28. decembra");
+    ).toBe("od subote 26. decembra u 10:00 do ponedeljka 28. decembra");
+  });
+});
+
+describe("a date in another year, which ends with its own period", () => {
+  it("drops it before another mark", () => {
+    const event = prepareEvent({ title: "Ručak", date: "2027-01-03", start_time: "13:00" }, []);
+    expect(
+      addEventResult({
+        ...event,
+        eventId: "e1",
+        participantsSaved: true,
+        today: TODAY,
+        appUrl: APP,
+      }).done,
+    ).toContain('„Ručak", nedelja 3. januara 2027, od 13:00.');
+  });
+
+  it("gets no second one", () => {
+    const event: StoredEvent = {
+      id: "e1",
+      name: "Zimovanje",
+      date: "2026-12-30",
+      end_date: "2027-01-03",
+      start_time: null,
+      end_time: null,
+      canceled_at: null,
+    };
+    const when = "od srede 30. decembra do nedelje 3. januara 2027.";
+    const at = { today: TODAY, appUrl: APP };
+    expect(restoreEventResult({ event, ...at }).done).toBe(
+      `Vraćen događaj „Zimovanje", ${when} Više nije otkazan.`,
+    );
+    expect(cancelEventResult({ event, reason: null, ...at }).done).toContain(`${when} Ostaje`);
+    const planned = prepareEvent(
+      { title: "Zimovanje", date: "2026-12-30", end_date: "2027-01-03" },
+      [],
+    );
+    const added = { ...planned, eventId: "e1", participantsSaved: true, ...at };
+    expect(addEventResult(added).done).toBe(
+      `Dodat događaj „Zimovanje", ${when} Ostali članovi dobijaju obaveštenje.`,
+    );
   });
 });
 
@@ -416,7 +457,7 @@ describe("add_tasks", () => {
         appUrl: APP,
       }),
     ).toEqual({
-      done: "Dodato u Inbox: Zvati majstora (rok: nedelja 20. decembra u 17:00, podsetnik u 17:00) [Nikola]; Izbaciti smeće (svake nedelje, ponedeljkom, prvi put ponedeljak 28. decembra u 19:00, podsetnik 15 minuta ranije) [Luca, Bianca, svako svoje]. Zadaci dodeljeni samo tebi su privatni. Podsetnici za privatne zadatke važe samo za tebe, a za ostale za sve članove, ako su obaveštenja uključena. Obaveštenje dobijaju Luca i Bianca.",
+      done: "Dodato u Inbox: Zvati majstora (rok: nedelja 20. decembra u 17:00, podsetnik u 17:00) [Nikola]; Izbaciti smeće (svake nedelje, ponedeljkom, prvi put u ponedeljak 28. decembra u 19:00, podsetnik 15 minuta ranije) [Luca, Bianca, svako svoje]. Zadaci dodeljeni samo tebi su privatni. Podsetnici za privatne zadatke važe samo za tebe, a za ostale za sve članove, ako su obaveštenja uključena. Obaveštenje dobijaju Luca i Bianca.",
       fix_in_app: `${APP}/tasks/inbox`,
       tasks: [
         { task_id: "t0", title: "Zvati majstora" },
@@ -425,7 +466,7 @@ describe("add_tasks", () => {
     });
   });
 
-  it("refuses a reminder that has passed, but only says it for a task that repeats", () => {
+  it("refuses a reminder that has passed, unless a later repeat still has one", () => {
     const base = { list: SHOPPING, callerId: NIKOLA.id, members: MEMBERS, maxSortOrder: 0 };
     const late = { title: "Lek", due_date: TODAY, due_time: "09:00", remind_minutes_before: 0 };
     expect(() => prepareTasks({ ...base, items: [late] })).toThrow(
@@ -441,11 +482,48 @@ describe("add_tasks", () => {
       appUrl: APP,
     });
     expect(done).toContain(
-      "Lek (svaki dan, prvi put nedelja 20. decembra u 09:00, podsetnik u to vreme, tek od sledećeg puta)",
+      "Lek (svaki dan, prvi put u nedelju 20. decembra u 09:00, podsetnik u to vreme, prvi u ponedeljak 21. decembra u 09:00)",
     );
+    expect(() =>
+      prepareTasks({ ...base, items: [{ ...late, repeat: { unit: "day", until: TODAY } }] }),
+    ).toThrow("ne bi stigao, jer je njegovo vreme prošlo za sva ponavljanja.");
     expect(() => prepareTasks({ ...base, items: [{ title: "Lek", each_does_own: true }] })).toThrow(
       "items[0].each_does_own needs a repeat and two or more assignees.",
     );
+  });
+
+  it("gives nobody else a task in a private list, as in the app", () => {
+    const mine: ListRow = { ...SHOPPING, name: "Moje", scope: "personal", owner_id: NIKOLA.id };
+    const add = (assignees: string[]) =>
+      prepareTasks({
+        items: [{ title: "Poklon", assignees }],
+        list: mine,
+        callerId: NIKOLA.id,
+        members: MEMBERS,
+        maxSortOrder: 0,
+      });
+    expect(add(["Nikola"])[0].assignees).toEqual([NIKOLA]);
+    expect(() => add(["Nikola", "Jelena"])).toThrow(
+      'Only you see the list "Moje", so items[0] cannot be given to Jelena.',
+    );
+  });
+
+  it("points out a due date that has passed", () => {
+    const base = { list: SHOPPING, callerId: NIKOLA.id };
+    const done = (items: TaskItemArgs[]) =>
+      tasksResult({
+        ...base,
+        tasks: prepareTasks({ ...base, items, members: MEMBERS, maxSortOrder: 0 }),
+        assigneesSaved: true,
+        today: TODAY,
+        appUrl: APP,
+      }).done;
+    const late = { title: "Struja", due_date: "2026-12-18" };
+    expect(done([late])).toContain(" Pažnja: datum je u prošlosti. ");
+    expect(done([late, { title: "Voda", due_date: TODAY }])).toContain(
+      " Pažnja, datum je u prošlosti za: Struja. ",
+    );
+    expect(done([{ title: "Voda", due_date: TODAY }])).not.toContain("Pažnja");
   });
 
   it("finds a list only among the lists the member can see", () => {
@@ -551,7 +629,7 @@ describe("add_expense", () => {
     expect(
       addExpenseResult({ planned, columns, expenseId: "e1", today: TODAY, appUrl: APP }),
     ).toEqual({
-      done: 'Dodat trošak 3200 RSD, kategorija Restorani i dostava, subota 19. decembra, „Pica". Ispravka može i ovde, a briše se u aplikaciji.',
+      done: 'Dodat trošak 3200 RSD, kategorija Restorani i dostava, subota 19. decembra, „Pica". Može da se ispravi i ovde, a briše se u aplikaciji.',
       fix_in_app: `${APP}/money?tab=expenses`,
       expense_id: "e1",
     });
@@ -575,7 +653,7 @@ describe("add_expense", () => {
     expect(
       addExpenseResult({ planned, columns, expenseId: "e1", today: TODAY, appUrl: APP }).done,
     ).toBe(
-      "Dodat trošak 50 EUR (5868,76 RSD po kursu 117,3751), kategorija Restorani i dostava, nedelja 20. decembra, Jelena. Ispravka može i ovde, a briše se u aplikaciji.",
+      "Dodat trošak 50 EUR (5868,76 RSD po kursu 117,3751), kategorija Restorani i dostava, nedelja 20. decembra, Jelena. Može da se ispravi i ovde, a briše se u aplikaciji.",
     );
   });
 
@@ -836,7 +914,7 @@ describe("finding a termin", () => {
         },
       ),
     ).toThrow(
-      "Hor tada nije u sezoni (od 10. januara 2027. do 15. juna 2027.). Sledeći termini: nedelja 10. januara 10:00-11:30",
+      "Hor tada nije u sezoni (od 10. januara 2027. do 15. juna 2027). Sledeći termini: nedelja 10. januara 10:00-11:30",
     );
     const biweekly = setup({
       activity: activity({ active_from: "2026-12-06" }),
