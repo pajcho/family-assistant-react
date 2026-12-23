@@ -329,7 +329,7 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
     setFormError(null);
     try {
       if (editingPayment) {
-        await updatePayment.mutateAsync({ id: editingPayment.id, payload });
+        await updatePayment.mutateAsync({ payment: editingPayment, payload });
       } else {
         await createPayment.mutateAsync(payload);
       }
@@ -369,7 +369,7 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
   };
 
   // Underlying series row for the selected occurrence (history / upcoming) -
-  // powers that dialog's edit / history / undo.
+  // powers that dialog's edit / history.
   const occurrencePaymentId = selectedOccurrence
     ? selectedOccurrence.type === "history"
       ? selectedOccurrence.payment_id

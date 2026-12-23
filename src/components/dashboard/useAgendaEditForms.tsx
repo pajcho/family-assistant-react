@@ -127,7 +127,7 @@ export function useAgendaEditForms(): AgendaEditForms {
     setPaymentError(null);
     try {
       if (editingPayment) {
-        await updatePayment.mutateAsync({ id: editingPayment.id, payload });
+        await updatePayment.mutateAsync({ payment: editingPayment, payload });
       } else {
         await createPayment.mutateAsync({
           ...payload,

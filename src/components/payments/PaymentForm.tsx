@@ -34,6 +34,7 @@ import type { Payment, RecurrencePeriod } from "@/types/database";
 import { useCurrencyOptions } from "@/hooks/useCurrencySettings";
 import { useExpenseCategories } from "@/hooks/useExpenseCategories";
 import { useFamilyMembers } from "@/hooks/useFamilyMembers";
+import type { AssigneeChanges } from "@/hooks/usePaymentParticipants";
 import { currencySymbol, parseDecimal } from "@/utils/currency";
 import { getDisplayName } from "@/utils/identity";
 import { cn } from "@/lib/cn";
@@ -67,8 +68,8 @@ export type PaymentFormPayload = {
   birthday_id: string | null;
   /** Optional budget category (inherited by each paid occurrence's auto-expense). */
   category_id: string | null;
-  /** Family members the payment is for. Empty = unassigned (shared bill). */
-  personIds: string[];
+  /** Changes to the family members the payment is for. */
+  assignees: AssigneeChanges;
 };
 
 export type PaymentFormState = {
@@ -89,6 +90,7 @@ export type PaymentFormState = {
   link: PaymentLinkValue | null;
   /** Optional budget category id, or null for "Bez kategorije". */
   category_id: string | null;
+  /** Family members the payment is for. Empty = unassigned (shared bill). */
   personIds: string[];
 };
 
@@ -185,6 +187,8 @@ export type PaymentFormProps = {
   /** Dialog-owned currency control (same reason). */
   ca: CurrencyAmountControl;
   payment?: Payment | null;
+  /** The payment's assignees as they were loaded, without the user's changes. */
+  savedPersonIds: string[];
   /** When true, the recurrence type select becomes disabled (history exists). */
   hasHistory?: boolean;
   saving?: boolean;
@@ -222,6 +226,7 @@ export function PaymentForm({
   setForm,
   ca,
   payment,
+  savedPersonIds,
   hasHistory = false,
   saving = false,
   onSubmit,
@@ -296,7 +301,10 @@ export function PaymentForm({
       event_id: form.link?.kind === "event" ? form.link.id : null,
       birthday_id: form.link?.kind === "birthday" ? form.link.id : null,
       category_id: form.category_id,
-      personIds: form.personIds,
+      assignees: {
+        added: form.personIds.filter((id) => !savedPersonIds.includes(id)),
+        removed: savedPersonIds.filter((id) => !form.personIds.includes(id)),
+      },
     });
   };
 

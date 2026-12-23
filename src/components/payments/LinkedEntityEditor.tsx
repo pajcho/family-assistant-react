@@ -187,9 +187,10 @@ function PaymentEditor({ id, onClose }: EditorProps) {
   }, [id]);
 
   const handleSubmit = async (payload: PaymentFormPayload) => {
+    if (!payment) return;
     setFormError(null);
     try {
-      await updatePayment.mutateAsync({ id, payload });
+      await updatePayment.mutateAsync({ payment, payload });
       onClose();
     } catch (err) {
       const fallback = "Greška pri izmeni plaćanja";

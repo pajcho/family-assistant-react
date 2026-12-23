@@ -46,8 +46,9 @@ import {
   useCancelPaymentOccurrence,
   useDeletePayment,
   useMarkPaymentPaid,
-  useTogglePaymentPause,
+  useSetPaymentPaused,
   useUpdatePayment,
+  type UndoEntry,
 } from "@/hooks/usePayments";
 import {
   effectivePaymentDueDate,
@@ -134,6 +135,7 @@ export function PaymentDetailDialog({
   const [newDate, setNewDate] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [paidAmount, setPaidAmount] = useState("");
+  const [undoEntry, setUndoEntry] = useState<UndoEntry | null>(null);
   const [linkEditTarget, setLinkEditTarget] = useState<EditableEntityRef | null>(null);
   // The linked entity's DETAIL sheet, opened from the "Povezano sa" chip.
   const [linkViewTarget, setLinkViewTarget] = useState<PaymentLinkTarget | null>(null);
@@ -143,7 +145,7 @@ export function PaymentDetailDialog({
   const upsertOverride = useUpsertPaymentOverride();
   const deleteOverride = useDeletePaymentOverride();
   const cancelOccurrence = useCancelPaymentOccurrence();
-  const togglePause = useTogglePaymentPause();
+  const setPaymentPaused = useSetPaymentPaused();
   const deletePayment = useDeletePayment();
   const { byKey: overridesByKey } = usePaymentOverrides();
   const linkTarget = usePaymentLinkTarget(payment);
@@ -182,7 +184,7 @@ export function PaymentDetailDialog({
     upsertOverride.isPending ||
     deleteOverride.isPending ||
     cancelOccurrence.isPending ||
-    togglePause.isPending ||
+    setPaymentPaused.isPending ||
     deletePayment.isPending;
 
   // Back to the root view whenever the subject payment changes underneath
@@ -231,7 +233,7 @@ export function PaymentDetailDialog({
       return;
     }
     try {
-      await markPaid.mutateAsync({ id: payment.id });
+      await markPaid.mutateAsync({ id: payment.id, dueDate: payment.due_date });
       onOpenChange(false);
     } catch {
       // Toast surfaced by hook's onError; keep popup open so user can retry.
@@ -251,9 +253,13 @@ export function PaymentDetailDialog({
         // Freeze THIS occurrence's conversion: EUR amount × confirmed rate.
         const frozen = rateControl.freeze(paidAmountNum);
         if (!frozen) return;
-        await markPaid.mutateAsync({ id: payment.id, ...frozen });
+        await markPaid.mutateAsync({ id: payment.id, dueDate: payment.due_date, ...frozen });
       } else {
-        await markPaid.mutateAsync({ id: payment.id, amount: paidAmountNum });
+        await markPaid.mutateAsync({
+          id: payment.id,
+          dueDate: payment.due_date,
+          amount: paidAmountNum,
+        });
       }
       onOpenChange(false);
     } catch {
@@ -284,11 +290,7 @@ export function PaymentDetailDialog({
           reason: reason.trim() || null,
         });
       } else {
-        await updatePayment.mutateAsync({
-          id: payment.id,
-          payload: { due_date: newDate },
-          refuseIfPaid: true,
-        });
+        await updatePayment.mutateAsync({ payment, payload: { due_date: newDate } });
       }
       onOpenChange(false);
     } catch {
@@ -300,7 +302,11 @@ export function PaymentDetailDialog({
     if (!payment) return;
     try {
       if (isRecurring) {
-        await cancelOccurrence.mutateAsync({ id: payment.id, reason: reason.trim() || null });
+        await cancelOccurrence.mutateAsync({
+          id: payment.id,
+          dueDate: payment.due_date,
+          reason: reason.trim() || null,
+        });
       } else {
         await upsertOverride.mutateAsync({
           paymentId: payment.id,
@@ -325,10 +331,10 @@ export function PaymentDetailDialog({
     }
   };
 
-  const handleTogglePause = async () => {
+  const handleSetPaused = async (paused: boolean) => {
     if (!payment) return;
     try {
-      await togglePause.mutateAsync(payment.id);
+      await setPaymentPaused.mutateAsync({ id: payment.id, paused });
       onOpenChange(false);
     } catch {
       // Error toast surfaced by the hook.
@@ -540,10 +546,16 @@ export function PaymentDetailDialog({
                 ) : view === "delete" ? (
                   <DetailDeleteBody name={payment.name} />
                 ) : view === "history" ? (
-                  <PaymentHistoryList payment={payment} onRequestUndo={() => push("undo")} />
+                  <PaymentHistoryList
+                    payment={payment}
+                    onRequestUndo={(entry) => {
+                      setUndoEntry(entry);
+                      push("undo");
+                    }}
+                  />
                 ) : view === "undo" ? (
                   <PaymentUndoConfirm
-                    paymentId={payment.id}
+                    entry={undoEntry}
                     paymentName={payment.name}
                     onBack={pop}
                     onDone={() => onOpenChange(false)}
@@ -624,7 +636,7 @@ export function PaymentDetailDialog({
                           label="Nastavi ponavljanje"
                           description="Rate ponovo dospevaju po rasporedu"
                           onClick={() => {
-                            void handleTogglePause();
+                            void handleSetPaused(false);
                           }}
                           disabled={saving}
                           tone="primary"
@@ -699,7 +711,7 @@ export function PaymentDetailDialog({
                               label="Pauziraj ponavljanje"
                               description="Serija miruje dok je ne nastaviš"
                               onClick={() => {
-                                void handleTogglePause();
+                                void handleSetPaused(true);
                               }}
                               disabled={saving}
                             />
