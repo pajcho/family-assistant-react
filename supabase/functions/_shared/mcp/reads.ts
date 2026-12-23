@@ -637,7 +637,9 @@ export interface SearchInput {
     is_completed: boolean;
     list_name: string | null;
   }[];
-  payments: Pick<PaymentRow, "id" | "name" | "amount" | "due_date" | "is_paid">[];
+  payments: (Pick<PaymentRow, "id" | "name" | "amount" | "due_date" | "is_paid"> & {
+    payment_overrides: PaymentOverrideRow[];
+  })[];
   birthdays: Pick<BirthdayRow, "name" | "birth_date">[];
   external: Pick<ExternalRow, "title" | "local_date" | "visibility" | "owner_user_id">[];
 }
@@ -673,7 +675,11 @@ export function searchAnswer(input: SearchInput) {
       payment_id: p.id,
       name: p.name,
       amount_rsd: p.amount,
-      due_date: p.due_date,
+      due_date: effectivePaymentDueDate(
+        p.id,
+        p.due_date,
+        paymentOverridesByKey(p.payment_overrides),
+      ),
       ...(p.is_paid ? { paid: true } : {}),
     })),
     birthdays: input.birthdays.map((b) => ({ name: b.name, birth_date: b.birth_date })),

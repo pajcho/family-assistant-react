@@ -54,6 +54,7 @@ import {
 import { z } from "npm:zod@4.6.7";
 
 import { type ActivityRow, addDays, type ShiftAnchorRow } from "../_shared/agenda.ts";
+import type { TaskOccurrenceRecord } from "../_shared/expandTask.ts";
 import { type AccessTokenClaims, isKidToken, isOAuthClientToken } from "../_shared/authProof.ts";
 import { assertMonth, assertRange, belgradeToday } from "../_shared/mcp/dates.ts";
 import { resolveByName } from "../_shared/mcp/names.ts";
@@ -665,13 +666,17 @@ async function getAgenda(
       .not("due_date", "is", null)
       .order("due_time", { nullsFirst: false })
       .order("sort_order"),
-    db
-      .from("task_occurrences")
-      .select(OCCURRENCE_COLUMNS)
-      .eq("family_id", familyId)
-      .or(
-        `and(occurrence_date.gte.${addDays(from, -62)},occurrence_date.lte.${to}),and(moved_to_date.gte.${from},moved_to_date.lte.${to})`,
-      ),
+    allPages<TaskOccurrenceRecord>((start, end) =>
+      db
+        .from("task_occurrences")
+        .select(OCCURRENCE_COLUMNS)
+        .eq("family_id", familyId)
+        .or(
+          `and(occurrence_date.gte.${addDays(from, -62)},occurrence_date.lte.${to}),and(moved_to_date.gte.${from},moved_to_date.lte.${to})`,
+        )
+        .order("id")
+        .range(start, end),
+    ),
     db.from("task_assignees").select("task_id, person_id").eq("family_id", familyId),
     db.from("lists").select("id, name").eq("family_id", familyId),
     db.from("payments").select(PAYMENT_COLUMNS).eq("family_id", familyId),
@@ -702,7 +707,7 @@ async function getAgenda(
     external: rows(external),
     externalLocal: rows(externalLocal),
     tasks: rows(tasks),
-    taskOccurrences: rows(taskOccurrences),
+    taskOccurrences,
     taskAssignees: rows(taskAssignees),
     lists: rows(lists),
     payments: rows(payments),
@@ -736,7 +741,9 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
       .limit(PER_KIND),
     db
       .from("payments")
-      .select("id, name, amount, due_date, is_paid")
+      .select(
+        "id, name, amount, due_date, is_paid, payment_overrides(payment_id, occurrence_date, action, override_date)",
+      )
       .eq("family_id", familyId)
       .ilike("name", pattern)
       .order("due_date", { ascending: false })
@@ -818,11 +825,15 @@ async function listTasks({ db, callerId, appUrl }: Deps, familyId: string, list?
 
   const [tasks, taskOccurrences, taskAssignees] = await Promise.all([
     taskQuery,
-    db
-      .from("task_occurrences")
-      .select(OCCURRENCE_COLUMNS)
-      .eq("family_id", familyId)
-      .or(`occurrence_date.gte.${addDays(today, -62)},moved_to_date.gte.${today}`),
+    allPages<TaskOccurrenceRecord>((from, to) =>
+      db
+        .from("task_occurrences")
+        .select(OCCURRENCE_COLUMNS)
+        .eq("family_id", familyId)
+        .or(`occurrence_date.gte.${addDays(today, -62)},moved_to_date.gte.${today}`)
+        .order("id")
+        .range(from, to),
+    ),
     db.from("task_assignees").select("task_id, person_id").eq("family_id", familyId),
   ]);
 
@@ -834,7 +845,7 @@ async function listTasks({ db, callerId, appUrl }: Deps, familyId: string, list?
     lists: picked,
     withInbox: !list,
     tasks: rows(tasks),
-    taskOccurrences: rows(taskOccurrences),
+    taskOccurrences,
     taskAssignees: rows(taskAssignees),
   });
 }

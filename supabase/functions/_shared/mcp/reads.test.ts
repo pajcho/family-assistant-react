@@ -489,7 +489,20 @@ describe("search", () => {
           scope: "personal",
         },
       ],
-      payments: [payment({ id: "p1", name: "Voda" })],
+      payments: [
+        {
+          ...payment({ id: "p1", name: "Voda" }),
+          // Moved, so it is due on the day mark_payment_paid asks for.
+          payment_overrides: [
+            {
+              payment_id: "p1",
+              occurrence_date: "2026-12-22",
+              action: "reschedule",
+              override_date: "2026-12-28",
+            },
+          ],
+        },
+      ],
       birthdays: [],
       external: [],
     });
@@ -498,7 +511,9 @@ describe("search", () => {
       { task_id: "t2", title: "Voda", list: "Inbox", repeats: true },
       { task_id: "t3", title: "Voda", list: "Kupovina", done: true },
     ]);
-    expect(answer.payments).toMatchObject([{ payment_id: "p1", name: "Voda" }]);
+    expect(answer.payments).toMatchObject([
+      { payment_id: "p1", name: "Voda", due_date: "2026-12-28" },
+    ]);
   });
 });
 
