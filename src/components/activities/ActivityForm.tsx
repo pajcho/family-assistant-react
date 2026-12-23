@@ -27,6 +27,8 @@ import { formatDate } from "@/utils/date";
  * the mutation hooks.
  */
 export type ActivityFormPayload = {
+  /** A new activity has one too, see `CreateActivityInput`. */
+  id: string;
   person_ids: string[];
   name: string;
   description: string | null;
@@ -47,6 +49,8 @@ export type ScheduleRuleDraft = {
 };
 
 export type ActivityFormState = {
+  /** A new activity gets one at the first try to save it. */
+  id: string | null;
   person_ids: string[];
   name: string;
   description: string;
@@ -150,6 +154,7 @@ export function initialActivityFormState(
         : [];
 
   return {
+    id: activity?.id ?? null,
     person_ids,
     name: activity?.name ?? "",
     description: activity?.description ?? "",
@@ -245,7 +250,11 @@ export function ActivityForm({
           : r,
       );
 
+    // Kept, so that saving again after an error sends the same id.
+    const id = form.id ?? crypto.randomUUID();
+    setForm((s) => ({ ...s, id }));
     onSubmit({
+      id,
       person_ids: form.person_ids,
       name: trimmedName,
       description: form.description.trim() || null,

@@ -13,6 +13,8 @@ import { useProfile } from "@/hooks/useProfile";
  */
 
 export type CreateActivityInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreateActivity`. */
+  id: string;
   name: string;
   description?: string | null;
   active_from?: string | null;
@@ -56,6 +58,11 @@ export function useActivities() {
   return query;
 }
 
+/**
+ * Adds the row of an activity; its schedule and people are saved after it. When that
+ * stops halfway, saving again sends the same `id`, so the row that got in is written
+ * over instead of doubled.
+ */
 export function useCreateActivity() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -65,13 +72,14 @@ export function useCreateActivity() {
       if (!familyId) throw new Error("Nema porodice");
       const { data, error } = await supabase
         .from("activities")
-        .insert({ family_id: familyId, ...payload })
+        .upsert({ family_id: familyId, ...payload })
         .select()
         .single();
       if (error) throw new Error(error.message);
       return data as Activity;
     },
-    onSuccess: () => {
+    // Also after an error, because the activity may have been added.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["activities", familyId] });
     },
     onError: (error: Error) => {
