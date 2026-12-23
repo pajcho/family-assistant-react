@@ -37,6 +37,11 @@
 --   - `audit_columns('events')` records `reschedule_reason`;
 --   - `log_audit_change()` writes `via_client_id`;
 --   - `activity_overrides` has its two actor triggers and its mark trigger.
+-- 20261223173542_connected_app_more_writes.sql adds to `write_set`, puts
+-- `bump_ai_receipt_rate` on the reviewed list, and:
+--   - `pay_bill` and `bump_ai_receipt_rate` exist, `authenticated` can run
+--     them and `anon` cannot, and `pay_bill` has the caller's rights, so RLS
+--     keeps it to the family.
 
 WITH rls_tables AS (
   SELECT c.oid, c.relname
@@ -62,12 +67,16 @@ deny_list (name) AS (
   ])
 ),
 -- The table and command pairs where `mcp`'s header lets a connected app
--- write ('a' insert, 'w' update; never 'd'), plan 019 7.1. `lists` is there
--- only because adding a task bumps its list.
+-- write ('a' insert, 'w' update; never 'd'), plan 019 7.1 and 7.5. `lists` has
+-- its update only because a change to a task bumps its list.
 write_set (relname, cmd) AS (
   VALUES ('events', 'a'), ('event_participants', 'a'), ('tasks', 'a'),
          ('task_assignees', 'a'), ('expenses', 'a'), ('activity_overrides', 'a'),
-         ('events', 'w'), ('activity_overrides', 'w'), ('lists', 'w')
+         ('lists', 'a'), ('task_occurrences', 'a'), ('payment_history', 'a'),
+         ('receipts', 'a'), ('receipt_items', 'a'),
+         ('events', 'w'), ('activity_overrides', 'w'), ('lists', 'w'),
+         ('tasks', 'w'), ('task_occurrences', 'w'), ('expenses', 'w'),
+         ('payments', 'w'), ('receipts', 'w'), ('receipt_items', 'w')
 )
 SELECT 'table without RLS: ' || c.relname AS problem
 FROM pg_class c
@@ -161,7 +170,10 @@ WHERE n.nspname = 'public'
     'is_family_admin', 'profile_has_login',
     -- Write only for a kid session, which never holds a connected app's token:
     -- kid_complete_task raises for any other session, kid_set_theme is a no-op.
-    'kid_complete_task', 'kid_set_theme'
+    'kid_complete_task', 'kid_set_theme',
+    -- Only for a connected app, and only with mcp's header: it counts the
+    -- receipts AI apps fetch and refuses every other caller.
+    'bump_ai_receipt_rate'
   ])
   AND NOT EXISTS (
     SELECT 1 FROM pg_depend d
@@ -247,6 +259,18 @@ WHERE NOT EXISTS (
     AND t.tgfoid = to_regprocedure(x.fn)
     AND t.tgtype = x.tgtype
     AND t.tgenabled <> 'D'
+)
+
+UNION ALL
+SELECT 'function ' || x.fn || ' is missing or has the wrong rights'
+FROM (VALUES ('public.pay_bill(uuid,date,date,numeric,text,numeric,numeric)', false),
+             ('public.bump_ai_receipt_rate()', true)) AS x (fn, definer)
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_proc p
+  WHERE p.oid = to_regprocedure(x.fn)
+    AND p.prosecdef = x.definer
+    AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+    AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
 )
 
 ORDER BY 1;
