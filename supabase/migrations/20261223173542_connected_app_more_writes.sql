@@ -17,10 +17,12 @@
 --   2. pay_bill() marks one bill paid in a single transaction. The app does it
 --      in two calls (history, then the bill), and a call cut off between them
 --      books an expense for a bill that still waits.
---   3. bump_ai_receipt_rate() counts the receipts an AI app fetches from the
+--   3. The expense of a paid bill stays inside the family: its triggers and its
+--      unique index went by the bill's id alone.
+--   4. bump_ai_receipt_rate() counts the receipts an AI app fetches from the
 --      tax office, apart from the member's own scans.
 --
--- Nothing changes for app and kid sessions.
+-- Nothing the app or a kid session does works differently.
 
 -- ---------------------------------------------------------------------------
 -- 1. The write set
@@ -85,6 +87,16 @@ END $$;
 -- the series rules live in TypeScript (nextDueDateAfterPaying in
 -- supabase/functions/_shared/money.ts).
 --
+-- Three things differ from the hook:
+--   - A one-time bill takes the amount really paid. The app offers no other
+--     amount for such a bill, an AI app may name one.
+--   - The row in payment_overrides that moved the instalment stays, because a
+--     connected app never deletes. It no longer matches the bill's due date, so
+--     the app does not show it; undoing the payment brings the moved date back.
+--   - A bill that already has an expense on that day (two instalments moved
+--     together, or an app payment cut off half way) is not paid at all: the
+--     trigger would add no second one.
+--
 -- p_due_date is the due date the bill's row has. The row is locked first, so a
 -- second call for the same instalment waits, finds the bill moved on and
 -- answers 'changed' instead of paying the next one.
@@ -106,11 +118,14 @@ SET search_path = ''
 AS $$
 DECLARE
   v_bill public.payments%ROWTYPE;
+  v_one_time BOOLEAN;
   v_action TEXT;
   v_moved_to DATE;
+  v_booked_on DATE;
 BEGIN
   SELECT * INTO v_bill FROM public.payments WHERE id = p_payment_id FOR UPDATE;
-  IF NOT FOUND OR v_bill.is_paid OR v_bill.is_paused OR v_bill.due_date <> p_due_date THEN
+  IF NOT FOUND OR v_bill.is_paid OR v_bill.is_paused
+     OR v_bill.due_date IS DISTINCT FROM p_due_date THEN
     RETURN jsonb_build_object('status', 'changed');
   END IF;
 
@@ -126,21 +141,37 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
+  -- A moved instalment is booked on the day it was moved to.
+  v_booked_on := COALESCE(v_moved_to, v_bill.due_date);
+  IF EXISTS (
+    SELECT 1 FROM public.expenses e
+    WHERE e.source = 'payment' AND e.payment_id = v_bill.id AND e.payment_due_date = v_booked_on
+  ) THEN
+    RETURN jsonb_build_object('status', 'booked');
+  END IF;
+
   INSERT INTO public.payment_history (
     payment_id, family_id, name, amount, currency, original_amount, exchange_rate,
     due_date, paid_date
   )
   VALUES (
     v_bill.id, v_bill.family_id, v_bill.name, p_amount, p_currency, p_original_amount,
-    p_exchange_rate,
-    -- A moved instalment is booked on the day it was moved to.
-    COALESCE(v_moved_to, v_bill.due_date), now()
+    p_exchange_rate, v_booked_on, now()
   );
+
+  -- The bills page lists and counts a paid one-time bill from its own row, not
+  -- from its history. A series keeps its usual amount.
+  v_one_time := v_bill.is_recurring IS NOT TRUE
+    OR COALESCE(v_bill.recurrence_period, 'one-time') = 'one-time';
 
   UPDATE public.payments
   SET is_paid = (p_next_due_date IS NULL),
       paid_date = CASE WHEN p_next_due_date IS NULL THEN now() END,
-      due_date = COALESCE(p_next_due_date, due_date),
+      -- A closed bill stays on the day it was booked on.
+      due_date = COALESCE(p_next_due_date, v_booked_on),
+      amount = CASE WHEN v_one_time THEN p_amount ELSE amount END,
+      original_amount = CASE WHEN v_one_time THEN p_original_amount ELSE original_amount END,
+      exchange_rate = CASE WHEN v_one_time THEN p_exchange_rate ELSE exchange_rate END,
       remaining_occurrences = CASE
         WHEN recurrence_period = 'limited'
           THEN GREATEST(COALESCE(remaining_occurrences, 1) - 1, 0)
@@ -148,7 +179,7 @@ BEGIN
       END
   WHERE id = v_bill.id;
 
-  RETURN jsonb_build_object('status', 'paid');
+  RETURN jsonb_build_object('status', 'paid', 'due_date', v_booked_on);
 END;
 $$;
 
@@ -158,10 +189,88 @@ GRANT EXECUTE ON FUNCTION public.pay_bill(UUID, DATE, DATE, NUMERIC, TEXT, NUMER
   TO authenticated;
 
 COMMENT ON FUNCTION public.pay_bill(UUID, DATE, DATE, NUMERIC, TEXT, NUMERIC, NUMERIC) IS
-  'Marks the instalment due on p_due_date paid and moves the bill to p_next_due_date, or closes it when that is NULL. Answers {"status": "paid"}, or "changed" when that instalment no longer waits; then nothing is written.';
+  'Marks the instalment due on p_due_date paid and moves the bill to p_next_due_date, or closes it when that is NULL. Answers {"status": "paid", "due_date": the day it was booked on}. Writes nothing and answers "changed" when that instalment no longer waits, or "booked" when the bill already has an expense on that day.';
 
 -- ---------------------------------------------------------------------------
--- 3. bump_ai_receipt_rate(): the AI apps' own limit
+-- 3. A paid bill's expense stays inside the family
+-- ---------------------------------------------------------------------------
+-- The two trigger functions on payment_history run with their owner's rights,
+-- so RLS does not hold them back, and they went by the bill's id alone. Somebody
+-- in another family who knew that id could name the bill in a history row or an
+-- expense of their own, and so read its name, delete the expense it had, or keep
+-- it from getting one. Nothing in the app or in `mcp` writes such rows, and now
+-- they reach only the writer's own family.
+
+-- The key of a bill's expense: one per family, bill and due date.
+DROP INDEX public.idx_expenses_payment_occurrence;
+CREATE UNIQUE INDEX idx_expenses_payment_occurrence
+  ON public.expenses (payment_id, payment_due_date, family_id)
+  WHERE source = 'payment';
+
+-- As in 20261022120000_expenses_birthday_link.sql, but for the family.
+CREATE OR REPLACE FUNCTION public.budget_expense_from_payment()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  pay public.payments%ROWTYPE;
+BEGIN
+  -- Only PAID occurrences become spend; canceled (skipped) ones don't.
+  IF NEW.status IS DISTINCT FROM 'paid' THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT * INTO pay FROM public.payments
+  WHERE id = NEW.payment_id AND family_id = NEW.family_id;
+  IF NOT FOUND THEN
+    RETURN NEW;
+  END IF;
+
+  INSERT INTO public.expenses (
+    family_id, amount, currency, original_amount, exchange_rate,
+    spent_on, category_id, note,
+    source, payment_id, payment_due_date, activity_id, event_id, birthday_id
+  )
+  VALUES (
+    NEW.family_id,
+    NEW.amount,
+    NEW.currency,
+    NEW.original_amount,
+    NEW.exchange_rate,
+    NEW.due_date, pay.category_id, pay.name,
+    'payment', NEW.payment_id, NEW.due_date, pay.activity_id, pay.event_id, pay.birthday_id
+  )
+  ON CONFLICT (payment_id, payment_due_date, family_id) WHERE source = 'payment' DO NOTHING;
+
+  RETURN NEW;
+END;
+$$;
+
+-- As in 20260715000000_budget_expenses.sql, but for the family.
+CREATE OR REPLACE FUNCTION public.budget_expense_undo_payment()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  -- A history row that goes with its deleted bill leaves the expense: the
+  -- money was spent. Only an undo, where the bill still exists, removes it.
+  IF EXISTS (SELECT 1 FROM public.payments WHERE id = OLD.payment_id) THEN
+    DELETE FROM public.expenses
+    WHERE source = 'payment'
+      AND family_id = OLD.family_id
+      AND payment_id = OLD.payment_id
+      AND payment_due_date = OLD.due_date;
+  END IF;
+  RETURN OLD;
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 4. bump_ai_receipt_rate(): the AI apps' own limit
 -- ---------------------------------------------------------------------------
 -- The receipt-import function and its counter stay closed to connected apps
 -- (20261219220818_ai_token_guards.sql), so an AI app cannot use up the

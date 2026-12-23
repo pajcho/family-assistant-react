@@ -1163,6 +1163,12 @@ VALUES (:'fam', :'member', 'Connected apps check, made', 'personal', 99)
 RETURNING id AS ai_list, coalesce(owner_id::text, '<null>') AS ai_list_owner \gset
 SELECT pg_temp.check('create_list: a list made through mcp is the member''s own', :'ai_list_owner' = :'member');
 
+-- add_tasks with no list: the policies follow the task's own scope and owner.
+INSERT INTO public.tasks (family_id, name, scope) VALUES (:'fam', 'Connected apps check, no list', 'personal')
+RETURNING owner_id::text AS inbox_owner, list_id IS NULL AS inbox_listless \gset
+SELECT pg_temp.check('add_tasks: a private task in no list is made through mcp, owned by the member',
+  :'inbox_listless'::boolean AND :'inbox_owner' = :'member', :'inbox_owner');
+
 -- complete_tasks, change_task: the tick and the change bump the list.
 WITH ticked AS (
   UPDATE public.tasks SET is_completed = true, completed_at = now(), completed_by_person_id = :'member'
@@ -1215,18 +1221,29 @@ SELECT pg_temp.check('mark_payment_paid: the bill is paid once, and the same cal
 SELECT pg_temp.check('mark_payment_paid: the bill waits on its next due date',
   (SELECT due_date = (current_date + interval '1 month')::date AND NOT is_paid AND paid_date IS NULL
    FROM public.payments WHERE id = :'bill'));
+SELECT pg_temp.check('pay_bill() with no due date pays nothing',
+  public.pay_bill(:'bill', NULL, NULL, 3000) ->> 'status' = 'changed');
 SELECT pg_temp.check('mark_payment_paid: the paid instalment has one expense, on its due date',
   (SELECT count(*) = 1 AND bool_and(amount = 3000 AND spent_on = current_date AND source = 'payment')
    FROM public.expenses WHERE payment_id = :'bill'));
 
 -- A moved instalment is booked on the day it was moved to; a cancelled one and
--- a paused bill are not paid at all; the last instalment closes the bill.
+-- a paused bill are not paid at all; the last instalment closes the bill on the
+-- day it was booked on; a one-time bill takes the amount really paid.
 RESET ROLE;
 INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
 SELECT id, family_id, due_date, 'reschedule', due_date + 4 FROM payments WHERE id = :'bill';
 INSERT INTO payments (family_id, name, amount, due_date, is_recurring, recurrence_period, remaining_occurrences)
 VALUES (:'fam', 'Connected apps check, last instalment', 500, current_date, true, 'limited', 1)
 RETURNING id AS last_bill \gset
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
+VALUES (:'last_bill', :'fam', current_date, 'reschedule', current_date + 2);
+INSERT INTO payments (family_id, name, amount, due_date)
+VALUES (:'fam', 'Connected apps check, one-time', 500, current_date)
+RETURNING id AS one_time_bill \gset
+INSERT INTO payments (family_id, name, amount, currency, original_amount, exchange_rate, due_date)
+VALUES (:'fam', 'Connected apps check, one-time in euros', 11730, 'EUR', 100, 117.3, current_date)
+RETURNING id AS euro_bill \gset
 INSERT INTO payments (family_id, name, amount, due_date, is_paused)
 VALUES (:'fam', 'Connected apps check, paused', 500, current_date, true)
 RETURNING id AS paused_bill \gset
@@ -1239,7 +1256,10 @@ SET LOCAL ROLE authenticated;
 SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
 SELECT public.pay_bill(:'bill', (current_date + interval '1 month')::date, (current_date + interval '2 months')::date,
                        11730.4, 'EUR', 100, 117.304) ->> 'status' AS paid_moved,
-       public.pay_bill(:'last_bill', current_date, NULL, 500) ->> 'status' AS paid_last,
+       public.pay_bill(:'last_bill', current_date, NULL, 500) AS paid_last,
+       public.pay_bill(:'one_time_bill', current_date, NULL, 650) ->> 'status' AS paid_one_time,
+       public.pay_bill(:'one_time_bill', current_date, NULL, 650) ->> 'status' AS paid_closed,
+       public.pay_bill(:'euro_bill', current_date, NULL, 10566, 'EUR', 90, 117.4) ->> 'status' AS paid_euro,
        public.pay_bill(:'paused_bill', current_date, NULL, 500) ->> 'status' AS paid_paused,
        public.pay_bill(:'cancelled_bill', current_date, NULL, 500) ->> 'status' AS paid_cancelled
 \gset
@@ -1250,10 +1270,69 @@ SELECT pg_temp.check('the moved instalment''s expense has the day it was moved t
   (SELECT count(*) = 1 FROM public.expenses
    WHERE payment_id = :'bill' AND spent_on = (current_date + interval '1 month')::date + 4
      AND amount = 11730.4 AND currency = 'EUR' AND original_amount = 100 AND exchange_rate = 117.304));
-SELECT pg_temp.check('the last instalment closes the bill',
-  :'paid_last' = 'paid'
-  AND (SELECT is_paid AND paid_date IS NOT NULL AND remaining_occurrences = 0 AND due_date = current_date
-       FROM public.payments WHERE id = :'last_bill'));
+SELECT pg_temp.check('a bill that repeats keeps its own amount, whatever was paid',
+  (SELECT amount = 3000 AND currency = 'RSD' AND original_amount IS NULL FROM public.payments WHERE id = :'bill'));
+SELECT pg_temp.check('a one-time bill takes the amount really paid',
+  :'paid_one_time' = 'paid'
+  AND (SELECT is_paid AND amount = 650 AND due_date = current_date FROM public.payments WHERE id = :'one_time_bill'));
+SELECT pg_temp.check('a one-time bill in euros takes the paid amount in both currencies, with that day''s rate',
+  :'paid_euro' = 'paid'
+  AND (SELECT amount = 10566 AND currency = 'EUR' AND original_amount = 90 AND exchange_rate = 117.4
+       FROM public.payments WHERE id = :'euro_bill'));
+SELECT pg_temp.check('pay_bill() answers "changed" for a bill that is paid already',
+  :'paid_closed' = 'changed', :'paid_closed');
+-- The app finds a closed bill's entry by its paid_date (isClosedInHistory).
+SELECT pg_temp.check('the last instalment closes the bill, on the day it was moved to',
+  :'paid_last'::jsonb = jsonb_build_object('status', 'paid', 'due_date', current_date + 2)
+  AND (SELECT p.is_paid AND p.remaining_occurrences = 0 AND p.due_date = current_date + 2
+              AND h.due_date = p.due_date AND h.paid_date = p.paid_date
+       FROM public.payments p JOIN public.payment_history h ON h.payment_id = p.id
+       WHERE p.id = :'last_bill'), :'paid_last');
+
+-- The next instalment, moved to the day the one before it was booked on: the
+-- trigger adds no second expense for one bill and day.
+RESET ROLE;
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
+SELECT id, family_id, due_date, 'reschedule', (current_date + interval '1 month')::date + 4 FROM payments WHERE id = :'bill';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SELECT public.pay_bill(:'bill', (current_date + interval '2 months')::date, (current_date + interval '3 months')::date,
+                       3000) ->> 'status' AS paid_booked \gset
+SELECT pg_temp.check('pay_bill() writes nothing when the bill already has an expense on that day',
+  :'paid_booked' = 'booked'
+  AND (SELECT count(*) FROM public.payment_history WHERE payment_id = :'bill') = 2
+  AND (SELECT due_date = (current_date + interval '2 months')::date FROM public.payments WHERE id = :'bill'),
+  :'paid_booked');
+
+-- The expense triggers run with their owner's rights, so they have to look at
+-- the family themselves: rows of the member's own that name another family's
+-- bill must not read, block or delete that bill's expense.
+RESET ROLE;
+INSERT INTO payments (family_id, name, amount, due_date)
+VALUES (:'other_fam', 'Connected apps check, another family''s bill', 500, current_date)
+RETURNING id AS other_bill \gset
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member, app session', :'member');
+INSERT INTO public.payment_history (payment_id, family_id, amount, due_date, paid_date)
+VALUES (:'other_bill', :'fam', 500, current_date, now())
+RETURNING id AS foreign_history \gset
+SELECT pg_temp.check('a history row that names another family''s bill makes no expense',
+  NOT EXISTS (SELECT 1 FROM public.expenses WHERE payment_id = :'other_bill'));
+INSERT INTO public.expenses (family_id, amount, spent_on, source, payment_id, payment_due_date)
+VALUES (:'fam', 1, current_date, 'payment', :'other_bill', current_date);
+RESET ROLE;
+INSERT INTO payment_history (payment_id, family_id, amount, due_date, paid_date)
+VALUES (:'other_bill', :'other_fam', 500, current_date, now());
+SELECT pg_temp.check('an expense that names another family''s bill does not keep that bill''s own from being made',
+  EXISTS (SELECT 1 FROM expenses WHERE payment_id = :'other_bill' AND family_id = :'other_fam' AND amount = 500));
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member, app session', :'member');
+DELETE FROM public.payment_history WHERE id = :'foreign_history';
+RESET ROLE;
+SELECT pg_temp.check('undoing that history row takes only the member''s own expense',
+  (SELECT count(*) = 1 AND bool_and(family_id = :'other_fam') FROM expenses WHERE payment_id = :'other_bill'));
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
 
 -- add_receipt, through save_receipt_expense().
 SELECT public.save_receipt_expense(
