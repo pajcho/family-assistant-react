@@ -2,15 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import type { ActivityRow, ScheduleRuleRow, ShiftAnchorRow } from "../agenda.ts";
 import { convertToRsd } from "../money.ts";
+import type { Today } from "./dates.ts";
+import type { Named } from "./names.ts";
 import type { ListRow } from "./reads.ts";
 import {
+  type AddEventArgs,
   addEventResult,
   addExpenseResult,
   addTasksResult,
   assertEventId,
   cancelEventResult,
   cancelTerminResult,
-  eventWhen,
   expenseColumns,
   findTermin,
   moveEventResult,
@@ -28,14 +30,16 @@ import {
   resolveTaskList,
   restoreEventResult,
   shiftedEndDate,
-  srDate,
   type StoredEvent,
+  type TaskItemArgs,
   type TerminSetup,
 } from "./writes.ts";
+import { eventWhen, srDate } from "./serbian.ts";
 import { shiftedEventEndDate } from "@/utils/event";
 import {
   emptyTaskDraft,
   privateDraftDefaults,
+  type TaskDraft,
   taskDraftToCreateInput,
 } from "@/components/tasks/taskDraft";
 
@@ -47,6 +51,15 @@ const JELENA = { id: "22222222-2222-4222-8222-222222222222", name: "Jelena" };
 const LUCA = { id: "33333333-3333-4333-8333-333333333333", name: "Luca" };
 const BIANCA = { id: "44444444-4444-4444-8444-444444444444", name: "Bianca" };
 const MEMBERS = [NIKOLA, JELENA, LUCA, BIANCA];
+
+/** TODAY at 10:00. */
+const NOW: Today = { date: TODAY, weekday: "Sunday", time: "10:00", time_zone: "Europe/Belgrade" };
+const prepareEvent = (args: AddEventArgs, members: Named[]) => prepareAddEvent(args, members, NOW);
+const prepareTasks = (input: Omit<Parameters<typeof prepareAddTasks>[0], "now">) =>
+  prepareAddTasks({ ...input, now: NOW });
+/** The result with the new rows' ids: "t0", "t1"... in the order of the items. */
+const tasksResult = (input: Omit<Parameters<typeof addTasksResult>[0], "taskIds">) =>
+  addTasksResult({ ...input, taskIds: input.tasks.map((_, i) => `t${i}`) });
 
 describe("Serbian dates", () => {
   it("says the weekday and the month in the genitive, and the year only when it differs", () => {
@@ -77,7 +90,7 @@ describe("Serbian dates", () => {
 
 describe("add_event", () => {
   it("writes the event and answers as in the plan", () => {
-    const { event, participants } = prepareAddEvent(
+    const { event, participants } = prepareEvent(
       {
         title: " Rođendan kod Anje ",
         date: "2026-12-20",
@@ -94,6 +107,7 @@ describe("add_event", () => {
       start_time: "14:00",
       end_time: "17:00",
       notes: null,
+      remind_minutes_before: null,
     });
     expect(participants).toEqual([BIANCA]);
 
@@ -102,6 +116,7 @@ describe("add_event", () => {
       eventId: "0fc8faae-fed7-408b-8112-e8e27c291ebf",
       participants,
       participantsSaved: true,
+      reminder: null,
       today: TODAY,
       appUrl: APP,
     });
@@ -113,12 +128,13 @@ describe("add_event", () => {
   });
 
   it("says what was saved when the participants were not", () => {
-    const { event } = prepareAddEvent({ title: "Bazen", date: "2026-12-22" }, MEMBERS);
+    const { event } = prepareEvent({ title: "Bazen", date: "2026-12-22" }, MEMBERS);
     const { done } = addEventResult({
       event,
       eventId: "e",
       participants: [LUCA, BIANCA],
       participantsSaved: false,
+      reminder: null,
       today: TODAY,
       appUrl: APP,
     });
@@ -128,9 +144,9 @@ describe("add_event", () => {
   });
 
   it("keeps end_date only for a span, and refuses what the app form would not write", () => {
-    const same = prepareAddEvent({ title: "X", date: "2026-12-22", end_date: "2026-12-22" }, []);
+    const same = prepareEvent({ title: "X", date: "2026-12-22", end_date: "2026-12-22" }, []);
     expect(same.event.end_date).toBeNull();
-    const span = prepareAddEvent(
+    const span = prepareEvent(
       {
         title: "X",
         date: "2026-12-22",
@@ -146,36 +162,58 @@ describe("add_event", () => {
       end_time: "10:00",
     });
 
-    expect(() => prepareAddEvent({ title: "  ", date: "2026-12-22" }, [])).toThrow(
-      "title is empty.",
+    expect(() => prepareEvent({ title: "  ", date: "2026-12-22" }, [])).toThrow("title is empty.");
+    expect(() =>
+      prepareEvent({ title: "X", date: "2026-12-22", end_date: "2026-12-21" }, []),
+    ).toThrow("is before date");
+    expect(() => prepareEvent({ title: "X", date: "2026-12-22", end_time: "10:00" }, [])).toThrow(
+      "end_time needs start_time.",
     );
     expect(() =>
-      prepareAddEvent({ title: "X", date: "2026-12-22", end_date: "2026-12-21" }, []),
-    ).toThrow("is before date");
-    expect(() =>
-      prepareAddEvent({ title: "X", date: "2026-12-22", end_time: "10:00" }, []),
-    ).toThrow("end_time needs start_time.");
-    expect(() =>
-      prepareAddEvent(
-        { title: "X", date: "2026-12-22", start_time: "22:00", end_time: "02:00" },
-        [],
-      ),
+      prepareEvent({ title: "X", date: "2026-12-22", start_time: "22:00", end_time: "02:00" }, []),
     ).toThrow("set end_date to the next day");
+    expect(() => prepareEvent({ title: "X", date: "2026-12-22", start_time: "25:00" }, [])).toThrow(
+      'start_time: "25:00" is not a time.',
+    );
     expect(() =>
-      prepareAddEvent({ title: "X", date: "2026-12-22", start_time: "25:00" }, []),
-    ).toThrow('start_time: "25:00" is not a time.');
-    expect(() =>
-      prepareAddEvent({ title: "X", date: "2026-12-22", participants: ["Lu"] }, MEMBERS),
+      prepareEvent({ title: "X", date: "2026-12-22", participants: ["Lu"] }, MEMBERS),
     ).toThrow('No member called "Lu". Members: Nikola, Jelena, Luca, Bianca.');
   });
 
-  it("warns when the whole event is in the past", () => {
-    const { event } = prepareAddEvent({ title: "Ručak", date: "2026-12-19" }, []);
+  it("sets a reminder, says when it goes out, and refuses one that has passed", () => {
+    const { event, reminder } = prepareEvent(
+      { title: "Zubar", date: "2026-12-22", start_time: "09:00", remind_minutes_before: 30 },
+      [],
+    );
+    expect(event.remind_minutes_before).toBe(30);
     const { done } = addEventResult({
       event,
       eventId: "e",
       participants: [],
       participantsSaved: true,
+      reminder,
+      today: TODAY,
+      appUrl: APP,
+    });
+    expect(done).toBe(
+      'Dodat događaj „Zubar", utorak 22. decembra, od 09:00. Ima podsetnik u 08:30. Podsetnik važi za sve članove kojima su obaveštenja uključena. Ostali članovi dobijaju obaveštenje.',
+    );
+    expect(() =>
+      prepareEvent(
+        { title: "Zubar", date: TODAY, start_time: "10:15", remind_minutes_before: 30 },
+        [],
+      ),
+    ).toThrow('„Zubar": podsetnik u 09:45 ne bi stigao, jer je to vreme već prošlo.');
+  });
+
+  it("warns when the whole event is in the past", () => {
+    const { event } = prepareEvent({ title: "Ručak", date: "2026-12-19" }, []);
+    const { done } = addEventResult({
+      event,
+      eventId: "e",
+      participants: [],
+      participantsSaved: true,
+      reminder: null,
       today: TODAY,
       appUrl: APP,
     });
@@ -193,7 +231,7 @@ const SHOPPING: ListRow = {
 
 describe("add_tasks", () => {
   it("adds to a list at its end, with the list's scope left to the trigger", () => {
-    const tasks = prepareAddTasks({
+    const tasks = prepareTasks({
       items: [{ title: "Mleko" }, { title: "Jaja" }],
       list: SHOPPING,
       callerId: NIKOLA.id,
@@ -204,7 +242,7 @@ describe("add_tasks", () => {
     expect(tasks[0].row).not.toHaveProperty("scope");
     expect(tasks[0].row.list_id).toBe(SHOPPING.id);
     expect(
-      addTasksResult({
+      tasksResult({
         list: SHOPPING,
         tasks,
         assigneesSaved: true,
@@ -215,12 +253,15 @@ describe("add_tasks", () => {
     ).toEqual({
       done: 'Dodato u listu „Kupovina": Mleko; Jaja.',
       fix_in_app: `${APP}/tasks/${SHOPPING.id}`,
-      count: 2,
+      tasks: [
+        { task_id: "t0", title: "Mleko" },
+        { task_id: "t1", title: "Jaja" },
+      ],
     });
   });
 
   it("keeps a task with no list private to its author, as the app does", () => {
-    const tasks = prepareAddTasks({
+    const tasks = prepareTasks({
       items: [{ title: "Platiti račun za struju", due_date: "2026-12-21" }],
       list: null,
       callerId: NIKOLA.id,
@@ -230,7 +271,7 @@ describe("add_tasks", () => {
     expect(tasks[0]).toMatchObject({ scope: "personal", assignees: [NIKOLA] });
     expect(tasks[0].row.scope).toBe("personal");
     expect(
-      addTasksResult({
+      tasksResult({
         list: null,
         tasks,
         assigneesSaved: true,
@@ -241,12 +282,12 @@ describe("add_tasks", () => {
     ).toEqual({
       done: "Dodato u Inbox: Platiti račun za struju (rok: ponedeljak 21. decembra) [Nikola]. Vidiš ga samo ti.",
       fix_in_app: `${APP}/tasks/inbox`,
-      count: 1,
+      tasks: [{ task_id: "t0", title: "Platiti račun za struju" }],
     });
   });
 
   it("shows a task with no list to the family once someone else is assigned", () => {
-    const tasks = prepareAddTasks({
+    const tasks = prepareTasks({
       items: [{ title: "Zakazati servis bojlera", due_date: "2026-12-25", assignees: ["Jelena"] }],
       list: null,
       callerId: NIKOLA.id,
@@ -255,7 +296,7 @@ describe("add_tasks", () => {
     });
     expect(tasks[0]).toMatchObject({ scope: "family", assignees: [JELENA] });
     expect(
-      addTasksResult({
+      tasksResult({
         list: null,
         tasks,
         assigneesSaved: true,
@@ -269,7 +310,7 @@ describe("add_tasks", () => {
   });
 
   it("says who gets the push, and what was not saved", () => {
-    const tasks = prepareAddTasks({
+    const tasks = prepareTasks({
       items: [
         { title: "Ja", due_date: "2026-12-21", due_time: "9:30" },
         { title: "Svi", due_date: "2026-12-22", assignees: ["Luca", "Nikola"] },
@@ -282,7 +323,7 @@ describe("add_tasks", () => {
     });
     expect(tasks[0].row.due_time).toBe("09:30");
     expect(
-      addTasksResult({
+      tasksResult({
         list: null,
         tasks,
         assigneesSaved: false,
@@ -297,7 +338,7 @@ describe("add_tasks", () => {
 
   it("names who gets the push: the assignees with a due date, never the caller", () => {
     const plan = (items: { title: string; due_date?: string; assignees?: string[] }[]) =>
-      prepareAddTasks({
+      prepareTasks({
         items,
         list: SHOPPING,
         callerId: NIKOLA.id,
@@ -305,7 +346,7 @@ describe("add_tasks", () => {
         maxSortOrder: 0,
       });
     const done = (items: Parameters<typeof plan>[0]) =>
-      addTasksResult({
+      tasksResult({
         list: SHOPPING,
         tasks: plan(items),
         assigneesSaved: true,
@@ -330,12 +371,80 @@ describe("add_tasks", () => {
 
   it("refuses items the app would not write", () => {
     const base = { list: null, callerId: NIKOLA.id, members: MEMBERS, maxSortOrder: 0 };
-    expect(() => prepareAddTasks({ ...base, items: [] })).toThrow("items is empty");
+    expect(() => prepareTasks({ ...base, items: [] })).toThrow("items is empty");
     expect(() =>
-      prepareAddTasks({ ...base, items: Array.from({ length: 51 }, () => ({ title: "x" })) }),
+      prepareTasks({ ...base, items: Array.from({ length: 51 }, () => ({ title: "x" })) }),
     ).toThrow("At most 50 items per call; this call has 51.");
-    expect(() => prepareAddTasks({ ...base, items: [{ title: "x", due_time: "10:00" }] })).toThrow(
+    expect(() => prepareTasks({ ...base, items: [{ title: "x", due_time: "10:00" }] })).toThrow(
       "items[0].due_time needs due_date.",
+    );
+  });
+
+  it("says the reminder, and how a task repeats and when it really starts", () => {
+    const tasks = prepareTasks({
+      items: [
+        { title: "Zvati majstora", due_date: TODAY, due_time: "17:00", remind_minutes_before: 0 },
+        // 22 December is a Tuesday, so the first Monday is the 28th.
+        {
+          title: "Izbaciti smeće",
+          due_date: "2026-12-22",
+          due_time: "19:00",
+          remind_minutes_before: 15,
+          repeat: { unit: "week", weekdays: ["monday"] },
+          assignees: ["Luca", "Bianca"],
+          each_does_own: true,
+        },
+      ],
+      list: null,
+      callerId: NIKOLA.id,
+      members: MEMBERS,
+      maxSortOrder: 0,
+    });
+    expect(tasks[1].row).toMatchObject({
+      due_date: "2026-12-22",
+      recurrence_period: "weekly",
+      recurrence_weekdays: [0],
+      completion_mode: "per_assignee",
+    });
+    expect(
+      tasksResult({
+        list: null,
+        tasks,
+        assigneesSaved: true,
+        callerId: NIKOLA.id,
+        today: TODAY,
+        appUrl: APP,
+      }),
+    ).toEqual({
+      done: "Dodato u Inbox: Zvati majstora (rok: nedelja 20. decembra u 17:00, podsetnik u 17:00) [Nikola]; Izbaciti smeće (svake nedelje, ponedeljkom, prvi put ponedeljak 28. decembra u 19:00, podsetnik 15 minuta ranije) [Luca, Bianca, svako svoje]. Zadaci dodeljeni samo tebi su privatni. Podsetnici za privatne zadatke važe samo za tebe, a za ostale za sve članove, ako su obaveštenja uključena. Obaveštenje dobijaju Luca i Bianca.",
+      fix_in_app: `${APP}/tasks/inbox`,
+      tasks: [
+        { task_id: "t0", title: "Zvati majstora" },
+        { task_id: "t1", title: "Izbaciti smeće", repeat_date: "2026-12-28" },
+      ],
+    });
+  });
+
+  it("refuses a reminder that has passed, but only says it for a task that repeats", () => {
+    const base = { list: SHOPPING, callerId: NIKOLA.id, members: MEMBERS, maxSortOrder: 0 };
+    const late = { title: "Lek", due_date: TODAY, due_time: "09:00", remind_minutes_before: 0 };
+    expect(() => prepareTasks({ ...base, items: [late] })).toThrow(
+      '„Lek": podsetnik u 09:00 ne bi stigao, jer je to vreme već prošlo.',
+    );
+    const tasks = prepareTasks({ ...base, items: [{ ...late, repeat: { unit: "day" } }] });
+    const { done } = tasksResult({
+      list: SHOPPING,
+      tasks,
+      assigneesSaved: true,
+      callerId: NIKOLA.id,
+      today: TODAY,
+      appUrl: APP,
+    });
+    expect(done).toContain(
+      "Lek (svaki dan, prvi put nedelja 20. decembra u 09:00, podsetnik u to vreme, tek od sledećeg puta)",
+    );
+    expect(() => prepareTasks({ ...base, items: [{ title: "Lek", each_does_own: true }] })).toThrow(
+      "items[0].each_does_own needs a repeat and two or more assignees.",
     );
   });
 
@@ -363,13 +472,38 @@ describe("add_tasks", () => {
   it("writes the columns the app's task form writes for the same draft", () => {
     // taskDraftToCreateInput is what the app sends to useCreateTask, which adds
     // list_id, sort_order and description: null around it.
-    const cases = [
+    const cases: { item: TaskItemArgs; list: ListRow | null; form?: Partial<TaskDraft> }[] = [
       { item: { title: "Mleko" }, list: SHOPPING },
       { item: { title: "Struja", due_date: "2026-12-21", due_time: "09:00" }, list: null },
       { item: { title: "Bojler", due_date: "2026-12-25", assignees: ["Jelena"] }, list: null },
+      {
+        item: { title: "Voda", due_date: "2026-12-25", remind_days_before: 1 },
+        list: null,
+        form: { remindDaysBefore: 1 },
+      },
+      {
+        item: {
+          title: "Smeće",
+          due_date: "2026-12-21",
+          due_time: "19:00",
+          remind_minutes_before: 15,
+          repeat: { unit: "week", every: 2, weekdays: ["monday"], until: "2027-06-30" },
+          assignees: ["Luca", "Bianca"],
+          each_does_own: true,
+        },
+        list: null,
+        form: {
+          remindMinutesBefore: 15,
+          recurrencePeriod: "weekly",
+          recurrenceInterval: 2,
+          recurrenceWeekdays: [0],
+          recurrenceUntil: "2027-06-30",
+          completionMode: "per_assignee",
+        },
+      },
     ];
-    for (const { item, list } of cases) {
-      const [task] = prepareAddTasks({
+    for (const { item, list, form } of cases) {
+      const [task] = prepareTasks({
         items: [item],
         list,
         callerId: NIKOLA.id,
@@ -381,6 +515,7 @@ describe("add_tasks", () => {
         name: item.title,
         dueDate: item.due_date ?? null,
         dueTime: item.due_time ?? null,
+        ...form,
         ...(task.scope === "family" && !list
           ? { onlyMe: false, assigneeIds: task.assignees.map((a) => a.id) }
           : {}),
@@ -413,9 +548,12 @@ describe("add_expense", () => {
       exchange_rate: null,
       source: "manual",
     });
-    expect(addExpenseResult({ planned, columns, today: TODAY, appUrl: APP })).toEqual({
-      done: 'Dodat trošak 3200 RSD, kategorija Restorani i dostava, subota 19. decembra, „Pica". Iznos se ispravlja ili trošak briše u aplikaciji.',
+    expect(
+      addExpenseResult({ planned, columns, expenseId: "e1", today: TODAY, appUrl: APP }),
+    ).toEqual({
+      done: 'Dodat trošak 3200 RSD, kategorija Restorani i dostava, subota 19. decembra, „Pica". Ispravka može i ovde, a briše se u aplikaciji.',
       fix_in_app: `${APP}/money?tab=expenses`,
+      expense_id: "e1",
     });
   });
 
@@ -434,8 +572,10 @@ describe("add_expense", () => {
       person_id: JELENA.id,
     });
     expect(columns.amount).toBe(5868.76);
-    expect(addExpenseResult({ planned, columns, today: TODAY, appUrl: APP }).done).toBe(
-      "Dodat trošak 50 EUR (5868,76 RSD po kursu 117,3751), kategorija Restorani i dostava, nedelja 20. decembra, Jelena. Iznos se ispravlja ili trošak briše u aplikaciji.",
+    expect(
+      addExpenseResult({ planned, columns, expenseId: "e1", today: TODAY, appUrl: APP }).done,
+    ).toBe(
+      "Dodat trošak 50 EUR (5868,76 RSD po kursu 117,3751), kategorija Restorani i dostava, nedelja 20. decembra, Jelena. Ispravka može i ovde, a briše se u aplikaciji.",
     );
   });
 

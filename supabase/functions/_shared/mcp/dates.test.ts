@@ -47,6 +47,6 @@ describe("date arguments", () => {
   });
 });
 
-it("keeps the server instructions as tested: the first paragraph is 508 characters", () => {
-  expect(SERVER_INSTRUCTIONS.split("\n\n")[0]).toHaveLength(508);
+it("keeps the server instructions' first paragraph inside the 512 characters ChatGPT reads", () => {
+  expect(SERVER_INSTRUCTIONS.split("\n\n")[0].length).toBeLessThanOrEqual(512);
 });
