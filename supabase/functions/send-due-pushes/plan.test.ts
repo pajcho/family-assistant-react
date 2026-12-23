@@ -1210,7 +1210,7 @@ describe("task reminders", () => {
       {
         userId: PARENT,
         kind: "task_reminder",
-        refId: "t-1:2026-07-29",
+        refId: "t-1:2026-07-29:18:00-30m",
         title: "Pozvati zubara",
         body: "Dospeva za 30 min (u 18:00).",
         status: null,
@@ -1243,7 +1243,7 @@ describe("task reminders", () => {
       {
         userId: PARENT,
         kind: "task_reminder",
-        refId: "t-1:2026-07-31",
+        refId: "t-1:2026-07-31:2d",
         title: "Izneti smeće",
         body: "Dospeva za 2 dana.",
         status: null,
@@ -1312,8 +1312,26 @@ describe("task reminders", () => {
         ],
       }),
     );
-    expect(claims.map((c) => c.refId)).toEqual(["t-1:2026-07-29"]);
-    expect(claims[0].push?.tag).toBe("task-reminder-t-1:2026-07-29");
+    expect(claims.map((c) => c.refId)).toEqual(["t-1:2026-07-29:18:00-30m"]);
+    expect(claims[0].push?.tag).toBe("task-reminder-t-1:2026-07-29:18:00-30m");
+  });
+
+  it("gives a changed time or offset a slot of its own, so it reminds again", () => {
+    const remind = (now: string, due_time: string, remind_minutes_before: number) =>
+      planDispatch(
+        input({
+          now: at(now),
+          ...base,
+          tasks: [taskRow({ id: "t-1", due_time, remind_minutes_before })],
+        }),
+      ).map((c) => c.refId);
+    const keys = [
+      ...remind("2026-07-29T15:30:00Z", "18:00:00", 30),
+      ...remind("2026-07-29T15:45:00Z", "18:00:00", 15),
+      ...remind("2026-07-29T16:30:00Z", "19:00:00", 30),
+    ];
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(3);
   });
 
   it("fires a moved occurrence on its new date, still keyed on the old one", () => {
@@ -1342,7 +1360,7 @@ describe("task reminders", () => {
         ],
       }),
     );
-    expect(claims.map((c) => c.refId)).toEqual(["t-1:2026-07-29"]);
+    expect(claims.map((c) => c.refId)).toEqual(["t-1:2026-07-29:18:00-30m"]);
   });
 
   it("never nags about an occurrence already ticked off or skipped", () => {
