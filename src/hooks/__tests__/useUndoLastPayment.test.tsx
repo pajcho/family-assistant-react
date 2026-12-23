@@ -81,8 +81,13 @@ vi.mock("@/lib/supabase", () => ({
               rows().some((old) => onConflict.split(",").every((key) => old[key] === row[key]));
             return [...rows(), ...[added].flat().filter((row) => !isThere(row))];
           }),
-        update: (patch: Row) =>
-          write("update", () => rows().map((row) => (matches(row) ? { ...row, ...patch } : row))),
+        update: (patch: Row) => {
+          // The API skips an update without columns, and returns no row.
+          if (Object.keys(patch).length === 0) filters.push(() => false);
+          return write("update", () =>
+            rows().map((row) => (matches(row) ? { ...row, ...patch } : row)),
+          );
+        },
         delete: () => write("delete", () => rows().filter((row) => !matches(row))),
       };
     },
@@ -364,8 +369,51 @@ describe("saving the edit form of a bill", () => {
   });
 
   it.each([
+    // The type alone would leave a limited bill without its number of
+    // instalments, and the next payment would close it.
+    ["type", limited(4), { recurrence_period: "monthly", remaining_occurrences: null }],
+    ["amount", MONTHLY, { amount: 5000 }],
+    ["category", MONTHLY, { category_id: "category" }],
+    ["link", MONTHLY, { event_id: "event" }],
+  ])("keeps a new %s from another phone", async (_label, before, elsewhere) => {
+    const { edit } = setup(before);
+    db.tables.payments = [{ ...before, ...elsewhere }];
+
+    await edit({ name: "Struja i voda" });
+    expect(bill()).toEqual({ ...before, ...elsewhere, name: "Struja i voda" });
+  });
+
+  it.each([
+    [
+      "the number of instalments with the type",
+      limited(4),
+      { recurrence_period: "monthly", remaining_occurrences: null },
+      { remaining_occurrences: 6 },
+    ],
+    [
+      "the amount with its currency",
+      MONTHLY,
+      { amount: 5857.68, currency: "EUR", original_amount: 50, exchange_rate: 117.1535 },
+      { amount: 4500 },
+    ],
+    [
+      "a link as the only one",
+      { ...MONTHLY, activity_id: "activity" },
+      { activity_id: null, event_id: "event" },
+      { activity_id: null, birthday_id: "birthday" },
+    ],
+  ])("saves %s when another phone changed that too", async (_label, before, elsewhere, changes) => {
+    const { edit } = setup(before);
+    db.tables.payments = [{ ...before, ...elsewhere }];
+
+    await edit(changes);
+    expect(bill()).toEqual({ ...before, ...changes });
+  });
+
+  it.each([
     ["date", MONTHLY, { due_date: MOVED_TO }, "u međuvremenu plaćeno"],
     ["number of instalments", limited(3), { remaining_occurrences: 5 }, "u međuvremenu plaćeno"],
+    ["type", ONE_TIME, { is_recurring: true, recurrence_period: "monthly" }, "već plaćeno"],
   ])(
     "refuses a new %s once the instalment it shows is paid",
     async (_label, before, changes, message) => {
@@ -390,6 +438,12 @@ describe("saving the edit form of a bill", () => {
     const { edit } = setup(february);
     await edit({ name: "Struja i voda" });
     expect(bill()).toEqual({ ...february, name: "Struja i voda" });
+  });
+
+  it("saves new assignees alone", async () => {
+    const { edit } = setup(MONTHLY, { personIds: ["ana"] });
+    await expect(edit({}, ["vid"])).resolves.toEqual(MONTHLY);
+    expect(people()).toEqual(["vid"]);
   });
 
   // `saved` is a write that went through, but its answer got lost. The bill then

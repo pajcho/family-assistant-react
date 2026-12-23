@@ -109,6 +109,36 @@ export type UpdatePaymentInput = Partial<
   personIds?: string[];
 };
 
+type PaymentColumns = Omit<UpdatePaymentInput, "personIds">;
+type PaymentColumn = keyof PaymentColumns;
+
+const REPEAT_COLUMNS: ReadonlyArray<PaymentColumn> = [
+  "is_recurring",
+  "recurrence_period",
+  "recurrence_interval",
+  "remaining_occurrences",
+];
+
+/** Columns that only make sense together: when one changed, all are saved. */
+const SAVED_TOGETHER: ReadonlyArray<ReadonlyArray<PaymentColumn>> = [
+  REPEAT_COLUMNS,
+  ["amount", "currency", "original_amount", "exchange_rate"],
+  ["activity_id", "event_id", "birthday_id"],
+];
+
+/**
+ * What the user changed. The form sends back every field it shows, and the bill
+ * may have changed on another phone since it opened: saving the other fields too
+ * would undo that.
+ */
+function changedColumns(payment: Payment, columns: PaymentColumns): PaymentColumns {
+  const isChanged = (key: PaymentColumn) => key in columns && columns[key] !== payment[key];
+  const changed = (Object.keys(columns) as PaymentColumn[]).filter((key) =>
+    (SAVED_TOGETHER.find((group) => group.includes(key)) ?? [key]).some(isChanged),
+  );
+  return Object.fromEntries(changed.map((key) => [key, columns[key]])) as PaymentColumns;
+}
+
 /**
  * The day of the month a series is anchored to: the stored `due_anchor_day`,
  * else the day the live `due_date` sits on. Every monthly advance / revert
@@ -203,9 +233,9 @@ const MOVED_ON = "Ovo plaćanje je u međuvremenu plaćeno ili izmenjeno";
 
 /**
  * Throws if the bill is already paid. Paying, moving, skipping, pausing and
- * changing the date or the number of instalments in the edit form check this
- * before they write: the sheet or form may have been open since before the bill
- * was paid on another phone.
+ * changing the date or how the bill repeats in the edit form check this before
+ * they write: the sheet or form may have been open since before the bill was
+ * paid on another phone.
  *
  * A bill with more instalments to come is never `is_paid`: paying one moves
  * `due_date` to the next. A write meant for one instalment passes the `dueDate`
@@ -348,8 +378,8 @@ export function useCreatePayment() {
 }
 
 /**
- * Save an edited bill. A new date or number of instalments only while the
- * instalment the user sees is still unpaid.
+ * Save an edited bill: only what the user changed (see `changedColumns`), and a
+ * new date or repeat rule only while the instalment they see is still unpaid.
  *
  * The assignees go first and the bill last. The check compares the due date, so a
  * save that stopped halfway still passes it when the user tries again.
@@ -367,17 +397,13 @@ export function useUpdatePayment() {
       payment: Payment;
       payload: UpdatePaymentInput;
     }): Promise<Payment> => {
-      const { personIds, ...columns } = payload;
-      // The form sends every field back, but paying, skipping or pausing may have
-      // changed these since it opened. Write them only if the user did.
-      for (const key of ["due_date", "remaining_occurrences", "is_paused"] as const) {
-        if (columns[key] === payment[key]) delete columns[key];
-      }
+      const { personIds, ...fields } = payload;
+      const columns = changedColumns(payment, fields);
       const newDueDate = columns.due_date;
       // A bill that was already paid when the user opened it can be edited.
       if (
         !payment.is_paid &&
-        (newDueDate !== undefined || columns.remaining_occurrences !== undefined)
+        (newDueDate !== undefined || REPEAT_COLUMNS.some((key) => key in columns))
       ) {
         await assertPaymentUnpaid(payment.id, payment.due_date, newDueDate);
       }
@@ -389,6 +415,9 @@ export function useUpdatePayment() {
       const { data, error } = await supabase
         .from("payments")
         .update({
+          // Not a change. An update without columns is skipped, and the bill has
+          // to show who edited it last even when only its assignees changed.
+          id: payment.id,
           ...columns,
           // Re-picking the due date re-anchors the series: editing a bill onto the
           // 31st has to move the anchor too, otherwise the next advance would snap
