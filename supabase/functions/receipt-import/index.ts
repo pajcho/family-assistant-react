@@ -55,8 +55,9 @@ Deno.serve(async (req) => {
   // verify_jwt=true already gates this, but require the header explicitly too.
   const authorization = req.headers.get("Authorization");
   if (!authorization) return json({ error: "unauthorized" }, 401);
-  // A connected app never imports receipts. bump_receipt_import_rate() refuses
-  // it as well, but that would surface below as a misleading 429.
+  // A connected app saves a receipt through add_receipt of `mcp`, never here.
+  // bump_receipt_import_rate() refuses it as well, but that would surface below
+  // as a misleading 429.
   if (isOAuthClientToken(decodeAccessTokenClaims(authorization.replace(/^Bearer\s+/i, "")))) {
     return json({ error: CONNECTED_APP_REFUSAL }, 403);
   }
