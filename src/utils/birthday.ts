@@ -19,6 +19,15 @@ export function currentAge(birthDate: string): number {
   return differenceInYears(today, birth);
 }
 
+/** Age turned on a given occurrence - year difference, no Date arithmetic. */
+export function ageOnOccurrence(birthDate: string, occurrenceISO: string): number | null {
+  const born = Number(birthDate.slice(0, 4));
+  const year = Number(occurrenceISO.slice(0, 4));
+  if (!Number.isFinite(born) || !Number.isFinite(year)) return null;
+  const age = year - born;
+  return age > 0 && age < 130 ? age : null;
+}
+
 /** Next birthday date (this year or next). */
 export function nextBirthdayDate(birthDate: string): Date {
   const today = startOfToday();
