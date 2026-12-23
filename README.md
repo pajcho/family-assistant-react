@@ -56,10 +56,19 @@ The interface is in Serbian, with push reminders and realtime sync between famil
 
 A family member can ask Claude or ChatGPT about the family's plans: what is on this week, which
 bills are due, what is left of the budget. The AI app acts as that one signed-in member and sees
-exactly what the member sees in the app. It reads the calendar, activities, tasks, payments,
-expenses and the budget. It can add events, tasks, shopping items and expenses, and move or
-cancel events and termins. It never deletes anything. A change it makes is marked "preko
-povezane aplikacije" in the change history.
+exactly what the member sees in the app.
+
+- **It reads** the calendar, activities, school days and breaks, tasks, payments, expenses, the
+  items on scanned receipts and the budget.
+- **It adds** events, lists, tasks (also with a reminder or a repeat), shopping items, expenses,
+  and a fiscal receipt from the link in its QR code.
+- **It changes** what is already there: moves or cancels events and termins, ticks tasks off and
+  opens them again, changes a task, moves or skips one repeat, corrects an expense, and marks a
+  payment as paid (no money is moved).
+- **It never deletes** anything, and it does not undo a payment: that is done in the app.
+
+A change it makes is marked "preko povezane aplikacije" in the change history. Ticks and single
+repeats of a task are the exception: the history leaves them out, whoever changes them.
 
 First, a family admin turns on **Settings > Povezane aplikacije**. Then each member connects their
 own app with the server URL `https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/mcp` and

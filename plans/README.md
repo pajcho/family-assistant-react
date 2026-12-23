@@ -37,7 +37,7 @@ anywhere (see AGENTS.md) - ASCII `-` only.
 | 016  | Lists findable again (segment, scope, recency, remembered quick add)         | P1       | M      | 015                | DONE (2026-08-12, on `feat/tasks-and-reminders` itself; A + C + D + E2 all shipped, see section 13 for deviations; section 10's two remaining test files added 2026-08-14; search normalization still deferred)                |
 | 017  | Recurring tasks: no ticking ahead, visible debt, and a history               | P1       | L      | 015 (merged)       | DONE (2026-08-14, branch `feat/recurring-task-clarity`; not from the audits - maintainer-reported. 9 deviations in section 13, incl. the skip-over-finished-work guard. NOT merged, migration NOT pushed to prod)              |
 | 018  | Change history for every module ("Ko je šta menjao")                         | P2       | L      | none (from main)   | DONE (2026-08-14, branch `feat/change-history`; maintainer-requested, not from the audits. 3 commits = the 3 PRs in section 9, released together. Deviations in sections 4.2 and 9. NOT merged, migrations NOT pushed to prod) |
-| 019  | MCP server for AI apps, scoped to the signed-in family                       | P2       | L      | none (from main)   | TODO (planned 2026-12-09, rewritten 2026-12-19 from the MCP server map; maintainer-requested, not from the audits. Every decision closed: build PR 1 first, then PR 2 and PR 3)                                                |
+| 019  | MCP server for AI apps, scoped to the signed-in family                       | P2       | L      | none (from main)   | Releases 1 and 2 DONE and live (2026-12-20, PR #164; 2026-12-21, PR #165 and #166). Release 3, 11 more tools, built 2026-12-23 on `feat/mcp-full-support` (plan section 7.5)                                                   |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) |
 REJECTED (with one-line rationale).
@@ -229,7 +229,8 @@ await selection.
   exclude. Verified: trigger is `FOR EACH ROW` with no scope guard.
 - **SEC-05 (MED).** `receipt-import` validates the host allowlist correctly but
   fetches with `redirect: "follow"` and never re-validates after a redirect;
-  response body read with no size cap.
+  response body read with no size cap. DONE 2026-12-23 in
+  `_shared/receipt/fetch.ts` (plan 019, 7.5).
 - **SEC-06 (MED, conditional).** Six functions decode the JWT `sub` without
   verifying the signature, relying entirely on `config.toml` absence from the
   `verify_jwt = false` list. One config mistake turns `manage-family-login` /

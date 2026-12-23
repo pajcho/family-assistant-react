@@ -46,6 +46,34 @@ _Avoid_: project, folder
 The tasks that belong to no list. Each is seen by the whole family or, marked "Samo ja", only by its owner.
 _Avoid_: "no list" as a place, unsorted
 
+**Repeat**:
+One date of a repeating task. It can be done, moved to another day or skipped on its own, while the others stay.
+_Avoid_: occurrence, instance
+
+### School
+
+**School break**:
+Days with no school, on the same dates every year, for the children it covers.
+_Avoid_: holiday, vacation
+
+**Shift**:
+When a child goes to school that week, in the morning or in the afternoon. For most children it changes every week.
+_Avoid_: turn, rotation
+
+### Money
+
+**Payment**:
+A bill the family has to pay, once or again and again, with a due date. Marking it paid records the payment and makes the expense by itself. Serbian "plaćanje".
+_Avoid_: subscription; "račun", which means a receipt
+
+**Expense**:
+Money already spent, typed in by a member or made by a paid payment or a receipt.
+_Avoid_: transaction, cost
+
+**Receipt**:
+A Serbian fiscal receipt, saved from the link in its QR code as an expense with every item on it. Serbian "račun" or "fiskalni račun".
+_Avoid_: bill, invoice
+
 ### History
 
 **Change history**:
