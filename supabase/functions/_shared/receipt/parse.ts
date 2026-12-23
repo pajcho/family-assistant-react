@@ -1,4 +1,4 @@
-// supabase/functions/receipt-import/parse.ts
+// supabase/functions/_shared/receipt/parse.ts
 //
 // Pure parser for Serbian fiscal receipts (SUF / PURS). NO Deno APIs live here
 // so the whole module can be imported straight into vitest and tested against

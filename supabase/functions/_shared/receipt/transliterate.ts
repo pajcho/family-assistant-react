@@ -1,4 +1,4 @@
-// supabase/functions/receipt-import/transliterate.ts
+// supabase/functions/_shared/receipt/transliterate.ts
 //
 // Serbian Cyrillic → Serbian Latin (Gajica) transliteration. Pure module, no
 // Deno APIs - vitest imports it directly.

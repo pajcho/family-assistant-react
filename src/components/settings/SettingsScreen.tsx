@@ -294,7 +294,7 @@ function SettingsHub({ onOpenSection }: { onOpenSection: (next: SettingsSection)
           icon={SparklesIcon}
           tone="info"
           label="Povezane aplikacije"
-          hint="Claude i ChatGPT čitaju, dodaju, pomeraju i otkazuju, nikad ne brišu"
+          hint="Claude i ChatGPT čitaju, dodaju i menjaju, nikad ne brišu"
           value={connectedAppsOn ? <SettingsPill tone="pos">Uključeno</SettingsPill> : "Isključeno"}
           onClick={() => onOpenSection("connected-apps")}
         />

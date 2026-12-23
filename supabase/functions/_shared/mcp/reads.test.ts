@@ -62,6 +62,7 @@ function payment(over: Partial<PaymentRow>): PaymentRow {
     remaining_occurrences: null,
     is_paid: false,
     is_paused: false,
+    is_variable_amount: false,
     ...over,
   };
 }
@@ -284,7 +285,7 @@ describe("get_agenda", () => {
       (day(answer, "2026-12-21").termins as { person: string }[]).map((t) => t.person),
     ).toEqual(["Luka"]);
     expect(day(answer, "2026-12-22").payments_due).toEqual([
-      { name: "Trening", amount_rsd: 5000, repeats: "one-time" },
+      { payment_id: "mine", name: "Trening", amount_rsd: 5000, repeats: "one-time" },
     ]);
     expect(day(answer, "2026-12-22").birthdays).toEqual([{ name: "Baka", turns: 76 }]);
   });
@@ -351,7 +352,57 @@ describe("get_agenda", () => {
       }),
     );
     expect(day(answer, "2026-12-21").tasks_due).toEqual([
-      { title: "Usisati", due_time: "18:00", list: "Kuća", assignees: ["Luka"] },
+      { task_id: "t1", title: "Usisati", due_time: "18:00", list: "Kuća", assignees: ["Luka"] },
+    ]);
+  });
+
+  it("names a repeat by its usual date, and who has finished their own part", () => {
+    const answer = agendaAnswer(
+      agendaInput({
+        tasks: [
+          task({
+            id: "t1",
+            name: "Krevet",
+            due_date: "2026-12-21",
+            recurrence_period: "daily",
+            recurrence_until: "2026-12-21",
+            completion_mode: "per_assignee",
+          }),
+        ],
+        taskOccurrences: [
+          {
+            task_id: "t1",
+            occurrence_date: "2026-12-21",
+            person_id: null,
+            status: "moved",
+            moved_to_date: "2026-12-22",
+          },
+          {
+            task_id: "t1",
+            occurrence_date: "2026-12-21",
+            person_id: "luka",
+            status: "done",
+            moved_to_date: null,
+          },
+        ],
+        taskAssignees: [
+          { task_id: "t1", person_id: "luka" },
+          { task_id: "t1", person_id: "mia" },
+        ],
+      }),
+    );
+    expect(day(answer, "2026-12-22").tasks_due).toEqual([
+      {
+        task_id: "t1",
+        title: "Krevet",
+        list: "Inbox",
+        assignees: ["Luka", "Mia"],
+        repeats: "daily, until 2026-12-21",
+        repeat_date: "2026-12-21",
+        moved_from: "2026-12-21",
+        each_does_own: true,
+        finished_by: ["Luka"],
+      },
     ]);
   });
 });
@@ -405,6 +456,63 @@ describe("search", () => {
         cancelled: true,
         link: "https://app.example/family/events",
       },
+    ]);
+  });
+
+  it("gives tasks and payments their ids, and a repeating task no due date", () => {
+    const found = { scope: "family", owner_id: "luka", list_name: null, is_completed: false };
+    const answer = searchAnswer({
+      appUrl: APP,
+      callerId: "nikola",
+      query: "voda",
+      events: [],
+      activities: [],
+      lists: [],
+      tasks: [
+        { ...found, id: "t1", name: "Voda", due_date: "2026-12-21", recurrence_period: null },
+        { ...found, id: "t2", name: "Voda", due_date: "2026-01-01", recurrence_period: "daily" },
+        {
+          ...found,
+          id: "t3",
+          name: "Voda",
+          due_date: null,
+          recurrence_period: null,
+          is_completed: true,
+          list_name: "Kupovina",
+        },
+        {
+          ...found,
+          id: "t4",
+          name: "Tuđa voda",
+          due_date: null,
+          recurrence_period: null,
+          scope: "personal",
+        },
+      ],
+      payments: [
+        {
+          ...payment({ id: "p1", name: "Voda" }),
+          // Moved, so it is due on the day mark_payment_paid asks for.
+          payment_overrides: [
+            {
+              payment_id: "p1",
+              occurrence_date: "2026-12-22",
+              action: "reschedule",
+              override_date: "2026-12-28",
+            },
+          ],
+        },
+      ],
+      birthdays: [],
+      external: [],
+    });
+    expect(answer.tasks).toEqual([
+      { task_id: "t1", title: "Voda", list: "Inbox", due_date: "2026-12-21" },
+      { task_id: "t2", title: "Voda", list: "Inbox", repeats: true },
+      { task_id: "t3", title: "Voda", list: "Kupovina", done: true },
+    ]);
+    expect(answer.payments).toMatchObject([
+      { payment_id: "p1", name: "Voda", due_date: "2026-12-28" },
     ]);
   });
 });
@@ -468,6 +576,7 @@ describe("get_family", () => {
     });
     expect(answer.links).toEqual({
       calendar_day: "https://app.example/family/calendar?day=YYYY-MM-DD",
+      activities: "https://app.example/family/activities",
       tasks_without_list: "https://app.example/family/tasks/inbox",
       expenses: "https://app.example/family/money?tab=expenses",
       payments: "https://app.example/family/money?tab=payments",
@@ -513,25 +622,81 @@ describe("list_tasks", () => {
         name: "Kupovina",
         shopping: true,
         link: "https://app.example/family/tasks/l1",
-        open_tasks: [{ title: "Mleko", department: "dairy" }],
+        open_tasks: [{ task_id: "t1", title: "Mleko", department: "dairy" }],
       },
     ]);
     expect(answer.without_list).toEqual({
       link: "https://app.example/family/tasks/inbox",
       open_tasks: [
         {
+          task_id: "t3",
           title: "Smeće",
           due_date: "2026-12-22",
           assignees: ["Luka"],
           repeats: "weekly on Tuesday",
+          repeat_date: "2026-12-22",
+          // Nobody ticked the three Tuesdays before it.
+          late_repeat_dates: ["2026-12-01", "2026-12-08", "2026-12-15"],
         },
       ],
     });
   });
 });
 
+describe("list_tasks, a task each person finishes for themselves", () => {
+  it("shows the caller their own next and late repeats", () => {
+    const answer = (callerId: string) =>
+      tasksAnswer({
+        now: NOW,
+        appUrl: APP,
+        callerId,
+        members,
+        lists: [],
+        withInbox: true,
+        tasks: [
+          task({
+            id: "t1",
+            name: "Krevet",
+            due_date: "2026-12-19",
+            recurrence_period: "daily",
+            completion_mode: "per_assignee",
+          }),
+        ],
+        taskOccurrences: ["2026-12-19", "2026-12-20"].map((date) => ({
+          task_id: "t1",
+          occurrence_date: date,
+          person_id: "luka",
+          status: "done" as const,
+          moved_to_date: null,
+        })),
+        taskAssignees: [
+          { task_id: "t1", person_id: "luka" },
+          { task_id: "t1", person_id: "mia" },
+        ],
+      }).without_list?.open_tasks[0];
+    expect(answer("luka")).toEqual({
+      task_id: "t1",
+      title: "Krevet",
+      due_date: "2026-12-21",
+      assignees: ["Luka", "Mia"],
+      repeats: "daily",
+      repeat_date: "2026-12-21",
+      each_does_own: true,
+    });
+    // Mia still owes both, and a parent sees what anybody still owes.
+    for (const callerId of ["mia", "nikola"]) {
+      expect(answer(callerId)).toMatchObject({
+        due_date: "2026-12-20",
+        repeat_date: "2026-12-20",
+        late_repeat_dates: ["2026-12-19"],
+      });
+    }
+  });
+});
+
 describe("list_expenses", () => {
   const expense = (i: number): ExpenseRow => ({
+    id: `x${i}`,
     spent_on: "2026-12-01",
     amount: 100 + i,
     currency: "RSD",
@@ -560,6 +725,7 @@ describe("list_expenses", () => {
     expect(answer.expenses).toHaveLength(200);
     expect(answer.total_rsd).toBe(1_000_000);
     expect(answer.expenses[0]).toEqual({
+      expense_id: "x0",
       date: "2026-12-01",
       amount_rsd: 100,
       category: "Hrana",
@@ -631,6 +797,7 @@ describe("list_payments", () => {
     });
     expect(answer.unpaid).toEqual([
       {
+        payment_id: "late",
         name: "Internet",
         amount_rsd: 5000,
         due_date: "2026-12-10",
@@ -638,6 +805,7 @@ describe("list_payments", () => {
         repeats: "monthly",
       },
       {
+        payment_id: "moved",
         name: "Vrtić",
         amount_rsd: 5000,
         due_date: "2026-12-29",

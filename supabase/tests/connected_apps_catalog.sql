@@ -11,8 +11,9 @@
 -- What it checks, all from 20261219220818_ai_token_guards.sql:
 --   - every table in `public` has RLS;
 --   - every such table has the four RESTRICTIVE "Connected apps" policies for
---     `authenticated`, each built on `public.is_oauth_client()`, the read one
---     with the `private.is_mcp_request()` header exception;
+--     `authenticated`, and each one is exactly its guard: closed to a connected
+--     app, or with the `private.is_mcp_request()` header exception, which the
+--     read policies have;
 --   - every deny-list table also has "Connected apps: no reads";
 --   - no policy reads its own table through a sub-select. Once the guards put
 --     a sub-select into every table's policies, Postgres rejects that as
@@ -27,16 +28,19 @@
 --
 -- Release 2 adds its own branches. PR 2 (20261220122211_connected_apps_switch.sql):
 --   - `families.connected_apps_enabled` exists, NOT NULL, default false;
---   - the header exception sits only on the write set (plan 019, 7.1): no
---     "Connected apps" insert, update or delete policy mentions
---     `private.is_mcp_request()` outside it, and every pair in it has it, after
---     `NOT is_oauth_client()` (an update policy in USING and WITH CHECK alike).
+--   - the header exception is on the insert and update policies of the write
+--     set (plan 019, 7.1) and on no other write.
 -- PR 3 (20261220134827_connected_app_writes.sql) fills `write_set`, and:
 --   - `audit_log.via_client_id` and `activity_overrides.created_by_id`,
 --     `updated_by_id` and `via_client_id` exist;
 --   - `audit_columns('events')` records `reschedule_reason`;
 --   - `log_audit_change()` writes `via_client_id`;
 --   - `activity_overrides` has its two actor triggers and its mark trigger.
+-- 20261223173542_connected_app_more_writes.sql adds to `write_set`, puts
+-- `bump_ai_receipt_rate` on the reviewed list, and:
+--   - `pay_bill` and `bump_ai_receipt_rate` exist, `authenticated` can run
+--     them and `anon` cannot, and `pay_bill` has the caller's rights, so RLS
+--     keeps it to the family.
 
 WITH rls_tables AS (
   SELECT c.oid, c.relname
@@ -44,14 +48,21 @@ WITH rls_tables AS (
   JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relrowsecurity
 ),
--- One row per policy every RLS table must have. `qual` and `check` are LIKE
--- patterns for the USING and WITH CHECK expressions, '' when there must be
--- none.
-expected (polname, cmd, qual, "check") AS (
-  VALUES ('Connected apps: reads', 'r', '%NOT%is_oauth_client%OR%is_mcp_request%', ''),
-         ('Connected apps: inserts', 'a', '', '%NOT%is_oauth_client%'),
-         ('Connected apps: updates', 'w', '%NOT%is_oauth_client%', '%NOT%is_oauth_client%'),
-         ('Connected apps: deletes', 'd', '%NOT%is_oauth_client%', '')
+-- The two guards a "Connected apps" policy can be, as Postgres prints them.
+-- They are compared whole, so an expression that only mentions the helpers
+-- does not pass. Spaces are left out, and `public.` too: it comes and goes with
+-- the search_path of whoever runs this.
+guards (closed, via_mcp) AS (
+  VALUES ('(NOT(SELECTis_oauth_client()ASis_oauth_client))',
+          '((NOT(SELECTis_oauth_client()ASis_oauth_client))OR(SELECTprivate.is_mcp_request()ASis_mcp_request))')
+),
+policies AS (
+  SELECT p.polrelid, p.polname, p.polcmd::text AS cmd,
+         regexp_replace(pg_get_expr(p.polqual, p.polrelid), '\s|public\.', '', 'g') AS qual,
+         regexp_replace(pg_get_expr(p.polwithcheck, p.polrelid), '\s|public\.', '', 'g') AS "check"
+  FROM pg_policy p
+  WHERE NOT p.polpermissive
+    AND p.polroles = ARRAY['authenticated'::regrole]::oid[]
 ),
 deny_list (name) AS (
   SELECT unnest(ARRAY[
@@ -62,12 +73,35 @@ deny_list (name) AS (
   ])
 ),
 -- The table and command pairs where `mcp`'s header lets a connected app
--- write ('a' insert, 'w' update; never 'd'), plan 019 7.1. `lists` is there
--- only because adding a task bumps its list.
+-- write ('a' insert, 'w' update; never 'd'), plan 019 7.1 and 7.5. `lists` has
+-- its update only because a change to a task bumps its list.
 write_set (relname, cmd) AS (
   VALUES ('events', 'a'), ('event_participants', 'a'), ('tasks', 'a'),
          ('task_assignees', 'a'), ('expenses', 'a'), ('activity_overrides', 'a'),
-         ('events', 'w'), ('activity_overrides', 'w'), ('lists', 'w')
+         ('lists', 'a'), ('task_occurrences', 'a'), ('payment_history', 'a'),
+         ('receipts', 'a'), ('receipt_items', 'a'),
+         ('events', 'w'), ('activity_overrides', 'w'), ('lists', 'w'),
+         ('tasks', 'w'), ('task_occurrences', 'w'), ('expenses', 'w'),
+         ('payments', 'w'), ('receipts', 'w'), ('receipt_items', 'w')
+),
+-- One row per policy every RLS table must have. A read or a delete has only
+-- USING, an insert only WITH CHECK, an update both.
+expected AS (
+  SELECT t.oid, t.relname, e.polname, e.cmd,
+         CASE WHEN e.cmd <> 'a' THEN x.guard END AS qual,
+         CASE WHEN e.cmd IN ('a', 'w') THEN x.guard END AS "check"
+  FROM rls_tables t
+  CROSS JOIN (VALUES ('Connected apps: reads', 'r'), ('Connected apps: inserts', 'a'),
+                     ('Connected apps: updates', 'w'), ('Connected apps: deletes', 'd')) AS e (polname, cmd)
+  CROSS JOIN guards g
+  CROSS JOIN LATERAL (
+    SELECT CASE
+      WHEN e.cmd = 'r' OR EXISTS (
+        SELECT 1 FROM write_set w WHERE w.relname = t.relname::text AND w.cmd = e.cmd
+      ) THEN g.via_mcp
+      ELSE g.closed
+    END AS guard
+  ) x
 )
 SELECT 'table without RLS: ' || c.relname AS problem
 FROM pg_class c
@@ -75,18 +109,15 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relrowsecurity
 
 UNION ALL
-SELECT 'missing or wrong policy "' || e.polname || '" on ' || t.relname
-FROM rls_tables t
-CROSS JOIN expected e
+SELECT 'missing or wrong policy "' || e.polname || '" on ' || e.relname
+FROM expected e
 WHERE NOT EXISTS (
-  SELECT 1 FROM pg_policy p
-  WHERE p.polrelid = t.oid
+  SELECT 1 FROM policies p
+  WHERE p.polrelid = e.oid
     AND p.polname = e.polname
-    AND p.polcmd = e.cmd
-    AND NOT p.polpermissive
-    AND p.polroles = ARRAY['authenticated'::regrole]::oid[]
-    AND coalesce(pg_get_expr(p.polqual, p.polrelid), '') LIKE e.qual
-    AND coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') LIKE e."check"
+    AND p.cmd = e.cmd
+    AND p.qual IS NOT DISTINCT FROM e.qual
+    AND p."check" IS NOT DISTINCT FROM e."check"
 )
 
 UNION ALL
@@ -99,14 +130,11 @@ SELECT 'missing or wrong "Connected apps: no reads" on ' || d.name
 FROM deny_list d
 WHERE to_regclass('public.' || d.name) IS NOT NULL
   AND NOT EXISTS (
-    SELECT 1 FROM pg_policy p
+    SELECT 1 FROM policies p, guards g
     WHERE p.polrelid = to_regclass('public.' || d.name)
       AND p.polname = 'Connected apps: no reads'
-      AND p.polcmd = 'r'
-      AND NOT p.polpermissive
-      AND p.polroles = ARRAY['authenticated'::regrole]::oid[]
-      AND pg_get_expr(p.polqual, p.polrelid) LIKE '%NOT%is_oauth_client%'
-      AND pg_get_expr(p.polqual, p.polrelid) NOT LIKE '%is_mcp_request%'
+      AND p.cmd = 'r'
+      AND p.qual = g.closed
   )
 
 UNION ALL
@@ -161,7 +189,10 @@ WHERE n.nspname = 'public'
     'is_family_admin', 'profile_has_login',
     -- Write only for a kid session, which never holds a connected app's token:
     -- kid_complete_task raises for any other session, kid_set_theme is a no-op.
-    'kid_complete_task', 'kid_set_theme'
+    'kid_complete_task', 'kid_set_theme',
+    -- Only for a connected app, and only with mcp's header: it counts the
+    -- receipts AI apps fetch and refuses every other caller.
+    'bump_ai_receipt_rate'
   ])
   AND NOT EXISTS (
     SELECT 1 FROM pg_depend d
@@ -179,33 +210,6 @@ WHERE NOT EXISTS (
     AND NOT a.attisdropped
     AND a.attnotnull
     AND pg_get_expr(d.adbin, d.adrelid) = 'false'
-)
-
-UNION ALL
-SELECT 'policy "' || p.polname || '" on ' || c.relname
-       || ' lets mcp''s header write outside the write set'
-FROM pg_policy p
-JOIN pg_class c ON c.oid = p.polrelid
-JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public'
-  AND p.polname IN ('Connected apps: inserts', 'Connected apps: updates', 'Connected apps: deletes')
-  AND concat_ws(' ', pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
-      LIKE '%is_mcp_request%'
-  AND (p.polcmd = 'd' OR NOT EXISTS (
-    SELECT 1 FROM write_set w WHERE w.relname = c.relname::text AND w.cmd = p.polcmd::text
-  ))
-
-UNION ALL
-SELECT 'write set: ' || w.relname || ' (' || w.cmd || ') has no header exception'
-FROM write_set w
-WHERE NOT EXISTS (
-  SELECT 1 FROM pg_policy p
-  WHERE p.polrelid = to_regclass('public.' || w.relname)
-    AND p.polcmd::text = w.cmd
-    AND p.polname IN ('Connected apps: inserts', 'Connected apps: updates')
-    AND pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%NOT%is_oauth_client%OR%is_mcp_request%'
-    AND (w.cmd = 'a'
-         OR pg_get_expr(p.polqual, p.polrelid) LIKE '%NOT%is_oauth_client%OR%is_mcp_request%')
 )
 
 UNION ALL
@@ -247,6 +251,18 @@ WHERE NOT EXISTS (
     AND t.tgfoid = to_regprocedure(x.fn)
     AND t.tgtype = x.tgtype
     AND t.tgenabled <> 'D'
+)
+
+UNION ALL
+SELECT 'function ' || x.fn || ' is missing or has the wrong rights'
+FROM (VALUES ('public.pay_bill(uuid,date,date,numeric,text,numeric,numeric)', false),
+             ('public.bump_ai_receipt_rate()', true)) AS x (fn, definer)
+WHERE NOT EXISTS (
+  SELECT 1 FROM pg_proc p
+  WHERE p.oid = to_regprocedure(x.fn)
+    AND p.prosecdef = x.definer
+    AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+    AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
 )
 
 ORDER BY 1;

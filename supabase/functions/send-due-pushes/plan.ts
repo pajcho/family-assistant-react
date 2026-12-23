@@ -823,9 +823,11 @@ function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[]
 // about it (a child usually has no login at all). The one narrowing is
 // `taskVisibleTo`: a personal task never leaves its owner.
 //
-// The idempotency key is `<task_id>:<occurrence_date>`, keyed on the SERIES date
-// rather than the effective one, so moving an occurrence does not hand it a
-// fresh slot and a second push.
+// The idempotency key is `<task_id>:<occurrence_date>:<offset>`. It holds the
+// SERIES date rather than the effective one, so moving an occurrence does not
+// hand it a fresh slot and a second push. It holds the time and the offset
+// ("18:00-30m", or "2d" for an all-day task), so a reminder the family sets
+// anew after the first one went out still goes out.
 
 function planTaskReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const out: PlannedClaim[] = [];
@@ -839,7 +841,8 @@ function planTaskReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
     const members = idx.profilesByFamily.get(task.family_id) ?? [];
     if (members.length === 0) continue;
 
-    const refId = `${task.id}:${inst.occurrenceDate}`;
+    const offset = timed ? `${task.due_time?.slice(0, 5)}-${remindMinutes}m` : `${remindDays}d`;
+    const refId = `${task.id}:${inst.occurrenceDate}:${offset}`;
     // A timed task has a wall clock to count back from; an all-day one lands on
     // whatever morning time the recipient set, so its fire time is per member.
     const timedFire =

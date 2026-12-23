@@ -17,12 +17,8 @@
 // verify_jwt = true (see supabase/config.toml): called from the client with the
 // member's session, so the platform rejects unauthenticated calls before we run.
 //
-// SSRF guard: we ONLY ever fetch https://suf.purs.gov.rs/v/… - protocol, exact
-// host and path prefix are all validated before the outbound fetch, so this
-// endpoint can't be turned into a proxy for arbitrary URLs.
-//
-// The parser + transliterator live in sibling pure modules parse.ts /
-// transliterate.ts (no Deno APIs) so vitest exercises them directly.
+// The fetch with its SSRF guard (only https://suf.purs.gov.rs/v/…), the parser
+// and the transliterator live in _shared/receipt/, which `mcp` uses too.
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
@@ -31,9 +27,9 @@ import {
   decodeAccessTokenClaims,
   isOAuthClientToken,
 } from "../_shared/authProof.ts";
+import { loadReceipt, ReceiptFetchError, validateReceiptUrl } from "../_shared/receipt/fetch.ts";
+import { ReceiptParseError } from "../_shared/receipt/parse.ts";
 import { publishableKey } from "../_shared/supabaseKeys.ts";
-import { parseReceiptHtml, ReceiptParseError } from "./parse.ts";
-import { transliterateReceipt } from "./transliterate.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -41,18 +37,11 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const ALLOWED_HOST = "suf.purs.gov.rs";
-const ALLOWED_PATH_PREFIX = "/v/";
-const FETCH_TIMEOUT_MS = 10_000;
 // Per-receipt refresh cooldown. The ENFORCED value lives in the
 // `claim_receipt_refresh` SQL function (migration 20260719000000); this copy
 // only backfills `retryAfterSeconds` if the RPC response ever lacks it. The
 // client mirrors it too (RECEIPT_REFRESH_COOLDOWN_SECONDS) for the countdown.
 const REFRESH_COOLDOWN_SECONDS = 180;
-// A browser-ish UA - the PURS page has been known to vary its output for
-// obvious bots. Keep it plausible without impersonating a specific version.
-const USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
 interface Body {
   url?: unknown;
@@ -66,8 +55,9 @@ Deno.serve(async (req) => {
   // verify_jwt=true already gates this, but require the header explicitly too.
   const authorization = req.headers.get("Authorization");
   if (!authorization) return json({ error: "unauthorized" }, 401);
-  // A connected app never imports receipts. bump_receipt_import_rate() refuses
-  // it as well, but that would surface below as a misleading 429.
+  // A connected app saves a receipt through add_receipt of `mcp`, never here.
+  // bump_receipt_import_rate() refuses it as well, but that would surface below
+  // as a misleading 429.
   if (isOAuthClientToken(decodeAccessTokenClaims(authorization.replace(/^Bearer\s+/i, "")))) {
     return json({ error: CONNECTED_APP_REFUSAL }, 403);
   }
@@ -99,39 +89,12 @@ Deno.serve(async (req) => {
     if (gate) return gate;
   }
 
-  // ── Fetch the verification page (bounded, SSRF-safe target) ────────────────
-  let html: string;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  // ── Fetch the verification page, parse it, transliterate to Latin ─────────
   try {
-    const res = await fetch(target, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: "text/html,application/xhtml+xml",
-        "Accept-Language": "sr,en;q=0.8",
-      },
-    });
-    if (!res.ok) {
-      return json({ error: `Nismo mogli da učitamo račun (status ${res.status}).` }, 502);
-    }
-    html = await res.text();
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      return json({ error: "Učitavanje računa je isteklo. Pokušaj ponovo." }, 504);
-    }
-    return json({ error: "Nismo mogli da se povežemo sa poreskom stranicom." }, 502);
-  } finally {
-    clearTimeout(timer);
-  }
-
-  // ── Parse + transliterate to Latin ─────────────────────────────────────────
-  try {
-    const receipt = transliterateReceipt(parseReceiptHtml(html));
+    const receipt = await loadReceipt(target);
     return json({ receipt: { ...receipt, receiptUrl: target } }, 200);
   } catch (err) {
+    if (err instanceof ReceiptFetchError) return json({ error: err.message }, err.status);
     if (err instanceof ReceiptParseError) {
       return json({ error: err.message, code: err.code }, 422);
     }
@@ -169,32 +132,6 @@ async function claimRefreshCooldown(
     },
     429,
   );
-}
-
-type UrlValidation = { url: string } | { error: string };
-
-/** SSRF guard + input validation for the incoming receipt URL. */
-function validateReceiptUrl(raw: unknown): UrlValidation {
-  if (typeof raw !== "string" || raw.trim() === "") {
-    return { error: "Nedostaje link računa." };
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(raw.trim());
-  } catch {
-    return { error: "Link računa nije ispravan." };
-  }
-  if (parsed.protocol !== "https:") {
-    return { error: "Link mora počinjati sa https." };
-  }
-  // Exact host match (not endsWith) so e.g. "suf.purs.gov.rs.evil.com" is rejected.
-  if (parsed.hostname !== ALLOWED_HOST) {
-    return { error: "Link mora biti sa suf.purs.gov.rs." };
-  }
-  if (!parsed.pathname.startsWith(ALLOWED_PATH_PREFIX)) {
-    return { error: "Link računa nije ispravan." };
-  }
-  return { url: parsed.toString() };
 }
 
 function json(payload: unknown, status = 200): Response {

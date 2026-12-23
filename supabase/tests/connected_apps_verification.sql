@@ -29,7 +29,9 @@
 -- PR 2 and PR 3 of plan 019 add their sections before the ROLLBACK: PR 2 adds
 -- section 9, the family switch; PR 3 adds section 10, the writes through mcp
 -- and the connected-app mark, and section 6 expects the header to open the
--- write set of 20261220134827_connected_app_writes.sql.
+-- write set of 20261220134827_connected_app_writes.sql and
+-- 20261223173542_connected_app_more_writes.sql. Section 11 is the
+-- latter's own: lists, ticks, corrections, bills and receipts.
 
 \set ON_ERROR_STOP on
 \pset tuples_only on
@@ -98,16 +100,21 @@ LANGUAGE sql AS $$
   ]
 $$;
 
--- The write set of plan 019 (7.1), 20261220134827_connected_app_writes.sql:
--- the INSERTs and UPDATEs mcp's header lets a connected app make, as
--- '<table> insert' and '<table> update'. No DELETE is ever in it.
+-- The write set of plan 019 (7.1 and 7.5), 20261220134827_connected_app_writes.sql
+-- and 20261223173542_connected_app_more_writes.sql: the INSERTs and
+-- UPDATEs mcp's header lets a connected app make, as '<table> insert' and
+-- '<table> update'. No DELETE is ever in it.
 CREATE FUNCTION pg_temp.write_set()
 RETURNS text[]
 LANGUAGE sql AS $$
   SELECT ARRAY[
     'activity_overrides insert', 'event_participants insert', 'events insert',
-    'expenses insert', 'task_assignees insert', 'tasks insert',
-    'activity_overrides update', 'events update', 'lists update'
+    'expenses insert', 'lists insert', 'payment_history insert',
+    'receipt_items insert', 'receipts insert', 'task_assignees insert',
+    'task_occurrences insert', 'tasks insert',
+    'activity_overrides update', 'events update', 'expenses update',
+    'lists update', 'payments update', 'receipt_items update',
+    'receipts update', 'task_occurrences update', 'tasks update'
   ]
 $$;
 
@@ -190,9 +197,9 @@ BEGIN
   RETURN result;
 END $$;
 
--- One valid INSERT per table on the write set of plan 019 (7.1) plus `lists`
--- and `payments`, each undone: {table: result}. Every row passes the
--- family's own policies, so for an app session each one inserts.
+-- One valid INSERT per table on the write set plus `payments`, which stays
+-- outside it, each undone: {table: result}. Every row passes the family's own
+-- policies, so for an app session each one inserts.
 CREATE FUNCTION pg_temp.inserts()
 RETURNS jsonb
 LANGUAGE plpgsql AS $$
@@ -223,6 +230,22 @@ BEGIN
     'lists', pg_temp.try(format(
       'INSERT INTO public.lists (family_id, owner_id, name, scope) VALUES (%L, auth.uid(), %L, %L)',
       fam, 'Connected apps check', 'family')),
+    'task_occurrences', pg_temp.try(format(
+      'INSERT INTO public.task_occurrences (task_id, occurrence_date, status, completed_at)
+       VALUES (%L, current_date, %L, now())',
+      pg_temp.id('repeating_task'), 'done')),
+    'payment_history', pg_temp.try(format(
+      'INSERT INTO public.payment_history (payment_id, family_id, amount, due_date, paid_date)
+       VALUES (%L, %L, 100, current_date, now())',
+      pg_temp.id('bill'), fam)),
+    'receipts', pg_temp.try(format(
+      'INSERT INTO public.receipts (family_id, receipt_url, total_amount, issued_on)
+       VALUES (%L, %L, 100, current_date)',
+      fam, 'https://receipt.invalid/connected-apps-check-insert')),
+    'receipt_items', pg_temp.try(format(
+      'INSERT INTO public.receipt_items (receipt_id, family_id, idx, name, total)
+       VALUES (%L, %L, 99, %L, 100)',
+      pg_temp.id('receipt'), fam, 'Connected apps check')),
     'payments', pg_temp.try(format(
       'INSERT INTO public.payments (family_id, name, amount, due_date) VALUES (%L, %L, 100, current_date)',
       fam, 'Connected apps check'))
@@ -425,6 +448,25 @@ INSERT INTO tasks (family_id, list_id, name) VALUES (:'fam', :'list', 'Connected
 RETURNING id AS task \gset
 INSERT INTO task_assignees (task_id, person_id, family_id) VALUES (:'task', :'kid_profile', :'fam');
 
+-- For the later writes: a task that repeats every week, a monthly bill, an
+-- expense, and a receipt with one line nobody claimed.
+INSERT INTO tasks (family_id, list_id, name, due_date, recurrence_period)
+VALUES (:'fam', :'list', 'Connected apps check, weekly', current_date, 'weekly')
+RETURNING id AS repeating_task \gset
+INSERT INTO task_occurrences (task_id, occurrence_date, status, completed_at)
+VALUES (:'repeating_task', current_date - 7, 'done', now());
+INSERT INTO payments (family_id, name, amount, due_date, due_anchor_day, is_recurring, recurrence_period)
+VALUES (:'fam', 'Connected apps check, bill', 3000, current_date, extract(day FROM current_date), true, 'monthly')
+RETURNING id AS bill \gset
+INSERT INTO expenses (family_id, amount, spent_on, note)
+VALUES (:'fam', 100, current_date, 'Connected apps check')
+RETURNING id AS expense \gset
+INSERT INTO receipts (family_id, receipt_url, total_amount, issued_on)
+VALUES (:'fam', 'https://receipt.invalid/connected-apps-check', 100, current_date)
+RETURNING id AS receipt \gset
+INSERT INTO receipt_items (receipt_id, family_id, idx, name, total)
+VALUES (:'receipt', :'fam', 0, 'Connected apps check', 100);
+
 -- A row in every deny-list table that the admin's own session can see.
 INSERT INTO kid_devices (profile_id, family_id, token_hash) VALUES (:'kid_profile', :'fam', 'connected-apps-check');
 INSERT INTO kid_invites (profile_id, family_id, token_hash, expires_at)
@@ -454,7 +496,9 @@ SELECT bool_and(set_config('connected_apps_check.' || k, v, true) IS NOT NULL) A
 FROM (VALUES ('fam', :'fam'), ('admin', :'admin'), ('member', :'member'),
              ('kid_profile', :'kid_profile'), ('kid_user', :'kid_user'),
              ('event', :'event'), ('list', :'list'), ('task', :'task'),
-             ('schedule', :'schedule'), ('other_fam', :'other_fam')) AS ids (k, v)
+             ('schedule', :'schedule'), ('other_fam', :'other_fam'),
+             ('repeating_task', :'repeating_task'), ('bill', :'bill'),
+             ('expense', :'expense'), ('receipt', :'receipt')) AS ids (k, v)
 \gset
 
 -- A throwaway header secret, in Vault and in a setting the sessions read.
@@ -569,7 +613,8 @@ SELECT pg_temp.become('the admin, app session', :'admin');
 SELECT pg_temp.check('auth.uid() is the admin', auth.uid()::text = :'admin');
 SELECT pg_temp.visible() AS admin_visible,
        pg_temp.writes() AS admin_writes,
-       pg_temp.try('SELECT public.bump_receipt_import_rate()') AS admin_bump
+       pg_temp.try('SELECT public.bump_receipt_import_rate()') AS admin_bump,
+       pg_temp.try('SELECT public.bump_ai_receipt_rate()') AS admin_ai_bump
 \gset
 SELECT pg_temp.check('the admin''s own session inserts into every table of the write set',
   NOT EXISTS (
@@ -593,6 +638,8 @@ WHERE v.key = ANY (pg_temp.deny_list()) AND v.value::bigint > 0;
 SELECT pg_temp.check('google_connections_safe shows the admin their own connection',
   (:'admin_visible'::jsonb ->> 'google_connections_safe')::bigint >= 1);
 SELECT pg_temp.check('bump_receipt_import_rate() runs for an app session', :'admin_bump' = 'rows 1', :'admin_bump');
+SELECT pg_temp.check('bump_ai_receipt_rate() refuses an app session',
+  :'admin_ai_bump' = '42501 Only the mcp function counts AI receipts.', :'admin_ai_bump');
 
 SELECT pg_temp.become('the member, app session', :'member');
 SELECT pg_temp.check('auth.uid() is the member', auth.uid()::text = :'member');
@@ -692,7 +739,8 @@ SELECT pg_temp.check('auth.uid() is the admin', auth.uid()::text = :'admin');
 SELECT pg_temp.visible() AS ai_visible,
        pg_temp.write_sweep() AS ai_sweep,
        pg_temp.inserts() AS ai_inserts,
-       pg_temp.try('SELECT public.bump_receipt_import_rate()') AS ai_bump
+       pg_temp.try('SELECT public.bump_receipt_import_rate()') AS ai_bump,
+       pg_temp.try('SELECT public.bump_ai_receipt_rate()') AS ai_ai_bump
 \gset
 SELECT pg_temp.check('no header: every table and view reads zero rows',
   NOT EXISTS (SELECT 1 FROM jsonb_each_text(:'ai_visible'::jsonb) v WHERE v.value::bigint > 0),
@@ -702,6 +750,10 @@ SELECT pg_temp.check('no header: no UPDATE or DELETE touches a row in any table,
   pg_temp.writes_that_got_through(:'ai_sweep'::jsonb, :'ai_inserts'::jsonb, false));
 SELECT pg_temp.check('no header: bump_receipt_import_rate() refuses a connected app',
   :'ai_bump' = '42501 Connected apps cannot import receipts.', :'ai_bump');
+SELECT pg_temp.check('no header: bump_ai_receipt_rate() refuses a connected app too',
+  :'ai_ai_bump' = '42501 Only the mcp function counts AI receipts.', :'ai_ai_bump');
+SELECT pg_temp.check('no header: pay_bill() finds no bill',
+  public.pay_bill(:'bill', current_date, NULL, 3000) ->> 'status' = 'changed');
 
 SELECT pg_temp.become('the admin through a connected app, wrong header', :'admin', 'test-client', 'not-the-secret');
 SELECT pg_temp.visible() AS ai_wrong_visible,
@@ -748,9 +800,10 @@ SELECT pg_temp.check('with the header: the deny-list tables and google_connectio
 SELECT pg_temp.check('with the header: another family''s expenses and events stay invisible',
   (SELECT count(*) FROM public.expenses WHERE family_id::text = pg_temp.id('other_fam')) = 0
   AND (SELECT count(*) FROM public.events WHERE family_id::text = pg_temp.id('other_fam')) = 0);
--- 20261220134827_connected_app_writes.sql opens INSERT and UPDATE with the
--- header on the write set, and nowhere else: UPDATE on tasks or expenses and
--- INSERT on lists or payments stay refused, and no DELETE touches a row.
+-- 20261220134827_connected_app_writes.sql and
+-- 20261223173542_connected_app_more_writes.sql open INSERT and UPDATE
+-- with the header on the write set, and nowhere else: INSERT on payments and
+-- UPDATE on families or activities stay refused, and no DELETE touches a row.
 SELECT pg_temp.check('with the header: outside the write set no UPDATE or DELETE touches a row, and INSERT fails on "Connected apps: inserts"',
   pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true, pg_temp.write_set()) IS NULL,
   pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true, pg_temp.write_set()));
@@ -761,10 +814,17 @@ SELECT pg_temp.check('with the header: every INSERT of the write set inserts its
   ),
   (SELECT string_agg(i.key || ': ' || i.value, '; ' ORDER BY i.key) FROM jsonb_each_text(:'mcp_inserts'::jsonb) i
    WHERE i.key || ' insert' = ANY (pg_temp.write_set()) AND i.value <> 'rows 1'));
-SELECT pg_temp.check('with the header: UPDATE reaches the family''s events and lists',
-  (:'mcp_sweep'::jsonb #>> '{events,update}') ~ '^rows [1-9]'
-  AND (:'mcp_sweep'::jsonb #>> '{lists,update}') ~ '^rows [1-9]',
-  concat_ws('; ', :'mcp_sweep'::jsonb #>> '{events,update}', :'mcp_sweep'::jsonb #>> '{lists,update}'));
+SELECT pg_temp.check('with the header: UPDATE reaches the family''s rows in every table of the write set',
+  NOT EXISTS (
+    SELECT 1 FROM jsonb_each(:'mcp_sweep'::jsonb) t
+    WHERE t.key || ' update' = ANY (pg_temp.write_set())
+      -- The fixtures hold no termin change; section 10 updates one.
+      AND t.key <> 'activity_overrides'
+      AND t.value ->> 'update' !~ '^rows [1-9]'
+  ),
+  (SELECT string_agg(t.key || ': ' || (t.value ->> 'update'), '; ' ORDER BY t.key)
+   FROM jsonb_each(:'mcp_sweep'::jsonb) t
+   WHERE t.key || ' update' = ANY (pg_temp.write_set()) AND t.value ->> 'update' !~ '^rows [1-9]'));
 SELECT pg_temp.check('with the header: bump_receipt_import_rate() still refuses',
   :'mcp_bump' = '42501 Connected apps cannot import receipts.', :'mcp_bump');
 
@@ -813,7 +873,8 @@ SELECT pg_temp.check('neither authenticated nor anon can run purge_expired_compl
 -- name goes here, and a new one fails this check until it is. The two lists
 -- differ on purpose: this one holds every such function,
 -- bump_receipt_import_rate included; the catalog's holds only the reviewed
--- ones that do not refuse.
+-- ones that do not refuse, and bump_ai_receipt_rate, which runs for a connected
+-- app alone.
 WITH actual AS (
   SELECT p.proname::text AS name
   FROM pg_proc p
@@ -824,7 +885,8 @@ WITH actual AS (
 ),
 expected (name) AS (
   SELECT unnest(ARRAY[
-    'audit_actor_id', 'auth_user_family_id', 'bump_receipt_import_rate',
+    'audit_actor_id', 'auth_user_family_id', 'bump_ai_receipt_rate',
+    'bump_receipt_import_rate',
     'is_family_admin', 'kid_complete_task', 'kid_family_id', 'kid_profile_id',
     'kid_set_theme', 'profile_has_login'
   ])
@@ -1080,6 +1142,244 @@ SELECT pg_temp.check('the history of the app edit has no mark',
     WHERE entity_type = 'events' AND entity_id = :'ai_event' AND action = 'update'
       AND changes ? 'notes' AND actor_id = :'admin' AND via_client_id IS NULL
   ));
+
+-- ===========================================================================
+-- 11. Lists, ticks, corrections, bills and receipts through mcp
+--     (20261223173542_connected_app_more_writes.sql)
+-- ===========================================================================
+-- The writes of plan 019's 7.5 tools, by the member, each kept like the ones
+-- in section 10.
+\echo ''
+\echo '=== 11. Lists, ticks, corrections, bills and receipts through mcp ==='
+
+SET LOCAL ROLE authenticated;
+
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('auth.uid() is the member', auth.uid()::text = :'member');
+
+-- create_list.
+INSERT INTO public.lists (family_id, owner_id, name, scope, sort_order)
+VALUES (:'fam', :'member', 'Connected apps check, made', 'personal', 99)
+RETURNING id AS ai_list, coalesce(owner_id::text, '<null>') AS ai_list_owner \gset
+SELECT pg_temp.check('create_list: a list made through mcp is the member''s own', :'ai_list_owner' = :'member');
+
+-- add_tasks with no list: the policies follow the task's own scope and owner.
+INSERT INTO public.tasks (family_id, name, scope) VALUES (:'fam', 'Connected apps check, no list', 'personal')
+RETURNING owner_id::text AS inbox_owner, list_id IS NULL AS inbox_listless \gset
+SELECT pg_temp.check('add_tasks: a private task in no list is made through mcp, owned by the member',
+  :'inbox_listless'::boolean AND :'inbox_owner' = :'member', :'inbox_owner');
+
+-- complete_tasks, change_task: the tick and the change bump the list.
+WITH ticked AS (
+  UPDATE public.tasks SET is_completed = true, completed_at = now(), completed_by_person_id = :'member'
+  WHERE id = :'task' AND NOT is_completed
+  RETURNING 1
+)
+SELECT pg_temp.check('complete_tasks: a task is ticked through mcp', count(*) = 1) FROM ticked;
+WITH changed AS (
+  UPDATE public.tasks SET is_completed = false, completed_at = NULL, completed_by_person_id = NULL,
+                          name = 'Connected apps check, renamed', due_date = current_date + 3
+  WHERE id = :'task'
+  RETURNING name, due_date
+)
+SELECT pg_temp.check('reopen_task, change_task: it opens again with a new title and date',
+  count(*) = 1 AND bool_and(name = 'Connected apps check, renamed' AND due_date = current_date + 3))
+FROM changed;
+
+-- complete_tasks on a repeat, then skip_task_repeat on the same one: the upsert
+-- useUpsertOccurrenceOverride makes, on its one row.
+INSERT INTO public.task_occurrences (task_id, family_id, occurrence_date, person_id, status, completed_at, completed_by_person_id)
+VALUES (:'repeating_task', :'fam', current_date, NULL, 'done', now(), :'member')
+ON CONFLICT (task_id, occurrence_date, person_id) DO UPDATE SET
+  status = EXCLUDED.status, completed_at = EXCLUDED.completed_at, completed_by_person_id = EXCLUDED.completed_by_person_id;
+INSERT INTO public.task_occurrences (task_id, family_id, occurrence_date, person_id, status, completed_at, completed_by_person_id)
+VALUES (:'repeating_task', :'fam', current_date, NULL, 'skipped', NULL, NULL)
+ON CONFLICT (task_id, occurrence_date, person_id) DO UPDATE SET
+  status = EXCLUDED.status, completed_at = EXCLUDED.completed_at, completed_by_person_id = EXCLUDED.completed_by_person_id;
+SELECT pg_temp.check('a repeat is ticked, then skipped, through mcp, on one row by the member',
+  count(*) = 1 AND bool_and(status = 'skipped' AND acted_by_person_id::text = :'member'))
+FROM public.task_occurrences WHERE task_id = :'repeating_task' AND occurrence_date = current_date;
+
+-- change_expense.
+WITH corrected AS (
+  UPDATE public.expenses SET amount = 230 WHERE id = :'expense' RETURNING amount
+)
+SELECT pg_temp.check('change_expense: an expense is corrected through mcp', count(*) = 1 AND bool_and(amount = 230))
+FROM corrected;
+
+-- mark_payment_paid, through pay_bill().
+SELECT pg_temp.check('pay_bill() refuses to move a bill back in time',
+  pg_temp.try(format('SELECT public.pay_bill(%L, current_date, current_date, 3000)', pg_temp.id('bill')))
+    LIKE '22023 pay_bill: the next due date must be after %');
+SELECT public.pay_bill(:'bill', current_date, (current_date + interval '1 month')::date, 3000) ->> 'status' AS paid,
+       public.pay_bill(:'bill', current_date, (current_date + interval '1 month')::date, 3000) ->> 'status' AS paid_again
+\gset
+SELECT pg_temp.check('mark_payment_paid: the bill is paid once, and the same call again pays nothing',
+  :'paid' = 'paid' AND :'paid_again' = 'changed'
+  AND (SELECT count(*) FROM public.payment_history WHERE payment_id = :'bill') = 1,
+  :'paid' || ', ' || :'paid_again');
+SELECT pg_temp.check('mark_payment_paid: the bill waits on its next due date',
+  (SELECT due_date = (current_date + interval '1 month')::date AND NOT is_paid AND paid_date IS NULL
+   FROM public.payments WHERE id = :'bill'));
+SELECT pg_temp.check('pay_bill() with no due date pays nothing',
+  public.pay_bill(:'bill', NULL, NULL, 3000) ->> 'status' = 'changed');
+SELECT pg_temp.check('mark_payment_paid: the paid instalment has one expense, on its due date',
+  (SELECT count(*) = 1 AND bool_and(amount = 3000 AND spent_on = current_date AND source = 'payment')
+   FROM public.expenses WHERE payment_id = :'bill'));
+
+-- A moved instalment is booked on the day it was moved to; a cancelled one and
+-- a paused bill are not paid at all; the last instalment closes the bill on the
+-- day it was booked on; a one-time bill takes the amount really paid.
+RESET ROLE;
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
+SELECT id, family_id, due_date, 'reschedule', due_date + 4 FROM payments WHERE id = :'bill';
+INSERT INTO payments (family_id, name, amount, due_date, is_recurring, recurrence_period, remaining_occurrences)
+VALUES (:'fam', 'Connected apps check, last instalment', 500, current_date, true, 'limited', 1)
+RETURNING id AS last_bill \gset
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
+VALUES (:'last_bill', :'fam', current_date, 'reschedule', current_date + 2);
+INSERT INTO payments (family_id, name, amount, due_date)
+VALUES (:'fam', 'Connected apps check, one-time', 500, current_date)
+RETURNING id AS one_time_bill \gset
+INSERT INTO payments (family_id, name, amount, currency, original_amount, exchange_rate, due_date)
+VALUES (:'fam', 'Connected apps check, one-time in euros', 11730, 'EUR', 100, 117.3, current_date)
+RETURNING id AS euro_bill \gset
+INSERT INTO payments (family_id, name, amount, due_date, is_paused)
+VALUES (:'fam', 'Connected apps check, paused', 500, current_date, true)
+RETURNING id AS paused_bill \gset
+INSERT INTO payments (family_id, name, amount, due_date)
+VALUES (:'fam', 'Connected apps check, cancelled', 500, current_date)
+RETURNING id AS cancelled_bill \gset
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action)
+VALUES (:'cancelled_bill', :'fam', current_date, 'cancel');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SELECT public.pay_bill(:'bill', (current_date + interval '1 month')::date, (current_date + interval '2 months')::date,
+                       11730.4, 'EUR', 100, 117.304) ->> 'status' AS paid_moved,
+       public.pay_bill(:'last_bill', current_date, NULL, 500) AS paid_last,
+       public.pay_bill(:'one_time_bill', current_date, NULL, 650) ->> 'status' AS paid_one_time,
+       public.pay_bill(:'one_time_bill', current_date, NULL, 650) ->> 'status' AS paid_closed,
+       public.pay_bill(:'euro_bill', current_date, NULL, 10566, 'EUR', 90, 117.4) ->> 'status' AS paid_euro,
+       public.pay_bill(:'paused_bill', current_date, NULL, 500) ->> 'status' AS paid_paused,
+       public.pay_bill(:'cancelled_bill', current_date, NULL, 500) ->> 'status' AS paid_cancelled
+\gset
+SELECT pg_temp.check('pay_bill() pays a moved instalment, and leaves a paused bill and a cancelled instalment alone',
+  :'paid_moved' = 'paid' AND :'paid_paused' = 'changed' AND :'paid_cancelled' = 'changed',
+  concat_ws(', ', :'paid_moved', :'paid_paused', :'paid_cancelled'));
+SELECT pg_temp.check('the moved instalment''s expense has the day it was moved to, and its own currency and rate',
+  (SELECT count(*) = 1 FROM public.expenses
+   WHERE payment_id = :'bill' AND spent_on = (current_date + interval '1 month')::date + 4
+     AND amount = 11730.4 AND currency = 'EUR' AND original_amount = 100 AND exchange_rate = 117.304));
+SELECT pg_temp.check('a bill that repeats keeps its own amount, whatever was paid',
+  (SELECT amount = 3000 AND currency = 'RSD' AND original_amount IS NULL FROM public.payments WHERE id = :'bill'));
+SELECT pg_temp.check('a one-time bill takes the amount really paid',
+  :'paid_one_time' = 'paid'
+  AND (SELECT is_paid AND amount = 650 AND due_date = current_date FROM public.payments WHERE id = :'one_time_bill'));
+SELECT pg_temp.check('a one-time bill in euros takes the paid amount in both currencies, with that day''s rate',
+  :'paid_euro' = 'paid'
+  AND (SELECT amount = 10566 AND currency = 'EUR' AND original_amount = 90 AND exchange_rate = 117.4
+       FROM public.payments WHERE id = :'euro_bill'));
+SELECT pg_temp.check('pay_bill() answers "changed" for a bill that is paid already',
+  :'paid_closed' = 'changed', :'paid_closed');
+-- The app finds a closed bill's entry by its paid_date (isClosedInHistory).
+SELECT pg_temp.check('the last instalment closes the bill, on the day it was moved to',
+  :'paid_last'::jsonb = jsonb_build_object('status', 'paid', 'due_date', current_date + 2)
+  AND (SELECT p.is_paid AND p.remaining_occurrences = 0 AND p.due_date = current_date + 2
+              AND h.due_date = p.due_date AND h.paid_date = p.paid_date
+       FROM public.payments p JOIN public.payment_history h ON h.payment_id = p.id
+       WHERE p.id = :'last_bill'), :'paid_last');
+
+-- The next instalment, moved to the day the one before it was booked on: the
+-- trigger adds no second expense for one bill and day.
+RESET ROLE;
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
+SELECT id, family_id, due_date, 'reschedule', (current_date + interval '1 month')::date + 4 FROM payments WHERE id = :'bill';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SELECT public.pay_bill(:'bill', (current_date + interval '2 months')::date, (current_date + interval '3 months')::date,
+                       3000) ->> 'status' AS paid_booked \gset
+SELECT pg_temp.check('pay_bill() writes nothing when the bill already has an expense on that day',
+  :'paid_booked' = 'booked'
+  AND (SELECT count(*) FROM public.payment_history WHERE payment_id = :'bill') = 2
+  AND (SELECT due_date = (current_date + interval '2 months')::date FROM public.payments WHERE id = :'bill'),
+  :'paid_booked');
+
+-- The expense triggers run with their owner's rights, so they have to look at
+-- the family themselves: rows of the member's own that name another family's
+-- bill must not read, block or delete that bill's expense.
+RESET ROLE;
+INSERT INTO payments (family_id, name, amount, due_date)
+VALUES (:'other_fam', 'Connected apps check, another family''s bill', 500, current_date)
+RETURNING id AS other_bill \gset
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member, app session', :'member');
+INSERT INTO public.payment_history (payment_id, family_id, amount, due_date, paid_date)
+VALUES (:'other_bill', :'fam', 500, current_date, now())
+RETURNING id AS foreign_history \gset
+SELECT pg_temp.check('a history row that names another family''s bill makes no expense',
+  NOT EXISTS (SELECT 1 FROM public.expenses WHERE payment_id = :'other_bill'));
+INSERT INTO public.expenses (family_id, amount, spent_on, source, payment_id, payment_due_date)
+VALUES (:'fam', 1, current_date, 'payment', :'other_bill', current_date);
+RESET ROLE;
+INSERT INTO payment_history (payment_id, family_id, amount, due_date, paid_date)
+VALUES (:'other_bill', :'other_fam', 500, current_date, now());
+SELECT pg_temp.check('an expense that names another family''s bill does not keep that bill''s own from being made',
+  EXISTS (SELECT 1 FROM expenses WHERE payment_id = :'other_bill' AND family_id = :'other_fam' AND amount = 500));
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member, app session', :'member');
+DELETE FROM public.payment_history WHERE id = :'foreign_history';
+RESET ROLE;
+SELECT pg_temp.check('undoing that history row takes only the member''s own expense',
+  (SELECT count(*) = 1 AND bool_and(family_id = :'other_fam') FROM expenses WHERE payment_id = :'other_bill'));
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+
+-- add_receipt, through save_receipt_expense().
+SELECT public.save_receipt_expense(
+  '{"receipt_url": "https://receipt.invalid/connected-apps-check-new", "merchant": "Connected apps check", "total_amount": 150, "issued_on": "2026-12-20"}',
+  '{"amount": 150, "spent_on": "2026-12-20", "extras": []}',
+  '[{"idx": 0, "name": "A", "quantity": 2, "unit_price": 50, "total": 100}, {"idx": 1, "name": "B", "quantity": 1, "unit_price": 50, "total": 50}]'
+) AS saved \gset
+SELECT pg_temp.check('add_receipt: a receipt is saved through mcp, and its expense holds every line',
+  :'saved'::jsonb ->> 'status' = 'saved'
+  AND (SELECT count(*) FROM public.receipt_items
+       WHERE expense_id = (:'saved'::jsonb ->> 'expense_id')::uuid) = 2, :'saved');
+SELECT pg_temp.check('add_receipt: the same receipt again is a duplicate',
+  public.save_receipt_expense(
+    '{"receipt_url": "https://receipt.invalid/connected-apps-check-new", "total_amount": 150, "issued_on": "2026-12-20"}',
+    '{"amount": 150, "spent_on": "2026-12-20", "extras": []}'
+  ) ->> 'status' = 'duplicate');
+SELECT public.save_receipt_expense(
+  '{"receipt_url": "https://receipt.invalid/connected-apps-check", "total_amount": 100, "issued_on": "2026-12-20"}',
+  '{"amount": 100, "spent_on": "2026-12-20", "extras": []}'
+) AS saved_again \gset
+SELECT pg_temp.check('add_receipt: a stored receipt whose expenses were deleted is saved again, from its own lines',
+  :'saved_again'::jsonb ->> 'status' = 'saved'
+  AND (SELECT count(*) FROM public.receipt_items
+       WHERE expense_id = (:'saved_again'::jsonb ->> 'expense_id')::uuid) = 1, :'saved_again');
+
+SELECT pg_temp.check('bump_ai_receipt_rate() allows 20 receipts and refuses the 21st',
+  (SELECT count(*) FROM (SELECT public.bump_ai_receipt_rate() AS ok FROM generate_series(1, 21)) b WHERE ok) = 20);
+
+RESET ROLE;
+SELECT pg_temp.check('the AI apps'' receipts do not use up the member''s own scans',
+  (SELECT ai_calls = 21 AND calls = 0 FROM public.receipt_import_rate WHERE user_id = :'member'));
+UPDATE receipt_import_rate SET ai_window_start = now() - interval '11 minutes' WHERE user_id = :'member';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.check('ten minutes later it allows them again', public.bump_ai_receipt_rate());
+
+-- The history, read as postgres.
+RESET ROLE;
+SELECT pg_temp.check('the history marks the connected app on the list, the task, the expense, the bill and the receipt',
+  (SELECT count(DISTINCT entity_type) FROM public.audit_log
+   WHERE via_client_id = 'test-client' AND actor_id = :'member'
+     AND ((entity_type = 'lists' AND entity_id = :'ai_list' AND action = 'create')
+       OR (entity_type = 'tasks' AND entity_id = :'task' AND changes ? 'due_date')
+       OR (entity_type = 'expenses' AND entity_id = :'expense' AND changes ? 'amount')
+       OR (entity_type = 'payments' AND entity_id = :'last_bill' AND changes ? 'is_paid')
+       OR (entity_type = 'receipts' AND action = 'create'))) = 5,
+  (SELECT string_agg(DISTINCT entity_type || ' ' || action, ', ') FROM public.audit_log
+   WHERE via_client_id = 'test-client' AND actor_id = :'member'));
 
 RESET ROLE;
 ROLLBACK;

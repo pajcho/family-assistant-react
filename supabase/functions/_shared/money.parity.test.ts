@@ -6,6 +6,7 @@ import {
   expandPaymentOccurrences as expandServer,
   isPaymentOverdue as overdueServer,
   monthBounds as boundsServer,
+  nextDueDateAfterPaying,
   type BudgetPayment,
   type PaymentOverrideRow,
 } from "./money.ts";
@@ -154,6 +155,23 @@ describe("payment walk parity (_shared/money.ts vs src/utils/payment.ts)", () =>
         );
       }
     }
+  });
+
+  it("moves a paid bill to the next date the app already shows, or closes it", () => {
+    const { payments } = corpus(37, 400);
+    let moved = 0;
+    let closed = 0;
+    for (const payment of payments) {
+      // Far enough for a second occurrence at the longest interval of the corpus.
+      const until = isoDay(500);
+      const upcoming = expandClient(payment, payment.due_date, until, new Map());
+      const next = nextDueDateAfterPaying(payment);
+      expect(next).toBe(upcoming[1]?.occurrenceDate ?? null);
+      if (next) moved += 1;
+      else closed += 1;
+    }
+    expect(moved).toBeGreaterThan(100);
+    expect(closed).toBeGreaterThan(100);
   });
 
   it("puts month bounds on the same days, leap years included", () => {

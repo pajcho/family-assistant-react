@@ -1,7 +1,8 @@
 // supabase/functions/_shared/mcp/reads.ts
 //
-// What the seven read tools answer (plan 019, 6.6), built from rows the shell
-// (functions/mcp/index.ts) has already fetched with the member's own token.
+// What the read tools answer (plan 019, 6.6), built from rows the shell
+// (functions/mcp/index.ts) has already fetched with the member's own token. The
+// two newer reads have their own files: receiptItems.ts and schoolDays.ts.
 // Each answer mirrors an app screen, so an AI app and the app never disagree:
 // `get_agenda` is `useAgenda` with its person filter, `list_expenses` and
 // `get_budget_month` are the Money and Budget pages, `search` is the global
@@ -30,6 +31,9 @@ import {
 import {
   expandTaskOccurrences,
   isRecurringTask,
+  isTaskDoneOn,
+  lateOccurrences,
+  type TaskOccurrenceInstance,
   type TaskOccurrenceRecord,
   taskOccurrenceKey,
   type TaskSeries,
@@ -118,6 +122,8 @@ export interface PaymentRow extends BudgetPayment {
   name: string;
   currency: string | null;
   original_amount: number | null;
+  /** The amount is different every time, so it is told when the bill is paid. */
+  is_variable_amount: boolean;
 }
 
 export interface PaymentParticipantRow {
@@ -132,6 +138,7 @@ export interface BirthdayRow {
 }
 
 export interface ExpenseRow {
+  id: string;
   spent_on: string;
   amount: number;
   currency: string | null;
@@ -185,8 +192,9 @@ function timeText(start: string | null | undefined, end: string | null | undefin
 
 /**
  * Links into the app (plan 019, section 4, "Links"): a day, a list, the Inbox,
- * a money tab, and the two pages that still show a cancelled item, which the
- * Kalendar leaves out: the events list and the Aktivnosti week of a date.
+ * "Završeno" (where a wrong tick is taken back), a money tab, the school page,
+ * and the two pages that still show a cancelled item, which the Kalendar leaves
+ * out: the events list and the Aktivnosti week of a date.
  */
 export function appLinks(appUrl: string) {
   const base = appUrl.replace(/\/+$/, "");
@@ -194,8 +202,11 @@ export function appLinks(appUrl: string) {
     day: (date: string) => `${base}/calendar?day=${date}`,
     events: `${base}/events`,
     activityWeek: (date: string) => `${base}/activities?day=${date}`,
+    activities: `${base}/activities`,
+    school: `${base}/school`,
     list: (listId: string) => `${base}/tasks/${listId}`,
     inbox: `${base}/tasks/inbox`,
+    finishedTasks: `${base}/tasks/done`,
     expenses: `${base}/money?tab=expenses`,
     payments: `${base}/money?tab=payments`,
   };
@@ -331,6 +342,7 @@ export function familyAnswer(input: FamilyInput) {
     currencies: input.currencies,
     links: {
       calendar_day: links.day("YYYY-MM-DD"),
+      activities: links.activities,
       tasks_without_list: links.inbox,
       expenses: links.expenses,
       payments: links.payments,
@@ -410,13 +422,15 @@ export function agendaAnswer(input: AgendaInput) {
       // A skip is a decision, so the row goes, as on the agenda.
       if (inst.isSkipped) continue;
       push(tasksByDay, inst.effectiveDate, {
+        task_id: task.id,
         title: task.name,
         ...(task.due_time ? { due_time: hhmm(task.due_time) } : {}),
         list: task.list_id ? (listNames.get(task.list_id) ?? null) : "Inbox",
         assignees: namesOf(assignees, names),
-        ...(repeats ? { repeats } : {}),
+        ...(repeats ? { repeats, repeat_date: inst.occurrenceDate } : {}),
         ...(inst.occurrenceDate !== inst.effectiveDate ? { moved_from: inst.occurrenceDate } : {}),
         ...(inst.isDone ? { done: true } : {}),
+        ...ownTicks(task, inst.occurrenceDate, assignees, occurrencesByKey, names),
       });
     }
   }
@@ -428,6 +442,7 @@ export function agendaAnswer(input: AgendaInput) {
     if (!forPerson(people)) continue;
     for (const occ of expandPaymentOccurrences(payment, input.from, input.to, paymentOverrides)) {
       push(paymentsByDay, occ.effectiveDate, {
+        payment_id: payment.id,
         name: payment.name,
         ...money(payment),
         repeats: paymentRepeat(payment),
@@ -536,6 +551,21 @@ export function agendaAnswer(input: AgendaInput) {
   };
 }
 
+/** For a task each person finishes for themselves: that it is one, and who already has. */
+function ownTicks(
+  task: TaskSeries,
+  occurrenceDate: string,
+  assigneeIds: string[],
+  occurrencesByKey: Map<string, TaskOccurrenceRecord[]>,
+  names: Map<string, string>,
+) {
+  if (!isRecurringTask(task) || task.completion_mode !== "per_assignee") return {};
+  const finished = assigneeIds.filter((id) =>
+    isTaskDoneOn(task, occurrenceDate, occurrencesByKey, id),
+  );
+  return { each_does_own: true, finished_by: namesOf(finished, names) };
+}
+
 /** How an override changes a termin, as `get_agenda` shows it on the termin's own day. */
 function terminChange(
   override: ActivityOverrideRow | null,
@@ -597,8 +627,19 @@ export interface SearchInput {
   events: Pick<EventRow, "id" | "name" | "date" | "end_date" | "canceled_at">[];
   activities: { id: string; name: string }[];
   lists: Pick<ListRow, "id" | "name" | "scope" | "owner_id">[];
-  tasks: { name: string; scope: string; owner_id: string | null; list_name: string | null }[];
-  payments: Pick<PaymentRow, "name" | "amount" | "due_date" | "is_paid">[];
+  tasks: {
+    id: string;
+    name: string;
+    scope: string;
+    owner_id: string | null;
+    due_date: string | null;
+    recurrence_period: TaskSeries["recurrence_period"];
+    is_completed: boolean;
+    list_name: string | null;
+  }[];
+  payments: (Pick<PaymentRow, "id" | "name" | "amount" | "due_date" | "is_paid"> & {
+    payment_overrides: PaymentOverrideRow[];
+  })[];
   birthdays: Pick<BirthdayRow, "name" | "birth_date">[];
   external: Pick<ExternalRow, "title" | "local_date" | "visibility" | "owner_user_id">[];
 }
@@ -622,11 +663,23 @@ export function searchAnswer(input: SearchInput) {
       .map((l) => ({ id: l.id, name: l.name, link: links.list(l.id) })),
     tasks: input.tasks
       .filter((t) => taskVisibleTo(t, input.callerId))
-      .map((t) => ({ title: t.name, list: t.list_name ?? "Inbox" })),
+      .map((t) => ({
+        task_id: t.id,
+        title: t.name,
+        list: t.list_name ?? "Inbox",
+        // A repeating task's own date is where the series starts, not when it is due.
+        ...(isRecurringTask(t) ? { repeats: true } : t.due_date ? { due_date: t.due_date } : {}),
+        ...(t.is_completed ? { done: true } : {}),
+      })),
     payments: input.payments.map((p) => ({
+      payment_id: p.id,
       name: p.name,
       amount_rsd: p.amount,
-      due_date: p.due_date,
+      due_date: effectivePaymentDueDate(
+        p.id,
+        p.due_date,
+        paymentOverridesByKey(p.payment_overrides),
+      ),
       ...(p.is_paid ? { paid: true } : {}),
     })),
     birthdays: input.birthdays.map((b) => ({ name: b.name, birth_date: b.birth_date })),
@@ -669,34 +722,43 @@ export function tasksAnswer(input: TasksInput) {
     .filter((t) => taskVisibleTo(t, input.callerId))
     .map((t) => {
       const repeats = taskRepeat(t);
+      const assignees = (people.get(t.id) ?? []).map((a) => a.person_id);
       let dueDate = t.due_date;
+      let next: TaskOccurrenceInstance | undefined;
+      let late: string[] = [];
       if (repeats) {
+        // Whose ticks count: everybody's, or the caller's own copy when each
+        // person finishes the task for themselves.
+        const owing = assignees.includes(input.callerId) ? [input.callerId] : assignees;
+        const finished = (inst: TaskOccurrenceInstance) =>
+          inst.isDone ||
+          (t.completion_mode === "per_assignee" &&
+            owing.length > 0 &&
+            owing.every((id) => isTaskDoneOn(t, inst.occurrenceDate, occurrencesByKey, id)));
         // A recurring task is open while it has an occurrence left; its due
         // date is the next one nobody has resolved.
-        const next = expandTaskOccurrences(t, today, horizon, occurrencesByKey).find(
-          (inst) => !inst.isDone && !inst.isSkipped,
+        next = expandTaskOccurrences(t, today, horizon, occurrencesByKey).find(
+          (inst) => !finished(inst) && !inst.isSkipped,
         );
-        if (!next) return null;
-        dueDate = next.effectiveDate;
+        late = lateOccurrences(t, today, occurrencesByKey, owing).map((i) => i.occurrenceDate);
+        if (!next && late.length === 0) return null;
+        dueDate = next?.effectiveDate ?? null;
       } else if (t.is_completed) {
         return null;
       }
       return {
         listId: t.list_id,
         row: {
+          task_id: t.id,
           title: t.name,
           ...(dueDate ? { due_date: dueDate } : {}),
           ...(t.due_time ? { due_time: hhmm(t.due_time) } : {}),
-          ...((people.get(t.id) ?? []).length
-            ? {
-                assignees: namesOf(
-                  (people.get(t.id) ?? []).map((a) => a.person_id),
-                  names,
-                ),
-              }
-            : {}),
+          ...(assignees.length ? { assignees: namesOf(assignees, names) } : {}),
           ...(t.category ? { department: t.category } : {}),
           ...(repeats ? { repeats } : {}),
+          ...(next ? { repeat_date: next.occurrenceDate } : {}),
+          ...(late.length ? { late_repeat_dates: late } : {}),
+          ...(repeats && t.completion_mode === "per_assignee" ? { each_does_own: true } : {}),
           ...(t.scope === "personal" ? { only_you: true } : {}),
         },
       };
@@ -761,6 +823,7 @@ export function expensesAnswer(input: ExpensesInput) {
     ...(truncated ? { truncated: true } : {}),
     link: appLinks(input.appUrl).expenses,
     expenses: input.rows.slice(0, EXPENSE_ROW_LIMIT).map((e) => ({
+      expense_id: e.id,
       date: e.spent_on,
       ...money(e),
       category: e.category_id ? (categories.get(e.category_id) ?? null) : null,
@@ -792,8 +855,10 @@ export function paymentsAnswer(input: PaymentsInput) {
     .map((p) => {
       const due = effectivePaymentDueDate(p.id, p.due_date, overrides);
       return {
+        payment_id: p.id,
         name: p.name,
         ...money(p),
+        ...(p.is_variable_amount ? { amount_changes: true } : {}),
         due_date: due,
         overdue: isPaymentOverdue(p, overrides, today),
         repeats: paymentRepeat(p),

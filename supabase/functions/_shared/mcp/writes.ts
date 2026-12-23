@@ -1,9 +1,11 @@
 // supabase/functions/_shared/mcp/writes.ts
 //
-// What the eight write tools check, write and answer (plan 019, 7.3 and 7.4).
-// The shell (functions/mcp/index.ts) loads the rows these functions read and
-// sends the writes they plan; the rules live here. Each write mirrors the app
-// code that makes the same change, column for column: `useCreateEvent` with
+// What the tools that add, move and cancel check, write and answer (plan 019,
+// 7.3 and 7.4): events, termins, new tasks and new expenses. taskChanges.ts and
+// moneyChanges.ts hold the rules of the newer write tools (7.5). The shell
+// (functions/mcp/index.ts) loads the rows these functions read and sends the
+// writes they plan; the rules live here. Each write mirrors the app code that
+// makes the same change, column for column: `useCreateEvent` with
 // `replaceEventParticipants`, `useCreateTask` with `taskDraftColumns` and
 // `replaceTaskAssignees`, `useCreateExpense`, the event detail dialog's move,
 // cancel and restore, and `useUpsertActivityOverride`.
@@ -25,6 +27,7 @@ import {
   type ScheduleRuleRow,
   type ShiftAnchorRow,
 } from "../agenda.ts";
+import type { TaskCompletionMode } from "../expandTask.ts";
 import { convertToRsd } from "../money.ts";
 import {
   assertDate,
@@ -34,120 +37,45 @@ import {
   minutesOf,
   TIME_ZONE,
   timeOf,
+  type Today,
 } from "./dates.ts";
 import { type Named, resolveByName } from "./names.ts";
 import { appLinks, type ListRow, type MemberRow, memberName } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
-
-// ──── Serbian words for `done` ────
-
-const WEEKDAYS = ["ponedeljak", "utorak", "sreda", "četvrtak", "petak", "subota", "nedelja"];
-
-/** "On Mondays": how a weekly schedule is said. */
-const WEEKDAYS_PLURAL = [
-  "ponedeljkom",
-  "utorkom",
-  "sredom",
-  "četvrtkom",
-  "petkom",
-  "subotom",
-  "nedeljom",
-];
-
-/** Month names in the genitive, as a date is said: "22. decembra". */
-const MONTHS = [
-  "januara",
-  "februara",
-  "marta",
-  "aprila",
-  "maja",
-  "juna",
-  "jula",
-  "avgusta",
-  "septembra",
-  "oktobra",
-  "novembra",
-  "decembra",
-];
-
-/**
- * Said when a write pushes to every other member: a new event, or a family
- * task with a due date and no assignee.
- */
-export const PUSHED = " Ostali članovi dobijaju obaveštenje.";
-
-/**
- * "utorak 22. decembra". With `today`, the year is added when it is not
- * today's year: "utorak 5. januara 2027.".
- */
-export function srDate(date: string, today?: string): string {
-  const [year, month, day] = date.split("-").map(Number);
-  const otherYear = today !== undefined && today.slice(0, 4) !== date.slice(0, 4);
-  return `${WEEKDAYS[mondayFirstDowFor(date)]} ${day}. ${MONTHS[month - 1]}${otherYear ? ` ${year}.` : ""}`;
-}
-
-/** "1. septembra 2026.": a season's bound, always with its year. */
-function srDay(date: string): string {
-  const [year, month, day] = date.split("-").map(Number);
-  return `${day}. ${MONTHS[month - 1]} ${year}.`;
-}
-
-/** "14:00-17:00", "od 14:00", "do 17:00", or "ceo dan" with no times. */
-export function timeRange(
-  start: string | null | undefined,
-  end: string | null | undefined,
-): string {
-  const s = hhmm(start);
-  const e = hhmm(end);
-  if (s && e) return `${s}-${e}`;
-  if (s) return `od ${s}`;
-  if (e) return `do ${e}`;
-  return "ceo dan";
-}
-
-/** The columns that say when an event is. */
-export interface EventTimes {
-  date: string;
-  end_date: string | null;
-  start_time: string | null;
-  end_time: string | null;
-}
-
-/**
- * "nedelja 20. decembra, 14:00-17:00", or for an event over several days
- * "od petka..." with its times on the edges of the span, as the app shows it.
- */
-export function eventWhen(event: EventTimes, today: string): string {
-  const last = eventLastDay(event);
-  if (last === event.date) {
-    return `${srDate(event.date, today)}, ${timeRange(event.start_time, event.end_time)}`;
-  }
-  const s = hhmm(event.start_time);
-  const e = hhmm(event.end_time);
-  return `od ${srDate(event.date, today)}${s ? ` u ${s}` : ""} do ${srDate(last, today)}${e ? ` u ${e}` : ""}`;
-}
-
-/** " Razlog: <reason>.", the member's own closing punctuation dropped, or nothing. */
-export function because(reason: string | null | undefined): string {
-  const text = reason?.trim().replace(/[.!?]+$/, "");
-  return text ? ` Razlog: ${text}.` : "";
-}
-
-/** An amount as `done` says it: "3200", "5858,76". No grouping, as in the plan's examples. */
-export function srAmount(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(".", ",");
-}
-
-/** "Ana", "Ana i Vuk", "Ana, Vuk i Milan". */
-export function srList(items: string[]): string {
-  if (items.length <= 1) return items.join("");
-  return `${items.slice(0, -1).join(", ")} i ${items[items.length - 1]}`;
-}
-
-/** "Engleski" becomes "engleski" inside a sentence; a start like "FK Partizan" stays. */
-function lowerFirst(name: string): string {
-  return /^\p{Lu}\p{Ll}/u.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : name;
-}
+import {
+  assertReminderAhead,
+  eventReminder,
+  firstRepeat,
+  firstRepeatReminder,
+  hasReminder,
+  newSeries,
+  NO_REMINDER,
+  noReminderLeft,
+  type ReminderColumns,
+  type ReminderMoment,
+  reminderAudience,
+  reminderMoment,
+  type RepeatArgs,
+  type RepeatColumns,
+  repeatReminderText,
+  srRepeat,
+  taskReminder,
+  taskRepeatColumns,
+} from "./schedule.ts";
+import {
+  because,
+  type EventTimes,
+  eventWhen,
+  lowerFirst,
+  PUSHED,
+  sentence,
+  srAmount,
+  srDate,
+  srDay,
+  srList,
+  srOnDate,
+  WEEKDAYS_PLURAL,
+} from "./serbian.ts";
 
 // ──── Shared checks ────
 
@@ -180,11 +108,15 @@ export function noSuchEvent(value: string): ToolError {
   );
 }
 
-/** Throws unless `value` can be an event id, so a made-up id never reaches the database. */
-export function assertEventId(value: string): string {
-  const id = value.trim();
-  if (!UUID.test(id)) throw noSuchEvent(value);
+/** Throws `missing(value)` unless `value` can be an id, so a made-up one never reaches the database. */
+export function assertId(value: string, missing: (value: string) => ToolError): string {
+  const id = value.trim().toLowerCase();
+  if (!UUID.test(id)) throw missing(value);
   return id;
+}
+
+export function assertEventId(value: string): string {
+  return assertId(value, noSuchEvent);
 }
 
 /** Where a move goes: what the call gives, checked. Null keeps the current value. */
@@ -223,6 +155,7 @@ export interface AddEventArgs {
   start_time?: string;
   end_time?: string;
   participants?: string[];
+  remind_minutes_before?: number;
   note?: string;
 }
 
@@ -230,16 +163,19 @@ export interface AddEventArgs {
 export interface NewEvent extends EventTimes {
   name: string;
   notes: string | null;
+  remind_minutes_before: number | null;
 }
 
 /**
- * Checks add_event's arguments. No description, reminder or birthday link:
- * the AI app sets only what the member said.
+ * Checks add_event's arguments. No description or birthday link: the AI app
+ * sets only what the member said. The reminder counts from the start of the
+ * first day, as the push job does.
  */
 export function prepareAddEvent(
   args: AddEventArgs,
   members: Named[],
-): { event: NewEvent; participants: Named[] } {
+  now: Today,
+): { event: NewEvent; participants: Named[]; reminder: ReminderMoment | null } {
   const name = args.title.trim();
   if (!name) throw new ToolError("title is empty.");
   const date = assertDate(args.date, "date");
@@ -261,6 +197,14 @@ export function prepareAddEvent(
   const participants = uniqueById(
     (args.participants ?? []).map((value) => resolveByName(members, value, "member")),
   );
+  const minutes = eventReminder(args.remind_minutes_before, start);
+  const reminder = reminderMoment(
+    { ...NO_REMINDER, remind_minutes_before: minutes },
+    { date, time: start },
+    now,
+    endDate !== null,
+  );
+  assertReminderAhead(reminder, name);
   return {
     event: {
       name,
@@ -269,8 +213,10 @@ export function prepareAddEvent(
       start_time: start,
       end_time: end,
       notes: cleanText(args.note),
+      remind_minutes_before: minutes,
     },
     participants,
+    reminder,
   };
 }
 
@@ -280,10 +226,11 @@ export function addEventResult(input: {
   participants: Named[];
   /** False when the event landed but its participants did not. */
   participantsSaved: boolean;
+  reminder: ReminderMoment | null;
   today: string;
   appUrl: string;
 }) {
-  const { event, today } = input;
+  const { event, today, reminder } = input;
   const names = input.participants.map((p) => p.name).join(", ");
   const who =
     input.participants.length === 0
@@ -292,8 +239,11 @@ export function addEventResult(input: {
         ? ` Učesnici: ${names}.`
         : ` Učesnici (${names}) nisu sačuvani: dodaj ih u aplikaciji.`;
   const past = eventLastDay(event) < today ? " Pažnja: datum je u prošlosti." : "";
+  const remind = reminder
+    ? ` Ima podsetnik ${reminder.when}.${reminderAudience([{ personal: false }])}`
+    : "";
   return {
-    done: `Dodat događaj „${event.name}", ${eventWhen(event, today)}.${who}${past}${PUSHED}`,
+    done: `${sentence(`Dodat događaj „${event.name}", ${eventWhen(event, today)}`)}${who}${remind}${past}${PUSHED}`,
     fix_in_app: appLinks(input.appUrl).day(event.date),
     event_id: input.eventId,
   };
@@ -308,29 +258,27 @@ export interface TaskItemArgs {
   due_date?: string;
   due_time?: string;
   assignees?: string[];
+  remind_minutes_before?: number;
+  remind_days_before?: number;
+  repeat?: RepeatArgs;
+  each_does_own?: boolean;
 }
 
 type TaskScope = "family" | "personal";
 
 /**
- * The `tasks` columns `useCreateTask` writes for a new task, with
- * `taskDraftColumns`' defaults: no repeat, no reminder, shared completion.
- * `family_id` and `owner_id` come from the `set_task_defaults` trigger.
+ * The `tasks` columns `useCreateTask` writes for a new task, as
+ * `taskDraftColumns` fills them. `family_id` and `owner_id` come from the
+ * `set_task_defaults` trigger.
  */
-export interface NewTask {
+export interface NewTask extends RepeatColumns, ReminderColumns {
   list_id: string | null;
   name: string;
   sort_order: number;
   description: null;
   due_date: string | null;
   due_time: string | null;
-  recurrence_period: null;
-  recurrence_interval: 1;
-  recurrence_weekdays: null;
-  recurrence_until: null;
-  completion_mode: "shared";
-  remind_minutes_before: null;
-  remind_days_before: null;
+  completion_mode: TaskCompletionMode;
   /** Only with no list: in a list, the trigger takes the list's scope. */
   scope?: TaskScope;
 }
@@ -340,6 +288,10 @@ export interface PlannedTask {
   /** Who sees it: the list's scope, or the Inbox rule. */
   scope: TaskScope;
   assignees: Named[];
+  /** The date it is first due: a repeat need not start on its `due_date`. */
+  firstDue: string | null;
+  /** How `done` says the reminder, null with none. */
+  reminder: string | null;
 }
 
 /** The list add_tasks names, among the lists the member can see. */
@@ -359,8 +311,9 @@ export function prepareAddTasks(input: {
   callerId: string;
   members: Named[];
   maxSortOrder: number;
+  now: Today;
 }): PlannedTask[] {
-  const { items, list, callerId, members } = input;
+  const { items, list, callerId, members, now } = input;
   if (items.length === 0) throw new ToolError("items is empty: pass 1 to 50 items.");
   if (items.length > MAX_TASK_ITEMS) {
     throw new ToolError(`At most ${MAX_TASK_ITEMS} items per call; this call has ${items.length}.`);
@@ -381,6 +334,12 @@ export function prepareAddTasks(input: {
     let scope: TaskScope;
     if (list) {
       scope = list.scope === "family" ? "family" : "personal";
+      const other = assignees.find((a) => a.id !== callerId);
+      if (scope === "personal" && other) {
+        throw new ToolError(
+          `Only you see the list "${list.name}", so ${field} cannot be given to ${other.name}. Use a list the family sees, or no list.`,
+        );
+      }
     } else {
       // The app's add outside a list (`privateDraftDefaults`): private to the
       // author and assigned to them, unless someone else is assigned.
@@ -389,9 +348,33 @@ export function prepareAddTasks(input: {
       scope = onlyMe ? "personal" : "family";
     }
 
+    const repeat = taskRepeatColumns(item.repeat, dueDate, `${field}.`);
+    const repeats = repeat.recurrence_period !== null;
+    if (item.each_does_own && !(repeats && assignees.length > 1)) {
+      throw new ToolError(
+        `${field}.each_does_own needs a repeat and two or more assignees. Otherwise one tick finishes the task: leave it out.`,
+      );
+    }
+    const firstDue = dueDate && repeats ? firstRepeat(dueDate, repeat, field) : dueDate;
+    const remind = taskReminder(item, { date: dueDate, time: dueTime }, `${field}.`);
+    let reminder: string | null = null;
+    if (dueDate && repeats && hasReminder(remind)) {
+      const series = newSeries(dueDate, repeat);
+      const first = firstRepeatReminder(series, dueTime, remind, new Map(), now);
+      if (!first) throw noReminderLeft(remind, name);
+      const late = first.on === firstDue ? "" : `, prvi ${first.when}`;
+      reminder = `${repeatReminderText(remind)}${late}`;
+    } else if (dueDate) {
+      const moment = reminderMoment(remind, { date: dueDate, time: dueTime }, now);
+      assertReminderAhead(moment, name);
+      reminder = moment && `podsetnik ${moment.when}`;
+    }
+
     return {
       scope,
       assignees,
+      firstDue,
+      reminder,
       row: {
         list_id: list?.id ?? null,
         name,
@@ -399,22 +382,30 @@ export function prepareAddTasks(input: {
         description: null,
         due_date: dueDate,
         due_time: dueTime,
-        recurrence_period: null,
-        recurrence_interval: 1,
-        recurrence_weekdays: null,
-        recurrence_until: null,
-        completion_mode: "shared",
-        remind_minutes_before: null,
-        remind_days_before: null,
+        ...repeat,
+        completion_mode: item.each_does_own ? "per_assignee" : "shared",
+        ...remind,
         ...(list ? {} : { scope }),
       },
     };
   });
 }
 
+/** "rok: petak 25. decembra u 10:00, podsetnik u 09:45", or how it repeats and when it starts. */
+function plannedWhen(task: PlannedTask, today: string): string {
+  const { row, firstDue, reminder } = task;
+  if (!row.due_date || !firstDue) return "";
+  const rest = `${row.due_time ? ` u ${row.due_time}` : ""}${reminder ? `, ${reminder}` : ""}`;
+  return row.recurrence_period === null
+    ? ` (rok: ${srDate(firstDue, today)}${rest})`
+    : ` (${srRepeat(row, row.due_date)}, prvi put ${srOnDate(firstDue, today)}${rest})`;
+}
+
 export function addTasksResult(input: {
   list: ListRow | null;
   tasks: PlannedTask[];
+  /** The new rows' ids, in the order of `tasks`. */
+  taskIds: (string | undefined)[];
   /** False when the tasks landed but their assignees did not. */
   assigneesSaved: boolean;
   /** The member who asked: their own tasks never push to them. */
@@ -425,13 +416,12 @@ export function addTasksResult(input: {
   const { list, tasks, today, assigneesSaved } = input;
   const links = appLinks(input.appUrl);
   const describe = (task: PlannedTask) => {
-    const { due_date: dueDate, due_time: dueTime } = task.row;
-    const due = dueDate ? ` (rok: ${srDate(dueDate, today)}${dueTime ? ` u ${dueTime}` : ""})` : "";
+    const own = task.row.completion_mode === "per_assignee" ? ", svako svoje" : "";
     const who =
       assigneesSaved && task.assignees.length > 0
-        ? ` [${task.assignees.map((a) => a.name).join(", ")}]`
+        ? ` [${task.assignees.map((a) => a.name).join(", ")}${own}]`
         : "";
-    return `${task.row.name}${due}${who}`;
+    return `${task.row.name}${plannedWhen(task, today)}${who}`;
   };
 
   const where = list ? `u listu „${list.name}"` : "u Inbox";
@@ -465,10 +455,25 @@ export function addTasksResult(input: {
       ? ` Obaveštenje ${named.length === 1 ? "dobija" : "dobijaju"} ${srList(named)}.`
       : "";
 
+  const remind = reminderAudience(
+    tasks.filter((t) => t.reminder).map((t) => ({ personal: t.scope === "personal" })),
+  );
+  const late = tasks.filter((t) => t.firstDue && t.firstDue < today).map((t) => t.row.name);
+  const past =
+    late.length === 0
+      ? ""
+      : tasks.length === 1
+        ? " Pažnja: datum je u prošlosti."
+        : ` ${sentence(`Pažnja, datum je u prošlosti za: ${late.join(", ")}`)}`;
+
   return {
-    done: `Dodato ${where}: ${tasks.map(describe).join("; ")}.${privacy}${unsaved}${push}`,
+    done: `${sentence(`Dodato ${where}: ${tasks.map(describe).join("; ")}`)}${privacy}${unsaved}${remind}${past}${push}`,
     fix_in_app: list ? links.list(list.id) : links.inbox,
-    count: tasks.length,
+    tasks: tasks.map((task, i) => ({
+      task_id: input.taskIds[i],
+      title: task.row.name,
+      ...(task.row.recurrence_period ? { repeat_date: task.firstDue } : {}),
+    })),
   };
 }
 
@@ -498,28 +503,73 @@ export interface PlannedExpense {
 /** `expenses.amount` is NUMERIC(12, 2): anything from here up does not fit. */
 const MAX_AMOUNT_RSD = 1e10;
 
+/** An amount of money above 0, rounded to 2 decimals. */
+export function assertAmount(value: number, field: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new ToolError(`${field} must be a number.`);
+  }
+  const amount = Math.round((value + Number.EPSILON) * 100) / 100;
+  if (!(amount > 0)) throw new ToolError(`${field} must be more than 0.`);
+  return amount;
+}
+
+/** The day an expense was made: today or earlier. */
+export function assertSpentOn(value: string, field: string, today: string): string {
+  const date = assertDate(value, field);
+  if (date > today) {
+    throw new ToolError(`${field} is in the future. An expense is money already spent.`);
+  }
+  return date;
+}
+
 /** Checks add_expense's arguments. Category and person are resolved, never created. */
 export function prepareAddExpense(
   args: AddExpenseArgs,
   ctx: { categories: Named[]; members: Named[]; today: string },
 ): PlannedExpense {
-  if (typeof args.amount !== "number" || !Number.isFinite(args.amount)) {
-    throw new ToolError("amount must be a number.");
-  }
-  const amount = Math.round((args.amount + Number.EPSILON) * 100) / 100;
-  if (!(amount > 0)) throw new ToolError("amount must be more than 0.");
-  const spentOn = args.spent_on ? assertDate(args.spent_on, "spent_on") : ctx.today;
-  if (spentOn > ctx.today) {
-    throw new ToolError("spent_on is in the future. An expense is money already spent.");
-  }
   return {
-    amount,
+    amount: assertAmount(args.amount, "amount"),
     currency: args.currency ?? "RSD",
-    spentOn,
+    spentOn: args.spent_on ? assertSpentOn(args.spent_on, "spent_on", ctx.today) : ctx.today,
     category: resolveByName(ctx.categories, args.category, "category"),
     person: args.person ? resolveByName(ctx.members, args.person, "member") : null,
     note: cleanText(args.note),
   };
+}
+
+/** The four columns that hold one amount of money. */
+export interface MoneyColumns {
+  /** Always in RSD. */
+  amount: number;
+  currency: string;
+  /** The amount as typed and its frozen rate, only for a foreign currency. */
+  original_amount: number | null;
+  exchange_rate: number | null;
+}
+
+/**
+ * The columns for `amount` typed in `currency`, as the app's `freeze()` gives
+ * them. `rate` is null for RSD.
+ */
+export function moneyColumns(amount: number, currency: string, rate: number | null): MoneyColumns {
+  const foreign = currency !== "RSD";
+  if (foreign && !(rate !== null && rate > 0)) throw new Error("a foreign amount needs a rate");
+  const inRsd = foreign ? convertToRsd(amount, rate as number) : amount;
+  if (inRsd >= MAX_AMOUNT_RSD) throw new ToolError("amount is too large.");
+  return {
+    amount: inRsd,
+    currency,
+    original_amount: foreign ? amount : null,
+    exchange_rate: foreign ? rate : null,
+  };
+}
+
+/** "3200 RSD", or "50 EUR (5858,76 RSD po kursu 117,1752)". */
+export function srMoney(money: MoneyColumns): string {
+  const rsd = `${srAmount(money.amount)} RSD`;
+  if (money.currency === "RSD" || money.original_amount === null) return rsd;
+  const rate = String(money.exchange_rate).replace(".", ",");
+  return `${srAmount(money.original_amount)} ${money.currency} (${rsd} po kursu ${rate})`;
 }
 
 /**
@@ -529,19 +579,12 @@ export function prepareAddExpense(
  * an activity, event or birthday.
  */
 export function expenseColumns(planned: PlannedExpense, rate: number | null) {
-  const foreign = planned.currency !== "RSD";
-  if (foreign && !(rate !== null && rate > 0)) throw new Error("a foreign expense needs a rate");
-  const amount = foreign ? convertToRsd(planned.amount, rate as number) : planned.amount;
-  if (amount >= MAX_AMOUNT_RSD) throw new ToolError("amount is too large.");
   return {
-    amount,
+    ...moneyColumns(planned.amount, planned.currency, rate),
     spent_on: planned.spentOn,
     category_id: planned.category.id,
     person_id: planned.person?.id ?? null,
     note: planned.note,
-    currency: planned.currency,
-    original_amount: foreign ? planned.amount : null,
-    exchange_rate: foreign ? rate : null,
     source: "manual" as const,
   };
 }
@@ -549,19 +592,17 @@ export function expenseColumns(planned: PlannedExpense, rate: number | null) {
 export function addExpenseResult(input: {
   planned: PlannedExpense;
   columns: ReturnType<typeof expenseColumns>;
+  expenseId: string;
   today: string;
   appUrl: string;
 }) {
   const { planned, columns, today } = input;
-  const money =
-    planned.currency === "RSD"
-      ? `${srAmount(columns.amount)} RSD`
-      : `${srAmount(planned.amount)} ${planned.currency} (${srAmount(columns.amount)} RSD po kursu ${String(columns.exchange_rate).replace(".", ",")})`;
   const who = planned.person ? `, ${planned.person.name}` : "";
   const note = planned.note ? `, „${planned.note}"` : "";
   return {
-    done: `Dodat trošak ${money}, kategorija ${planned.category.name}, ${srDate(planned.spentOn, today)}${who}${note}. Iznos se ispravlja ili trošak briše u aplikaciji.`,
+    done: `${sentence(`Dodat trošak ${srMoney(columns)}, kategorija ${planned.category.name}, ${srDate(planned.spentOn, today)}${who}${note}`)} Može da se ispravi i ovde, a briše se u aplikaciji.`,
     fix_in_app: appLinks(input.appUrl).expenses,
+    expense_id: input.expenseId,
   };
 }
 
@@ -640,7 +681,7 @@ export function moveEventResult(input: {
 }) {
   const { before, move, today } = input;
   return {
-    done: `Pomeren događaj „${before.name}": bilo je ${eventWhen(before, today)}, sada je ${eventWhen(move, today)}.${because(move.reschedule_reason)}`,
+    done: `${sentence(`Pomeren događaj „${before.name}": bilo je ${eventWhen(before, today)}, sada je ${eventWhen(move, today)}`)}${because(move.reschedule_reason)}`,
     fix_in_app: appLinks(input.appUrl).day(move.date),
     event_id: before.id,
   };
@@ -660,7 +701,7 @@ export function cancelEventResult(input: {
 }) {
   const { event, today } = input;
   return {
-    done: `Otkazan događaj „${event.name}", ${eventWhen(event, today)}. Ostaje u kalendaru kao otkazan i može da se vrati.${because(input.reason)}`,
+    done: `${sentence(`Otkazan događaj „${event.name}", ${eventWhen(event, today)}`)} Ostaje u kalendaru kao otkazan i može da se vrati.${because(input.reason)}`,
     // Not the day: the Kalendar leaves a cancelled event out, the events list
     // shows it struck through, and its sheet has "Vrati događaj".
     fix_in_app: appLinks(input.appUrl).events,
@@ -677,7 +718,7 @@ export function planRestoreEvent(event: StoredEvent) {
 export function restoreEventResult(input: { event: StoredEvent; today: string; appUrl: string }) {
   const { event, today } = input;
   return {
-    done: `Vraćen događaj „${event.name}", ${eventWhen(event, today)}. Više nije otkazan.`,
+    done: `${sentence(`Vraćen događaj „${event.name}", ${eventWhen(event, today)}`)} Više nije otkazan.`,
     fix_in_app: appLinks(input.appUrl).day(event.date),
     event_id: event.id,
   };
@@ -784,7 +825,7 @@ export function findTermin(setup: TerminSetup, args: TerminArgs): ScheduleRuleRo
       ? ` Sledeći termini: ${next.join(", ")}.`
       : " Sledećih termina nema u naredna četiri meseca.";
   throw new MemberRefusal(
-    `Nema termina: ${activity.name} - ${person.name}, ${srDate(date, setup.today)}. ${terminBlocker(setup, date)}${nextText}`,
+    `${sentence(`Nema termina: ${activity.name} - ${person.name}, ${srDate(date, setup.today)}`)} ${terminBlocker(setup, date)}${nextText}`,
   );
 }
 
@@ -812,7 +853,7 @@ function terminBlocker(setup: TerminSetup, date: string): string {
         : from
           ? `od ${srDay(from)}`
           : `do ${srDay(to as string)}`;
-    return `${activity.name} tada nije u sezoni (${season}).`;
+    return sentence(`${activity.name} tada nije u sezoni (${season})`);
   }
 
   const rule = sameDay[0];
