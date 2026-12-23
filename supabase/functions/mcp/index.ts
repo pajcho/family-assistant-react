@@ -7,11 +7,15 @@
 // carries the `x-mcp-secret` header, without which the "Connected apps"
 // policies give an AI token nothing (20261219220818_ai_token_guards.sql).
 //
-// This file is the I/O shell. What can be pure lives in _shared/mcp/ (the
-// texts, the refusals, names, dates, the read answers and the write rules) and
-// in _shared/agenda.ts and _shared/money.ts, all tested by vitest. Writes go
-// through the same client and header as reads; migration B
-// (20261220134827_connected_app_writes.sql) opens exactly the tables and
+// This file is the I/O shell: the checks below, the first read and write tools,
+// and the server. taskTools.ts, moneyTools.ts and schoolTools.ts next to it
+// hold the rest of the tools, on what db.ts and register.ts share. What can be
+// pure lives in _shared/mcp/ (the texts, the refusals, names, dates, the read
+// answers and the write rules) and in _shared/agenda.ts, _shared/money.ts,
+// _shared/school.ts and _shared/receipt/, all tested by vitest. Writes go
+// through the same client and header as reads; two migrations
+// (20261220134827_connected_app_writes.sql and
+// 20261223173542_connected_app_more_writes.sql) open exactly the tables and
 // operations they use, and no tool ever deletes.
 //
 // Every request, in this order:
@@ -27,10 +31,12 @@
 //
 // Env: SUPABASE_URL and SUPABASE_PUBLISHABLE_KEYS (injected), MCP_REQUEST_SECRET
 // (the header secret, also in Vault as `mcp_request_secret`) and APP_URL (the
-// web app's address, for links). `add_expense` calls the `exchange-rate`
-// function with the caller's own token, never with the header. Locally SUPABASE_URL is http://kong:8000, and
-// @supabase/server fetches signing keys only over https or loopback, so a
-// local env file also sets SUPABASE_JWKS (plan 019, 11.3).
+// web app's address, for links). The money tools call the `exchange-rate`
+// function with the caller's own token, never with the header, and
+// `add_receipt` reads the tax office's page (_shared/receipt/fetch.ts), with
+// neither. Locally SUPABASE_URL is http://kong:8000, and @supabase/server
+// fetches signing keys only over https or loopback, so a local env file also
+// sets SUPABASE_JWKS (plan 019, 11.3).
 //
 // The gateway's JWT check is off for this function (config.toml): the first
 // request of a connection carries no token, and step 2 checks every token.
@@ -54,16 +60,14 @@ import { resolveByName } from "../_shared/mcp/names.ts";
 import {
   agendaAnswer,
   budgetAnswer,
-  type CategoryRow,
   EXPENSE_ROW_LIMIT,
   expensesAnswer,
   familyAnswer,
-  type ListRow,
-  type MemberRow,
   memberName,
   paymentsAnswer,
   searchAnswer,
   tasksAnswer,
+  type TaskRow,
 } from "../_shared/mcp/reads.ts";
 import {
   BATCH_REFUSAL,
@@ -76,23 +80,14 @@ import {
   type SwitchCheck,
   switchRefusal,
 } from "../_shared/mcp/refusals.ts";
-import {
-  errorResult,
-  MemberRefusal,
-  okResult,
-  ToolError,
-  type ToolResult,
-} from "../_shared/mcp/results.ts";
+import { ToolError } from "../_shared/mcp/results.ts";
+import { REPEAT_WEEKDAYS } from "../_shared/mcp/schedule.ts";
 import {
   READ_TOOL_TEXTS,
-  type ReadToolName,
   SERVER_INSTRUCTIONS,
   SERVER_NAME,
   SERVER_TITLE,
-  type ToolText,
-  UNAVAILABLE,
   WRITE_TOOL_TEXTS,
-  type WriteToolName,
 } from "../_shared/mcp/texts.ts";
 import {
   type AddEventArgs,
@@ -126,8 +121,31 @@ import {
   type TaskItemArgs,
   type TerminSetup,
 } from "../_shared/mcp/writes.ts";
+import {
+  allPages,
+  assertOneUpdated,
+  type Db,
+  type Deps,
+  errorName,
+  fetchRate,
+  insertedId,
+  loadCategories,
+  loadLists,
+  loadMembers,
+  OCCURRENCE_COLUMNS,
+  row,
+  rows,
+  secondStep,
+  SHIFT_ANCHOR_COLUMNS,
+  TASK_COLUMNS,
+  today,
+} from "./db.ts";
+import { readTool, writeTool } from "./register.ts";
+import { registerMoneyTools } from "./moneyTools.ts";
+import { registerSchoolTools } from "./schoolTools.ts";
+import { registerTaskTools } from "./taskTools.ts";
 
-const SERVER_VERSION = "1.0.0";
+const SERVER_VERSION = "1.1.0";
 
 /** The header the "Connected apps" policies look for; its value never leaves this function. */
 const MCP_REQUEST_SECRET = Deno.env.get("MCP_REQUEST_SECRET") ?? "";
@@ -137,9 +155,6 @@ const OAUTH_ONLY_MESSAGE =
   "Ovde se pristupa samo iz AI aplikacije povezane sa Porodičnim asistentom.";
 
 const SESSION_CHECK_TIMEOUT_MS = 5_000;
-
-/** The caller's client: their token plus the header. Never the admin client. */
-type Db = SupabaseContext["supabase"];
 
 /** What the pipeline hands the handler, as far as this file reads it. */
 interface Ctx {
@@ -304,34 +319,6 @@ async function readSwitch(
 
 // ──── The server and its tools ────
 
-interface Deps {
-  db: Db;
-  callerId: string;
-  /** Set for tool calls; the switch read found it. */
-  familyId: string | null;
-  appUrl: string;
-  /** The caller's own `Authorization` header, for `exchange-rate`. */
-  authorization: string;
-}
-
-const READ_ANNOTATIONS = { readOnlyHint: true, openWorldHint: false };
-/** A write that adds a new record: nothing existing changes. */
-const ADD_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: false,
-  openWorldHint: false,
-};
-/** A write that changes one existing record. */
-const CHANGE_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: false,
-  openWorldHint: false,
-};
-/** OpenAI's half of the "Update access" trigger: the tool needs an OAuth token. */
-const TOOL_META = { securitySchemes: [{ type: "oauth2", scopes: [] }] };
-
 function buildServer(deps: Deps): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, title: SERVER_TITLE, version: SERVER_VERSION },
@@ -404,6 +391,11 @@ function buildServer(deps: Deps): McpServer {
       start_time: z.string().optional().describe(w.add_event.args.start_time),
       end_time: z.string().optional().describe(w.add_event.args.end_time),
       participants: z.array(z.string()).optional().describe(w.add_event.args.participants),
+      remind_minutes_before: z
+        .number()
+        .int()
+        .optional()
+        .describe(w.add_event.args.remind_minutes_before),
       note: z.string().optional(),
     }),
     (family, args) => addEvent(deps, family, args),
@@ -423,6 +415,29 @@ function buildServer(deps: Deps): McpServer {
             due_date: z.string().optional().describe(w.add_tasks.args["items.due_date"]),
             due_time: z.string().optional().describe(w.add_tasks.args["items.due_time"]),
             assignees: z.array(z.string()).optional().describe(w.add_tasks.args["items.assignees"]),
+            remind_minutes_before: z
+              .number()
+              .int()
+              .optional()
+              .describe(w.add_tasks.args["items.remind_minutes_before"]),
+            remind_days_before: z
+              .number()
+              .int()
+              .optional()
+              .describe(w.add_tasks.args["items.remind_days_before"]),
+            repeat: z
+              .object({
+                unit: z.enum(["day", "week", "month"]),
+                every: z.number().int().optional().describe(w.add_tasks.args["items.repeat.every"]),
+                weekdays: z
+                  .array(z.enum(REPEAT_WEEKDAYS))
+                  .optional()
+                  .describe(w.add_tasks.args["items.repeat.weekdays"]),
+                until: z.string().optional().describe(w.add_tasks.args["items.repeat.until"]),
+              })
+              .optional()
+              .describe(w.add_tasks.args["items.repeat"]),
+            each_does_own: z.boolean().optional().describe(w.add_tasks.args["items.each_does_own"]),
           }),
         )
         .describe(w.add_tasks.args.items),
@@ -515,147 +530,21 @@ function buildServer(deps: Deps): McpServer {
     (family, args) => changeTermin(deps, family, args, "cancel"),
   );
 
+  registerTaskTools(server, deps);
+  registerMoneyTools(server, deps);
+  registerSchoolTools(server, deps);
+
   return server;
 }
 
-function readTool<S extends z.ZodObject>(
-  server: McpServer,
-  deps: Deps,
-  name: ReadToolName,
-  inputSchema: S,
-  run: (familyId: string, args: z.infer<S>) => Promise<unknown>,
-): void {
-  registerTool(server, deps, name, READ_TOOL_TEXTS[name], READ_ANNOTATIONS, inputSchema, run);
-}
-
-/** A write tool: an add, or a change to one existing record. */
-function writeTool<S extends z.ZodObject>(
-  server: McpServer,
-  deps: Deps,
-  name: WriteToolName,
-  kind: "add" | "change",
-  inputSchema: S,
-  run: (familyId: string, args: z.infer<S>) => Promise<unknown>,
-): void {
-  const annotations = kind === "add" ? ADD_ANNOTATIONS : CHANGE_ANNOTATIONS;
-  registerTool(server, deps, name, WRITE_TOOL_TEXTS[name], annotations, inputSchema, run);
-}
-
-/**
- * Registers one tool. Its answer is the JSON `run` returns; a ToolError
- * becomes the refusal the AI app reads (English to fix its call by, or a
- * Serbian MemberRefusal for the member), and anything else is logged by name
- * only and answered with UNAVAILABLE, so no database detail reaches the AI
- * app.
- */
-function registerTool<S extends z.ZodObject>(
-  server: McpServer,
-  deps: Deps,
-  name: string,
-  text: ToolText,
-  annotations: typeof READ_ANNOTATIONS | typeof ADD_ANNOTATIONS,
-  inputSchema: S,
-  run: (familyId: string, args: z.infer<S>) => Promise<unknown>,
-): void {
-  // The SDK types the callback from the schema's type, which a generic `S`
-  // leaves unresolved: register the schema as a plain object schema, and give
-  // `run` its own type back with the cast below.
-  const schema: z.ZodObject = inputSchema;
-  server.registerTool(
-    name,
-    {
-      title: text.title,
-      description: text.description,
-      inputSchema: schema,
-      annotations,
-      _meta: TOOL_META,
-    },
-    async (args): Promise<ToolResult> => {
-      // Unreachable: a tool call passes the switch only with the family found.
-      if (!deps.familyId) return errorResult(UNAVAILABLE);
-      try {
-        return okResult(await run(deps.familyId, args as z.infer<S>));
-      } catch (error) {
-        if (error instanceof ToolError) return errorResult(error.message);
-        console.error(`mcp: ${name} failed`, errorName(error));
-        return errorResult(UNAVAILABLE);
-      }
-    },
-  );
-}
-
 // ──── Loading rows ────
-
-/** A PostgREST failure. Only its code is logged. */
-class DataError extends Error {}
-
-type Result<T> = { data: T | null; error: { message: string; code?: string } | null };
-
-function rows<T>(result: Result<T[]>): T[] {
-  if (result.error) throw new DataError(`query failed: ${result.error.code ?? "unknown"}`);
-  return result.data ?? [];
-}
-
-function row<T>(result: Result<T>): T | null {
-  if (result.error) throw new DataError(`query failed: ${result.error.code ?? "unknown"}`);
-  return result.data;
-}
-
-/** Every row of a query, a page at a time: PostgREST returns at most 1000 at once. */
-async function allPages<T>(
-  page: (from: number, to: number) => PromiseLike<Result<T[]>>,
-): Promise<T[]> {
-  const PAGE = 1000;
-  const MAX_PAGES = 50;
-  const out: T[] = [];
-  for (let i = 0; i < MAX_PAGES; i++) {
-    const batch = rows(await page(i * PAGE, i * PAGE + PAGE - 1));
-    out.push(...batch);
-    if (batch.length < PAGE) return out;
-  }
-  throw new DataError("too many rows");
-}
-
-async function loadMembers(db: Db, familyId: string): Promise<MemberRow[]> {
-  return rows(
-    await db
-      .from("profiles_with_login")
-      .select("id, first_name, last_name, has_login")
-      .eq("family_id", familyId)
-      .order("created_at"),
-  );
-}
-
-async function loadLists(db: Db, familyId: string): Promise<ListRow[]> {
-  return rows(
-    await db
-      .from("lists")
-      .select("id, name, scope, owner_id, smart_sort_enabled")
-      .eq("family_id", familyId)
-      .order("sort_order")
-      .order("created_at"),
-  );
-}
-
-async function loadCategories(db: Db, familyId: string): Promise<CategoryRow[]> {
-  return rows(
-    await db
-      .from("expense_categories")
-      .select("id, name, monthly_limit")
-      .eq("family_id", familyId)
-      .order("sort_order")
-      .order("created_at"),
-  );
-}
 
 const ACTIVITY_COLUMNS =
   "id, family_id, name, active_from, active_to, is_paused, remind_minutes_before, created_at";
 const SCHEDULE_COLUMNS =
   "id, activity_id, day_of_week, start_time, end_time, week_pattern, recurrence_interval_weeks";
-const TASK_COLUMNS =
-  "id, name, list_id, scope, owner_id, due_date, due_time, category, recurrence_period, recurrence_interval, recurrence_weekdays, recurrence_until, completion_mode, is_completed";
 const PAYMENT_COLUMNS =
-  "id, name, amount, currency, original_amount, due_date, due_anchor_day, recurrence_period, recurrence_interval, remaining_occurrences, is_paid, is_paused";
+  "id, name, amount, currency, original_amount, is_variable_amount, due_date, due_anchor_day, recurrence_period, recurrence_interval, remaining_occurrences, is_paid, is_paused";
 
 // ──── The read tools ────
 
@@ -754,10 +643,7 @@ async function getAgenda(
       .or(
         `and(date.gte.${from},date.lte.${to}),and(override_date.gte.${from},override_date.lte.${to})`,
       ),
-    db
-      .from("school_shift_anchors")
-      .select("person_id, anchor_week_start, anchor_shift, flip_interval_weeks, is_alternating")
-      .eq("family_id", familyId),
+    db.from("school_shift_anchors").select(SHIFT_ANCHOR_COLUMNS).eq("family_id", familyId),
     db
       .from("external_calendar_events")
       .select(
@@ -781,7 +667,7 @@ async function getAgenda(
       .order("sort_order"),
     db
       .from("task_occurrences")
-      .select("task_id, occurrence_date, person_id, status, moved_to_date")
+      .select(OCCURRENCE_COLUMNS)
       .eq("family_id", familyId)
       .or(
         `and(occurrence_date.gte.${addDays(from, -62)},occurrence_date.lte.${to}),and(moved_to_date.gte.${from},moved_to_date.lte.${to})`,
@@ -850,7 +736,7 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
       .limit(PER_KIND),
     db
       .from("payments")
-      .select("name, amount, due_date, is_paid")
+      .select("id, name, amount, due_date, is_paid")
       .eq("family_id", familyId)
       .ilike("name", pattern)
       .order("due_date", { ascending: false })
@@ -871,7 +757,7 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
       .limit(PER_KIND),
     db
       .from("tasks")
-      .select("name, scope, owner_id, lists(name)")
+      .select("id, name, scope, owner_id, due_date, recurrence_period, is_completed, lists(name)")
       .eq("family_id", familyId)
       .ilike("name", pattern)
       .order("updated_at", { ascending: false })
@@ -896,9 +782,13 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
       const parent = t.lists as { name: string } | { name: string }[] | null;
       const listName = Array.isArray(parent) ? (parent[0]?.name ?? null) : (parent?.name ?? null);
       return {
+        id: t.id as string,
         name: t.name as string,
         scope: t.scope as string,
         owner_id: t.owner_id as string | null,
+        due_date: t.due_date as string | null,
+        recurrence_period: t.recurrence_period as TaskRow["recurrence_period"],
+        is_completed: t.is_completed as boolean,
         list_name: listName,
       };
     }),
@@ -930,7 +820,7 @@ async function listTasks({ db, callerId, appUrl }: Deps, familyId: string, list?
     taskQuery,
     db
       .from("task_occurrences")
-      .select("task_id, occurrence_date, person_id, status, moved_to_date")
+      .select(OCCURRENCE_COLUMNS)
       .eq("family_id", familyId)
       .or(`occurrence_date.gte.${addDays(today, -62)},moved_to_date.gte.${today}`),
     db.from("task_assignees").select("task_id, person_id").eq("family_id", familyId),
@@ -957,7 +847,7 @@ async function listExpenses({ db, appUrl }: Deps, familyId: string, from: string
     db
       .from("expenses")
       .select(
-        "spent_on, amount, currency, original_amount, exchange_rate, category_id, person_id, note, merchant, source",
+        "id, spent_on, amount, currency, original_amount, exchange_rate, category_id, person_id, note, merchant, source",
       )
       .eq("family_id", familyId)
       .gte("spent_on", from)
@@ -1049,40 +939,11 @@ async function getBudgetMonth({ db, appUrl }: Deps, familyId: string, month: str
 
 // ──── The write tools ────
 
-/** The id of the row an insert returned. */
-function insertedId(result: Result<{ id: string }>): string {
-  const inserted = row(result);
-  if (!inserted) throw new DataError("insert returned no row");
-  return inserted.id;
-}
-
-/**
- * The second half of a two-step write, as the hooks make them (plan 019,
- * 7.3). If it fails, the first half stays and the answer says what was not
- * saved instead of an error, so the AI app does not add the record again.
- */
-async function secondStep(
-  table: string,
-  write: PromiseLike<{ error: { code?: string } | null }>,
-): Promise<boolean> {
-  try {
-    const { error } = await write;
-    if (!error) return true;
-    console.error(`mcp: ${table} insert failed`, error.code ?? "unknown");
-  } catch (error) {
-    console.error(`mcp: ${table} insert failed`, errorName(error));
-  }
-  return false;
-}
-
-function today(): string {
-  return belgradeToday(new Date()).date;
-}
-
 /** `useCreateEvent`, then `replaceEventParticipants` without its delete. */
 async function addEvent({ db, appUrl }: Deps, familyId: string, args: AddEventArgs) {
   const members = namedMembers(await loadMembers(db, familyId));
-  const { event, participants } = prepareAddEvent(args, members);
+  const now = belgradeToday(new Date());
+  const { event, participants, reminder } = prepareAddEvent(args, members, now);
   const eventId = insertedId(
     await db
       .from("events")
@@ -1105,7 +966,8 @@ async function addEvent({ db, appUrl }: Deps, familyId: string, args: AddEventAr
     eventId,
     participants,
     participantsSaved,
-    today: today(),
+    reminder,
+    today: now.date,
     appUrl,
   });
 }
@@ -1127,12 +989,14 @@ async function addTasks(
   const last = rows(await scoped.order("sort_order", { ascending: false }).limit(1));
   const maxSortOrder = Number(last[0]?.sort_order ?? 0);
 
+  const now = belgradeToday(new Date());
   const tasks = prepareAddTasks({
     items,
     list,
     callerId,
     members: namedMembers(members),
     maxSortOrder,
+    now,
   });
   const inserted = rows(
     await db
@@ -1142,9 +1006,10 @@ async function addTasks(
   );
   // Each item has its own sort_order, which ties the returned ids to the items.
   const idBySortOrder = new Map(inserted.map((t) => [Number(t.sort_order), t.id as string]));
-  const assignments = tasks.flatMap((t) =>
+  const taskIds = tasks.map((t) => idBySortOrder.get(t.row.sort_order));
+  const assignments = tasks.flatMap((t, i) =>
     t.assignees.map((a) => ({
-      task_id: idBySortOrder.get(t.row.sort_order),
+      task_id: taskIds[i],
       family_id: familyId,
       person_id: a.id,
     })),
@@ -1155,7 +1020,15 @@ async function addTasks(
       ? await secondStep("task_assignees", db.from("task_assignees").insert(assignments))
       : false;
   }
-  return addTasksResult({ list, tasks, assigneesSaved, callerId, today: today(), appUrl });
+  return addTasksResult({
+    list,
+    tasks,
+    taskIds,
+    assigneesSaved,
+    callerId,
+    today: now.date,
+    appUrl,
+  });
 }
 
 /** `useCreateExpense`, with the rate the expense form would fetch. */
@@ -1177,42 +1050,16 @@ async function addExpense(
   const rate =
     planned.currency === "RSD"
       ? null
-      : await fetchRate(authorization, planned.currency, planned.spentOn);
+      : await fetchRate(authorization, planned.currency, planned.spentOn, "zapiši trošak u RSD");
   const columns = expenseColumns(planned, rate);
-  insertedId(
+  const expenseId = insertedId(
     await db
       .from("expenses")
       .insert({ family_id: familyId, ...columns })
       .select("id")
       .single(),
   );
-  return addExpenseResult({ planned, columns, today: day, appUrl });
-}
-
-const RATE_TIMEOUT_MS = 10_000;
-
-/**
- * That day's NBS rate from `exchange-rate`, asked with the member's own token
- * as the expense form asks for it (the header secret stays here). Without a
- * rate nothing is written.
- */
-async function fetchRate(authorization: string, currency: string, date: string): Promise<number> {
-  try {
-    const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/exchange-rate`, {
-      method: "POST",
-      headers: { Authorization: authorization, "Content-Type": "application/json" },
-      body: JSON.stringify({ currency, date }),
-      signal: AbortSignal.timeout(RATE_TIMEOUT_MS),
-    });
-    const body = (await response.json().catch(() => null)) as { rate?: unknown } | null;
-    if (response.ok && typeof body?.rate === "number" && body.rate > 0) return body.rate;
-    console.error("mcp: exchange-rate answered", response.status);
-  } catch (error) {
-    console.error("mcp: exchange-rate failed", errorName(error));
-  }
-  throw new MemberRefusal(
-    `Kurs za ${currency} trenutno nije dostupan. Pokušaj ponovo kasnije, ili zapiši trošak u RSD.`,
-  );
+  return addExpenseResult({ planned, columns, expenseId, today: day, appUrl });
 }
 
 const EVENT_COLUMNS = "id, name, date, end_date, start_time, end_time, canceled_at";
@@ -1239,11 +1086,10 @@ async function updateEvent(
   eventId: string,
   patch: Record<string, unknown>,
 ): Promise<void> {
-  const updated = rows(
+  assertOneUpdated(
+    "events",
     await db.from("events").update(patch).eq("family_id", familyId).eq("id", eventId).select("id"),
   );
-  // A policy can turn an update into a no-op without an error.
-  if (updated.length !== 1) throw new DataError("event update matched no row");
 }
 
 async function moveEvent(
@@ -1323,7 +1169,7 @@ async function changeTermin(
       .eq("activity_id", activity.id),
     db
       .from("school_shift_anchors")
-      .select("person_id, anchor_week_start, anchor_shift, flip_interval_weeks, is_alternating")
+      .select(SHIFT_ANCHOR_COLUMNS)
       .eq("family_id", familyId)
       .eq("person_id", person.id)
       .maybeSingle(),
@@ -1373,10 +1219,4 @@ async function changeTermin(
 function addMonthStart(month: string): string {
   const [year, monthNumber] = month.split("-").map(Number);
   return new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
-}
-
-/** An error's class name, for logs: never its message, which can hold data. */
-function errorName(error: unknown): string {
-  if (error instanceof DataError) return error.message;
-  return error instanceof Error ? error.name : typeof error;
 }
