@@ -161,6 +161,9 @@ const bill = () => db.tables.payments[0];
 const people = () => db.tables.payment_participants.map((row) => row.person_id);
 const lastEntry = () => db.tables.payment_history.at(-1) as Row;
 
+const LIST_KEY = ["payments", "fam-1", { hidePaid: false }];
+const BY_ID_KEY = ["payments", "fam-1", "by-id", "bill"];
+
 function setup(
   payment: Row,
   rest: { history?: Row[]; overrides?: Row[]; personIds?: string[] } = {},
@@ -178,6 +181,13 @@ function setup(
   // What the sheet and the form keep showing, whatever happens to the bill.
   const opened = payment as unknown as Payment;
   const client = new QueryClient();
+  // The lists as loaded before the bill changes. Nothing on screen uses them
+  // here, so they are never fetched again.
+  const loadLists = () => {
+    client.setQueryData(LIST_KEY, [opened]);
+    client.setQueryData(BY_ID_KEY, opened);
+  };
+  loadLists();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -193,6 +203,9 @@ function setup(
     { wrapper },
   );
   return {
+    loadLists,
+    listed: () => [client.getQueryData<Row[]>(LIST_KEY)?.[0], client.getQueryData<Row>(BY_ID_KEY)],
+    willReload: () => client.getQueryState(LIST_KEY)?.isInvalidated,
     pay: () => act(() => result.current.pay.mutateAsync({ id: "bill", dueDate: DUE_DATE })),
     skip: () =>
       act(() => result.current.skip.mutateAsync({ id: "bill", dueDate: DUE_DATE, reason: null })),
@@ -304,9 +317,12 @@ describe("paying, moving, skipping or pausing a bill", () => {
     const hooks = setup(before);
     await hooks.pay();
     const paid = structuredClone(db.tables);
+    hooks.loadLists();
 
     await expect(hooks[action]()).rejects.toThrow(message);
     expect(db.tables).toEqual(paid);
+    // The list it was opened from is outdated too.
+    expect(hooks.willReload()).toBe(true);
   });
 
   it("still moves an instalment that is not paid", async () => {
@@ -470,5 +486,22 @@ describe("saving the edit form of a bill", () => {
       due_anchor_day: Number(nextDate.slice(-2)),
     });
     expect(people()).toEqual(["vid"]);
+  });
+});
+
+// Without this, a sheet opened before the lists reload has the old date, and
+// paying from it is refused.
+describe("the loaded lists", () => {
+  it.each([
+    ["moving a one-time bill", ONE_TIME, "moveOneTime"],
+    ["resuming an overdue bill", { ...MONTHLY, is_paused: true }, "resume"],
+    ["undoing a payment", { ...MONTHLY, due_date: "2026-02-28" }, "undo"],
+  ] as const)("have the new due date right after %s", async (_label, before: Row, action) => {
+    const hooks = setup(before, {
+      history: [{ id: "entry", payment_id: "bill", due_date: DUE_DATE }],
+    });
+    await hooks[action]();
+    expect(bill().due_date).not.toBe(before.due_date);
+    expect(hooks.listed()).toEqual([bill(), bill()]);
   });
 });

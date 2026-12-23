@@ -283,7 +283,8 @@ export function usePaymentsList(filters: PaymentListFilters = {}) {
  *
  * For surfaces that hold a payment REFERENCE rather than a list row - a global
  * search hit, a "Povezano sa" chip - where no warm `usePaymentsList` cache is
- * guaranteed to contain it (`hidePaid` alone forks that cache in two).
+ * guaranteed to contain it (`hidePaid` alone forks that cache in two). Also for
+ * `LinkedMoneyViewer`, whose list row may be older than the bill.
  *
  * Keyed under the `["payments", familyId]` prefix on purpose: `invalidateAll`
  * and the realtime broadcast both invalidate that prefix, so an edit made from
@@ -330,6 +331,8 @@ export function usePaymentHistoryByPaymentId(paymentId: string | null | undefine
  * Invalidate every query produced by this hook family. Mutations call this
  * on success so the list, family-wide history, and per-payment history all
  * refresh - the partial-key form for `payment_history` covers both shapes.
+ * The ones that can be refused call it on an error too: a refusal means that
+ * the list is outdated.
  */
 function invalidateAll(
   queryClient: ReturnType<typeof useQueryClient>,
@@ -338,6 +341,24 @@ function invalidateAll(
   void queryClient.invalidateQueries({ queryKey: ["payments", familyId] });
   void queryClient.invalidateQueries({ queryKey: ["payment_history"] });
   void queryClient.invalidateQueries({ queryKey: ["payment_participants", familyId] });
+}
+
+/**
+ * Put a bill as it was just saved into the loaded lists. A sheet opened before
+ * they reload would otherwise carry the old due date, and paying from it would
+ * be refused.
+ */
+function showSavedPayment(
+  queryClient: ReturnType<typeof useQueryClient>,
+  familyId: string | null,
+  saved: Payment,
+): void {
+  const swap = (bill: Payment) => (bill.id === saved.id ? saved : bill);
+  // The key covers the lists and the single bills of `usePaymentById`.
+  queryClient.setQueriesData<Payment[] | Payment | null>(
+    { queryKey: ["payments", familyId] },
+    (cached) => (Array.isArray(cached) ? cached.map(swap) : cached && swap(cached)),
+  );
 }
 
 export function useCreatePayment() {
@@ -430,11 +451,14 @@ export function useUpdatePayment() {
       if (error) throw new Error(error.message);
       return data as Payment;
     },
-    onSuccess: () => {
-      invalidateAll(queryClient, familyId);
+    onSuccess: (saved) => {
+      showSavedPayment(queryClient, familyId, saved);
     },
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri izmeni plaćanja");
+    },
+    onSettled: () => {
+      invalidateAll(queryClient, familyId);
     },
   });
 }
@@ -632,11 +656,11 @@ export function useMarkPaymentPaid() {
         .eq("id", id);
       if (error) throw new Error(error.message);
     },
-    onSuccess: () => {
-      invalidateAll(queryClient, familyId);
-    },
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri označavanju plaćanja");
+    },
+    onSettled: () => {
+      invalidateAll(queryClient, familyId);
     },
   });
 }
@@ -742,11 +766,11 @@ export function useCancelPaymentOccurrence() {
         }
       }
     },
-    onSuccess: () => {
-      invalidateAll(queryClient, familyId);
-    },
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri otkazivanju rate");
+    },
+    onSettled: () => {
+      invalidateAll(queryClient, familyId);
     },
   });
 }
@@ -766,30 +790,39 @@ export function useSetPaymentPaused() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ id, paused }: { id: string; paused: boolean }): Promise<void> => {
+    mutationFn: async ({ id, paused }: { id: string; paused: boolean }): Promise<Payment> => {
       const { data: row, error: fetchErr } = await supabase
         .from("payments")
-        .select("is_paid, is_paused, due_date")
+        .select("*")
         .eq("id", id)
         .single();
       if (fetchErr || !row) throw new Error(fetchErr?.message ?? "Nije pronađeno");
 
       assertUnpaid(row);
-      if (row.is_paused === paused) return;
+      if (row.is_paused === paused) return row as Payment;
 
       const updates: { is_paused: boolean; due_date?: string } = { is_paused: paused };
       if (!paused && isDateBeforeToday(row.due_date)) {
         updates.due_date = dueDateInCurrentMonth(row.due_date);
       }
 
-      const { error } = await supabase.from("payments").update(updates).eq("id", id);
+      const { data, error } = await supabase
+        .from("payments")
+        .update(updates)
+        .eq("id", id)
+        .select()
+        .single();
       if (error) throw new Error(error.message);
+      return data as Payment;
     },
-    onSuccess: () => {
-      invalidateAll(queryClient, familyId);
+    onSuccess: (saved) => {
+      showSavedPayment(queryClient, familyId, saved);
     },
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri menjanju pauze");
+    },
+    onSettled: () => {
+      invalidateAll(queryClient, familyId);
     },
   });
 }
@@ -822,7 +855,7 @@ export function useUndoLastPayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (entry: UndoEntry): Promise<void> => {
+    mutationFn: async (entry: UndoEntry): Promise<Payment> => {
       // 1. Get payment details
       const { data: payment, error: paymentErr } = await supabase
         .from("payments")
@@ -857,7 +890,7 @@ export function useUndoLastPayment() {
         revert = { is_paid: false, paid_date: null };
         if (period === "limited") revert.remaining_occurrences = remaining;
       } else if (lastHistory.due_date === payment.due_date) {
-        return;
+        return payment as Payment;
       } else if (period === "monthly") {
         revert = { due_date: subtractMonthAnchored(payment.due_date, anchorDay, interval) };
       } else if (period === "weekly") {
@@ -868,17 +901,26 @@ export function useUndoLastPayment() {
           remaining_occurrences: remaining,
         };
       } else {
-        return; // one-time and still open
+        return payment as Payment; // one-time and still open
       }
 
-      const { error } = await supabase.from("payments").update(revert).eq("id", entry.payment_id);
+      const { data, error } = await supabase
+        .from("payments")
+        .update(revert)
+        .eq("id", entry.payment_id)
+        .select()
+        .single();
       if (error) throw new Error(error.message);
+      return data as Payment;
     },
-    onSuccess: () => {
-      invalidateAll(queryClient, familyId);
+    onSuccess: (saved) => {
+      showSavedPayment(queryClient, familyId, saved);
     },
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri poništavanju plaćanja");
+    },
+    onSettled: () => {
+      invalidateAll(queryClient, familyId);
     },
   });
 }

@@ -96,6 +96,8 @@ export function useUpsertPaymentOverride() {
     },
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri izmeni rate");
+      // A refusal means that the list of bills is outdated.
+      void queryClient.invalidateQueries({ queryKey: ["payments", familyId] });
     },
   });
 }
