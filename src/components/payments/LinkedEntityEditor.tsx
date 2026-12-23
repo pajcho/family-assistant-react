@@ -178,9 +178,11 @@ function PaymentEditor({ id, onClose }: EditorProps) {
   // Recurrence radios lock once real history exists (same as /payments).
   useEffect(() => {
     let alive = true;
-    void hasPaymentHistory(id).then((exists) => {
-      if (alive) setHasHistory(exists);
-    });
+    void hasPaymentHistory(id)
+      .catch(() => false)
+      .then((exists) => {
+        if (alive) setHasHistory(exists);
+      });
     return () => {
       alive = false;
     };

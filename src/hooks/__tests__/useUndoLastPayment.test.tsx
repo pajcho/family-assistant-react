@@ -43,12 +43,20 @@ vi.mock("@/lib/supabase", () => ({
         maybeSingle: newest,
       };
 
+      // A table that is missing here cannot be read.
+      const count = async (column: string, value: unknown) =>
+        db.tables[table]
+          ? { count: rows().filter((row) => row[column] === value).length, error: null }
+          : { count: null, error: { message: "Nema veze" } };
+
       // Runs in the next microtask, once every `.eq()` of the chain is in.
-      const write = (next: () => Row[]) => {
+      const write = (next: () => Row[] | { code: string }) => {
         const done = Promise.resolve().then(() => {
           db.writes += 1;
           const outcome = db.onWrite?.(db.writes);
-          if (outcome !== "fails") db.tables[table] = next();
+          const result = outcome === "fails" ? rows() : next();
+          if (!Array.isArray(result)) return { error: result };
+          db.tables[table] = result;
           return { error: outcome ? { message: "Nema veze" } : null };
         });
         const saved = async () => {
@@ -70,12 +78,17 @@ vi.mock("@/lib/supabase", () => ({
       };
 
       return {
-        select: () => read,
+        select: (_columns?: string, options?: { head: boolean }) =>
+          options?.head ? { eq: count } : read,
         insert: (added: Row | Row[]) =>
-          write(() => [
-            ...rows(),
-            ...[added].flat().map((row, i) => ({ id: `row-${rows().length + i}`, ...row })),
-          ]),
+          write(() => {
+            const ids = rows().map((row) => row.id);
+            if ([added].flat().some((row) => ids.includes(row.id))) return { code: "23505" };
+            return [
+              ...rows(),
+              ...[added].flat().map((row, i) => ({ id: `row-${rows().length + i}`, ...row })),
+            ];
+          }),
         upsert: (
           added: Row | Row[],
           { onConflict, ignoreDuplicates }: { onConflict: string; ignoreDuplicates?: boolean },
@@ -121,6 +134,7 @@ import {
 const DUE_DATE = "2026-01-31";
 /** What the edit form sends back, see `PaymentFormPayload`. */
 const FORM_FIELDS: Row = {
+  id: "bill",
   name: "Struja",
   description: null,
   amount: 4000,
@@ -142,7 +156,6 @@ const FORM_FIELDS: Row = {
 };
 const ONE_TIME: Row = {
   ...FORM_FIELDS,
-  id: "bill",
   family_id: "fam-1",
   due_anchor_day: 31,
   is_paid: false,
@@ -388,14 +401,50 @@ describe("pausing or resuming a bill", () => {
 });
 
 describe("adding a bill", () => {
+  const NEW_BILL = { ...FORM_FIELDS, id: "new" };
+  const FORM = { ...NEW_BILL, assignees: { added: ["ana", "vid"], removed: [] } };
+
   it("saves the people it is for", async () => {
     const { add } = setup(ONE_TIME);
-    await add({ ...FORM_FIELDS, assignees: { added: ["ana", "vid"], removed: [] } });
-    const { id } = db.tables.payments[1];
+    await add(FORM);
     expect(db.tables.payment_participants).toEqual([
-      { payment_id: id, family_id: "fam-1", person_id: "ana" },
-      { payment_id: id, family_id: "fam-1", person_id: "vid" },
+      { payment_id: "new", family_id: "fam-1", person_id: "ana" },
+      { payment_id: "new", family_id: "fam-1", person_id: "vid" },
     ]);
+  });
+
+  // It goes out in two writes: the bill, then its people.
+  it.each([
+    [1, "fails"],
+    [1, "loses its answer"],
+    [2, "fails"],
+    [2, "loses its answer"],
+  ] as const)("adds it once when write %i %s and the user tries again", async (at, outcome) => {
+    const { add, willReload } = setup(ONE_TIME);
+    db.onWrite = (write) => (write === at ? outcome : undefined);
+    await expect(add(FORM)).rejects.toThrow("Nema veze");
+    expect(willReload()).toBe(true);
+
+    await add({ ...NEW_BILL, ...NEW_NAME, assignees: { added: ["vid"], removed: [] } });
+    expect(db.tables.payments).toEqual([
+      ONE_TIME,
+      { ...NEW_BILL, ...NEW_NAME, family_id: "fam-1", due_anchor_day: 31 },
+    ]);
+    expect(people()).toEqual(["vid"]);
+  });
+
+  it.each([
+    ["was paid", [{ payment_id: "new" }], "u međuvremenu plaćeno"],
+    ["may have been paid", undefined, "Nema veze"],
+  ])("does not set back a bill that %s since the first try", async (_label, history, message) => {
+    const { add } = setup(ONE_TIME);
+    db.onWrite = (write) => (write === 2 ? "fails" : undefined);
+    await expect(add(FORM)).rejects.toThrow("Nema veze");
+
+    const paid = { ...db.tables.payments[1], due_date: "2026-02-28" };
+    db.tables = { ...db.tables, payments: [paid], payment_history: history as Row[] };
+    await expect(add(FORM)).rejects.toThrow(message);
+    expect(db.tables.payments).toEqual([paid]);
   });
 });
 
