@@ -225,7 +225,7 @@ async function changeExpense(
 const BILL_COLUMNS =
   "id, name, amount, currency, original_amount, exchange_rate, due_date, due_anchor_day, is_recurring, recurrence_period, recurrence_interval, remaining_occurrences, is_variable_amount, is_paid, is_paused, category_id";
 
-/** `useMarkPaymentPaid`, in one transaction: the `pay_bill` database function. */
+/** Like `useMarkPaymentPaid`, through the `pay_bill` database function. */
 async function markPaymentPaid(
   { db, appUrl, authorization }: Deps,
   familyId: string,

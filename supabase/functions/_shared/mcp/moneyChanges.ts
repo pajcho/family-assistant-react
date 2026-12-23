@@ -419,8 +419,8 @@ export function billBookedOn(
       throw new MemberRefusal(
         `Plaćanje „${bill.name}" je upravo neko platio ili izmenio. Pogledaj ponovo šta čeka na plaćanje.`,
       );
-    // The bill has an expense on that day and still waits. Either the app's
-    // payment was cut off between its two requests, or two instalments were
+    // The bill has an expense on that day and still waits. Either a payment in
+    // an older version of the app was cut off half way, or two instalments were
     // moved to one day. The rows do not say which, so the member does.
     case "booked":
       throw new MemberRefusal(
