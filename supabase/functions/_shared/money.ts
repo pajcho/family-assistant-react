@@ -274,9 +274,9 @@ export function computeMonthlyCycle(input: MonthlyCycleInput): MonthlyCycle {
 /**
  * A foreign amount in RSD at `rate`, rounded to the para, as the expense form
  * converts it (`convertToRsd` in src/utils/currency.ts). EPSILON keeps a float
- * artifact like 5868.755 from rounding down to 5868.75. `mcp`'s `add_expense`
- * uses it, so an expense an AI app writes stores the same RSD amount the app
- * would.
+ * artifact like 5868.755 from rounding down to 5868.75. `mcp` uses it for
+ * every foreign amount it writes (`moneyColumns`), so what an AI app saves has
+ * the same RSD amount the app would store.
  */
 export function convertToRsd(amount: number, rate: number): number {
   return Math.round((amount * rate + Number.EPSILON) * 100) / 100;

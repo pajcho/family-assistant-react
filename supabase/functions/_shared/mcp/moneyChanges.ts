@@ -24,7 +24,7 @@ import { assertDate } from "./dates.ts";
 import { type Named, resolveByName } from "./names.ts";
 import { appLinks } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
-import { sentence, srAmount, srCount, srDate, srDay } from "./serbian.ts";
+import { sentence, srAmount, srCount, srDate, srDay, srOnDate } from "./serbian.ts";
 import {
   assertAmount,
   assertId,
@@ -70,7 +70,7 @@ export interface PlannedExpenseChange {
     /** In `currency`. */
     amount: number;
     currency: string;
-    /** Set when the currency changes to a foreign one: this day's rate is needed. */
+    /** Set when the currency changes to a foreign one: the rate of this day is needed. */
     rateDate: string | null;
   } | null;
   spent_on: string;
@@ -143,6 +143,8 @@ export function prepareChangeExpense(
     ? assertSpentOn(args.new_date, "new_date", ctx.today)
     : expense.spent_on;
   const currency = args.new_currency ?? expense.currency;
+  // A bill paid ahead leaves its expense on a day to come, which has no rate yet.
+  const rateDay = spentOn < ctx.today ? spentOn : ctx.today;
   return {
     // A new date alone keeps the saved money and rate, as in the app's form.
     money:
@@ -155,7 +157,7 @@ export function prepareChangeExpense(
                 ? (expense.original_amount ?? expense.amount)
                 : assertAmount(args.new_amount, "new_amount"),
             currency,
-            rateDate: currency !== expense.currency && currency !== "RSD" ? spentOn : null,
+            rateDate: currency !== expense.currency && currency !== "RSD" ? rateDay : null,
           },
     spent_on: spentOn,
     category_id: args.new_category
@@ -185,20 +187,21 @@ export function planChangeExpense(
   rate: number | null,
 ): ExpensePatch {
   const { money, ...rest } = change;
-  const after: ExpensePatch = {
-    ...(money &&
-      moneyColumns(
-        money.amount,
-        money.currency,
-        money.currency === "RSD" ? null : (rate ?? expense.exchange_rate),
-      )),
-    ...rest,
+  const differs = ([column, value]: [string, unknown]) =>
+    expense[column as keyof ExpensePatch] !== value;
+  const columns =
+    money &&
+    moneyColumns(
+      money.amount,
+      money.currency,
+      money.currency === "RSD" ? null : (rate ?? expense.exchange_rate),
+    );
+  const patch: ExpensePatch = {
+    // These four describe one amount, so they go together: two members who
+    // correct it at once never leave one's amount with the other's rate.
+    ...(columns && Object.entries(columns).some(differs) ? columns : {}),
+    ...Object.fromEntries(Object.entries(rest).filter(differs)),
   };
-  const patch: ExpensePatch = Object.fromEntries(
-    Object.entries(after).filter(
-      ([column, value]) => expense[column as keyof ExpensePatch] !== value,
-    ),
-  );
   if (Object.keys(patch).length === 0) throw new MemberRefusal("Trošak je već takav.");
   return patch;
 }
@@ -281,8 +284,18 @@ export interface PlannedBillPayment {
   currency: string;
   /** What the bill itself says, when the member paid another amount. */
   usualAmount: number | null;
-  /** Null when this payment closes the bill. */
+  /** The series' next date. Null when this payment closes the bill. */
   nextDueDate: string | null;
+  /** The same instalment on the day it was already moved to, as the app shows it. */
+  nextShown: string | null;
+}
+
+/** `payment_history.amount` is NUMERIC(10, 2), smaller than an expense's. */
+const MAX_BILL_RSD = 1e8;
+
+/** One payment closes it, as in `useMarkPaymentPaid` and `pay_bill`. */
+function isOneTime(bill: StoredBill): boolean {
+  return !bill.is_recurring || (bill.recurrence_period ?? "one-time") === "one-time";
 }
 
 export function noSuchBill(value: string): ToolError {
@@ -302,27 +315,37 @@ export function assertBillId(value: string): string {
 export function planPayBill(
   bill: StoredBill,
   overrides: PaymentOverrideRow[],
+  /** Whether the history already has a payment for `args.due_date`. */
+  paidBefore: boolean,
   args: PayBillArgs,
   today: string,
 ): PlannedBillPayment {
   if (bill.is_paid) throw new MemberRefusal(`Plaćanje „${bill.name}" je već plaćeno.`);
+  const byKey = paymentOverridesByKey(overrides);
+  const dueDate = effectivePaymentDueDate(bill.id, bill.due_date, byKey);
+  const asked = assertDate(args.due_date, "due_date");
+  const nextUnpaid = `Sledeći neplaćen rok je ${srDate(dueDate, today)}`;
+  if (paidBefore && asked !== dueDate) {
+    throw new MemberRefusal(
+      sentence(
+        `Plaćanje „${bill.name}" sa rokom ${srOnDate(asked, today)} je već plaćeno. ${nextUnpaid}`,
+      ),
+    );
+  }
   if (bill.is_paused) {
     throw new MemberRefusal(
       `Plaćanje „${bill.name}" je pauzirano. Prvo se nastavi u aplikaciji, pa se onda plati.`,
     );
   }
-  const byKey = paymentOverridesByKey(overrides);
-  const dueDate = effectivePaymentDueDate(bill.id, bill.due_date, byKey);
   if (byKey.get(paymentOverrideKey(bill.id, bill.due_date))?.action === "cancel") {
     throw new MemberRefusal(
-      `Plaćanje „${bill.name}" sa rokom ${srDate(dueDate, today)} je otkazano. Prvo se vrati u aplikaciji, pa se onda plati.`,
+      `Plaćanje „${bill.name}" sa rokom ${srOnDate(dueDate, today)} je otkazano. Prvo se vrati u aplikaciji, pa se onda plati.`,
     );
   }
-  const asked = assertDate(args.due_date, "due_date");
   if (asked < dueDate) {
     throw new MemberRefusal(
       sentence(
-        `Plaćanje „${bill.name}" sa rokom ${srDate(asked, today)} više ne čeka: već je plaćeno ili izmenjeno. Sledeći rok je ${srDate(dueDate, today)}`,
+        `Plaćanje „${bill.name}" nema neplaćen rok ${srOnDate(asked, today)}. ${nextUnpaid}`,
       ),
     );
   }
@@ -339,14 +362,23 @@ export function planPayBill(
     );
   }
   const amount = args.amount === undefined ? usual : assertAmount(args.amount, "amount");
+  const nextDueDate = isOneTime(bill) ? null : nextDueDateAfterPaying(bill);
   return {
     instalment: bill.due_date,
     dueDate,
     amount,
     currency: bill.currency,
     usualAmount: !bill.is_variable_amount && amount !== usual ? usual : null,
-    nextDueDate: bill.is_recurring ? nextDueDateAfterPaying(bill) : null,
+    nextDueDate,
+    nextShown: nextDueDate && effectivePaymentDueDate(bill.id, nextDueDate, byKey),
   };
+}
+
+/** The paid amount as its columns. `rate` is that day's NBS rate, null for RSD. */
+export function billMoney(plan: PlannedBillPayment, rate: number | null): MoneyColumns {
+  const money = moneyColumns(plan.amount, plan.currency, rate);
+  if (money.amount >= MAX_BILL_RSD) throw new ToolError("amount is too large.");
+  return money;
 }
 
 /** The arguments of the `pay_bill` database function. */
@@ -362,47 +394,110 @@ export function payBillParams(bill: StoredBill, plan: PlannedBillPayment, money:
   };
 }
 
+/** What the `pay_bill` database function answers. */
+export interface PayBillAnswer {
+  status?: string;
+  /** The day it booked the payment on. */
+  due_date?: string;
+}
+
 /**
- * What `pay_bill` answered. It locks the bill and looks again, so a payment,
- * a pause or a move made since the read is refused here, with nothing written.
+ * The day `pay_bill` booked the payment on, or why it paid nothing. It locks
+ * the bill and looks again, so a payment or a pause made since the read is
+ * refused here, and a move made since then is followed.
  */
-export function assertBillPaid(bill: StoredBill, status: unknown): void {
-  if (status === "paid") return;
-  if (status === "changed") {
-    throw new MemberRefusal(
-      `Plaćanje „${bill.name}" je upravo neko platio ili izmenio. Pogledaj ponovo šta čeka na plaćanje.`,
-    );
+export function billBookedOn(
+  bill: StoredBill,
+  plan: PlannedBillPayment,
+  answer: PayBillAnswer | null,
+  today: string,
+): string {
+  switch (answer?.status) {
+    case "paid":
+      return answer.due_date ?? plan.dueDate;
+    case "changed":
+      throw new MemberRefusal(
+        `Plaćanje „${bill.name}" je upravo neko platio ili izmenio. Pogledaj ponovo šta čeka na plaćanje.`,
+      );
+    // The bill has an expense on that day and still waits. Either the app's
+    // payment was cut off between its two requests, or two instalments were
+    // moved to one day. The rows do not say which, so the member does.
+    case "booked":
+      throw new MemberRefusal(
+        sentence(
+          `Plaćanje „${bill.name}" već ima upisanu uplatu i trošak ${srOnDate(plan.dueDate, today)}. Ako je to ova rata, poništi tu uplatu u aplikaciji, pa je označi ponovo. Ako su dve rate pomerene na isti dan, pomeri ovu na drugi dan, pa je onda označi`,
+        ),
+      );
+    default:
+      throw new Error("pay_bill answered an unknown status");
   }
-  throw new Error("pay_bill answered an unknown status");
 }
 
 export function payBillResult(input: {
   bill: StoredBill;
   plan: PlannedBillPayment;
   money: MoneyColumns;
+  /** From `billBookedOn`. */
+  bookedOn: string;
   category: string | null;
   today: string;
   appUrl: string;
 }) {
   const { bill, plan, today } = input;
   const category = input.category ? `, kategorija ${input.category}` : "";
+  // pay_bill gives a one-time bill the paid amount, and leaves a series as it
+  // is. The app's undo does not know the old amount, so the member has to.
+  const newAmount = plan.usualAmount !== null && isOneTime(bill);
   const usual =
     plan.usualAmount === null
       ? ""
-      : ` U plaćanju i dalje stoji ${srAmount(plan.usualAmount)} ${plan.currency}, a ovaj iznos važi samo za ovaj put.`;
-  const next = plan.nextDueDate
-    ? ` ${sentence(`Sledeći rok je ${srDate(plan.nextDueDate, today)}`)}`
-    : bill.is_recurring
-      ? " To je bila poslednja rata."
-      : "";
+      : newAmount
+        ? ` U plaćanju je do sada stajalo ${srAmount(plan.usualAmount)} ${plan.currency}, a sada stoji plaćeni iznos.`
+        : ` U plaćanju i dalje stoji ${srAmount(plan.usualAmount)} ${plan.currency}, a ovaj iznos važi samo za ovaj put.`;
+  const undo = newAmount ? ", a stari iznos se tada vraća ručno" : "";
+  const next = plan.nextShown
+    ? ` ${sentence(`Sledeći rok je ${srDate(plan.nextShown, today)}`)}`
+    : isOneTime(bill)
+      ? ""
+      : " To je bila poslednja rata.";
   return {
-    done: `${sentence(`Označeno kao plaćeno: „${bill.name}", ${srMoney(input.money)}, rok ${srDate(plan.dueDate, today)}`)} Trošak je upisan na taj datum${category}.${usual}${next} Uplata se poništava u aplikaciji.`,
+    done: `${sentence(`Označeno kao plaćeno: „${bill.name}", ${srMoney(input.money)}, rok ${srDate(input.bookedOn, today)}`)} Trošak je upisan na taj datum${category}.${usual}${next} Uplata se poništava u aplikaciji${undo}.`,
     fix_in_app: appLinks(input.appUrl).payments,
     payment_id: bill.id,
   };
 }
 
 // ──── add_receipt ────
+
+const RECEIPT_PAGE = "https://suf.purs.gov.rs/v/?vl=";
+
+/**
+ * The address to open and store for the link an AI app passed: its code, with
+ * any other parameter dropped. Null when it has none.
+ */
+export function receiptLink(url: string): string | null {
+  const code = /[?&]vl=([^&]+)/.exec(new URL(url).search)?.[1];
+  // The code is base64, so a space is a "+" that was decoded on the way.
+  return code ? RECEIPT_PAGE + code.replaceAll("%20", "+") : null;
+}
+
+/**
+ * A LIKE pattern for every spelling of that address. Tills print "+", "/" and
+ * "=" as they are, as "%2B" or as "%2b", and the tax office opens each, so a
+ * receipt the family has is looked for under all of them. The app compares the
+ * link as scanned, so what is stored stays as it came.
+ */
+export function receiptLinkPattern(link: string): string {
+  const code = link.slice(RECEIPT_PAGE.length);
+  return RECEIPT_PAGE + code.replaceAll("_", "\\_").replace(/%[0-9a-f]{2}|[+/=]/gi, "%");
+}
+
+/** Whether two addresses are one receipt: the pattern can also find another one. */
+export function sameReceipt(a: string, b: string): boolean {
+  const code = (link: string) =>
+    link.slice(RECEIPT_PAGE.length).replace(/%(2b|2f|3d)/gi, (char) => decodeURIComponent(char));
+  return code(a) === code(b);
+}
 
 /** A receipt the family already has, with who claimed its lines. */
 export interface StoredReceipt {
@@ -413,7 +508,7 @@ export interface StoredReceipt {
   store_name: string | null;
   total_amount: number;
   issued_on: string;
-  receipt_items: { name: string; expense_id: string | null }[];
+  receipt_items: { idx: number; name: string; expense_id: string | null }[];
   expenses: { id: string; spent_on: string }[];
 }
 
@@ -427,8 +522,8 @@ export interface ReceiptToSave {
   total: number;
   /** The day on the receipt. */
   date: string;
-  /** How many lines the expense gets. */
-  itemCount: number;
+  /** The lines the expense gets, stored already or stored now. */
+  lines: { idx: number; name: string }[];
   /** The lines to store. Empty when the family already has them, or none came yet. */
   items: ParsedReceipt["items"];
   /** The shop has not sent the lines to the tax office yet. */
@@ -438,7 +533,14 @@ export interface ReceiptToSave {
 /** Said when the receipt is already among the expenses. */
 export function receiptAlreadySaved(spentOn: string | null): MemberRefusal {
   const which = spentOn ? ` (trošak od ${srDay(spentOn)})` : "";
-  return new MemberRefusal(`Taj račun je već sačuvan${which}.`);
+  return new MemberRefusal(sentence(`Taj račun je već sačuvan${which}`));
+}
+
+/** Said when some of its lines are, by an earlier save or by one made meanwhile. */
+export function receiptPartlySaved(): MemberRefusal {
+  return new MemberRefusal(
+    "Deo stavki sa tog računa je već u troškovima. Ostatak se dodaje u aplikaciji, skeniranjem istog računa.",
+  );
 }
 
 /**
@@ -451,11 +553,7 @@ export function receiptFromStored(stored: StoredReceipt): ReceiptToSave | null {
   const lines = stored.receipt_items;
   const free = lines.filter((line) => !line.expense_id).length;
   if (stored.expenses.length > 0 || free < lines.length) {
-    if (free > 0) {
-      throw new MemberRefusal(
-        "Deo stavki sa tog računa je već u troškovima. Ostatak se dodaje u aplikaciji, skeniranjem istog računa.",
-      );
-    }
+    if (free > 0) throw receiptPartlySaved();
     throw receiptAlreadySaved(stored.expenses[0]?.spent_on ?? null);
   }
   if (lines.length === 0) return null;
@@ -467,7 +565,7 @@ export function receiptFromStored(stored: StoredReceipt): ReceiptToSave | null {
     storeName: stored.store_name,
     total: stored.total_amount,
     date: stored.issued_on,
-    itemCount: lines.length,
+    lines,
     items: [],
     itemsPending: false,
   };
@@ -475,6 +573,10 @@ export function receiptFromStored(stored: StoredReceipt): ReceiptToSave | null {
 
 /** A freshly fetched receipt, already in Latin script. */
 export function receiptFromParsed(parsed: ParsedReceipt, url: string): ReceiptToSave {
+  // An expense is more than 0, by the database's own check.
+  if (!(parsed.totalAmount > 0)) {
+    throw new MemberRefusal("Na tom računu nema iznosa koji bi se upisao kao trošak.");
+  }
   return {
     url,
     merchant: parsed.merchant,
@@ -483,7 +585,7 @@ export function receiptFromParsed(parsed: ParsedReceipt, url: string): ReceiptTo
     storeName: parsed.storeName,
     total: parsed.totalAmount,
     date: parsed.issuedAt.slice(0, 10),
-    itemCount: parsed.items.length,
+    lines: parsed.items.map(({ name }, idx) => ({ idx, name })),
     items: parsed.items,
     itemsPending: parsed.journalPending === true,
   };
@@ -504,7 +606,7 @@ export function receiptCategory(input: {
   if (input.asked) return resolveByName(categories, input.asked, "category");
   const known = categories.find((c) => c.id === input.remembered);
   if (known) return known;
-  const names = receipt.items.slice(0, 12).map((item) => item.name);
+  const names = receipt.lines.slice(0, 12).map((line) => line.name);
   const bought = names.length > 0 ? ` Items: ${names.join(", ")}.` : "";
   throw new ToolError(
     `Nothing is saved yet: the family has no category for "${receipt.merchant ?? "this shop"}" (${srAmount(receipt.total)} RSD, ${receipt.date}).${bought} Call again with category, one of: ${categories.map((c) => c.name).join(", ")}. If none clearly fits, ask the member.`,
@@ -547,7 +649,10 @@ export function saveReceiptParams(input: {
       unit_price: item.unitPrice,
       total: item.total,
     })),
-    p_claim_idxs: null,
+    // Every line by its number, so a receipt somebody saved in part since the
+    // read is refused (PT409): with null this expense would take what is left
+    // of the lines and still hold the whole total.
+    p_claim_idxs: receipt.lines.length > 0 ? receipt.lines.map((line) => line.idx) : null,
   };
 }
 
@@ -565,16 +670,18 @@ export function addReceiptResult(input: {
   const { receipt, today } = input;
   const shop = input.shopAlias ?? receipt.merchant ?? "prodavnica bez imena";
   const items =
-    receipt.itemCount > 0 ? `, ${srCount(receipt.itemCount, ["stavka", "stavke", "stavki"])}` : "";
+    receipt.lines.length > 0
+      ? `, ${srCount(receipt.lines.length, ["stavka", "stavke", "stavki"])}`
+      : "";
   const who = input.person ? `, ${input.person.name}` : "";
   const note = input.note ? `, „${input.note}"` : "";
   const missing = receipt.itemsPending
     ? ' Prodavac još nije poslao stavke poreskoj upravi, pa je račun sačuvan bez njih. U aplikaciji ih kasnije dodaje „Osveži stavke".'
-    : receipt.itemCount === 0
+    : receipt.lines.length === 0
       ? " Stavke nisu mogle da se pročitaju, pa je sačuvan samo iznos."
       : "";
   return {
-    done: `Sačuvan račun: ${shop}, ${srAmount(receipt.total)} RSD, ${srDate(receipt.date, today)}, kategorija ${input.category.name}${items}${who}${note}.${missing} Menja se i briše u aplikaciji.`,
+    done: `${sentence(`Sačuvan račun: ${shop}, ${srAmount(receipt.total)} RSD, ${srDate(receipt.date, today)}, kategorija ${input.category.name}${items}${who}${note}`)}${missing} Menja se i briše u aplikaciji.`,
     fix_in_app: appLinks(input.appUrl).expenses,
     expense_id: input.expenseId,
   };
