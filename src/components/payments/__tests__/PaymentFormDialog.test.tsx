@@ -52,6 +52,38 @@ function openForm(personIds: string[]) {
   return { onSubmit, loadAssignees: (ids: string[]) => rerender(form(ids)) };
 }
 
+// Saving again after an error must not add a second bill, see `useCreatePayment`.
+it("keeps the id of a new bill for as long as the form is open", () => {
+  const onSubmit = vi.fn<(payload: PaymentFormPayload) => void>();
+  const client = new QueryClient();
+  const form = (open: boolean) => (
+    <QueryClientProvider client={client}>
+      <PaymentFormDialog
+        open={open}
+        onOpenChange={() => {}}
+        payment={null}
+        initialName="Struja"
+        onSubmit={onSubmit}
+      />
+    </QueryClientProvider>
+  );
+  const enterAmount = () =>
+    fireEvent.change(screen.getByLabelText("Iznos *"), { target: { value: "4000" } });
+
+  const { rerender } = render(form(true));
+  enterAmount();
+  tap("Dodaj");
+  tap("Dodaj");
+  rerender(form(false));
+  rerender(form(true));
+  enterAmount();
+  tap("Dodaj");
+
+  const [first, second, afterReopening] = onSubmit.mock.calls.map(([payload]) => payload.id);
+  expect(second).toBe(first);
+  expect(afterReopening).not.toBe(first);
+});
+
 // They load on their own, after the bill. They also load again when a save
 // stopped after writing them, and saving again has to finish the rest.
 describe("when the assignees load under an open form", () => {
