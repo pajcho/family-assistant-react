@@ -417,17 +417,15 @@ export function useUpdatePayment() {
       const columns = changedColumns(payment, fields);
       const newDueDate = columns.due_date;
       // A bill that was already paid when the user opened it can be edited.
-      if (
+      const mustBeUnpaid =
         !payment.is_paid &&
-        (newDueDate !== undefined || REPEAT_COLUMNS.some((key) => key in columns))
-      ) {
-        await assertPaymentUnpaid(payment.id, payment.due_date, newDueDate);
-      }
+        (newDueDate !== undefined || REPEAT_COLUMNS.some((key) => key in columns));
+      if (mustBeUnpaid) await assertPaymentUnpaid(payment.id, payment.due_date, newDueDate);
       if (assignees) {
         if (!familyId) throw new Error("Nema porodice");
         await changePaymentParticipants(familyId, payment.id, assignees);
       }
-      const { data, error } = await supabase
+      let update = supabase
         .from("payments")
         .update({
           // Not a change. An update without columns is skipped, and the bill has
@@ -439,10 +437,17 @@ export function useUpdatePayment() {
           // back to the old day.
           ...(newDueDate != null ? { due_anchor_day: dayOfMonth(newDueDate) } : null),
         })
-        .eq("id", payment.id)
-        .select()
-        .single();
+        .eq("id", payment.id);
+      // The same check once more, as part of the write: the bill can be paid while
+      // the assignees are being saved.
+      if (mustBeUnpaid) {
+        update = update
+          .eq("is_paid", false)
+          .in("due_date", [payment.due_date, newDueDate ?? payment.due_date]);
+      }
+      const { data, error } = await update.select().maybeSingle();
       if (error) throw new Error(error.message);
+      if (!data) throw new Error(MOVED_ON);
       return data as Payment;
     },
     onSuccess: (saved) => {

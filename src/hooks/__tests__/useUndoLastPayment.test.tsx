@@ -64,7 +64,7 @@ vi.mock("@/lib/supabase", () => ({
             filters.push((row) => values.includes(row[column]));
             return query;
           },
-          select: () => ({ single: saved }),
+          select: () => ({ single: saved, maybeSingle: saved }),
         });
         return query;
       };
@@ -463,6 +463,19 @@ describe("saving the edit form of a bill", () => {
     const { edit } = setup(february);
     await edit({ name: "Struja i voda" });
     expect(bill()).toEqual({ ...february, name: "Struja i voda" });
+  });
+
+  it("refuses a new date when the bill is paid while the assignees are saved", async () => {
+    const { edit } = setup(MONTHLY, { personIds: ["ana"] });
+    const paid = { ...MONTHLY, due_date: "2026-02-28" };
+    db.onWrite = (write) => {
+      if (write === 1) db.tables.payments = [paid];
+      return undefined;
+    };
+    await expect(edit({ due_date: MOVED_TO }, VID_INSTEAD_OF_ANA)).rejects.toThrow(
+      "u međuvremenu plaćeno",
+    );
+    expect(bill()).toEqual(paid);
   });
 
   it.each([
