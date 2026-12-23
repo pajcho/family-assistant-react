@@ -31,7 +31,8 @@
 -- and the connected-app mark, and section 6 expects the header to open the
 -- write set of 20261220134827_connected_app_writes.sql and
 -- 20261223173542_connected_app_more_writes.sql. Section 11 is the
--- latter's own: lists, ticks, corrections, bills and receipts.
+-- latter's own: lists, ticks, corrections, bills and receipts, and that the app
+-- can undo what an AI app paid (20261223203746_bills_in_one_call.sql).
 
 \set ON_ERROR_STOP on
 \pset tuples_only on
@@ -754,6 +755,11 @@ SELECT pg_temp.check('no header: bump_ai_receipt_rate() refuses a connected app 
   :'ai_ai_bump' = '42501 Only the mcp function counts AI receipts.', :'ai_ai_bump');
 SELECT pg_temp.check('no header: pay_bill() finds no bill',
   public.pay_bill(:'bill', current_date, NULL, 3000) ->> 'status' = 'changed');
+SELECT pg_temp.try(format('SELECT public.skip_bill(%L, current_date, NULL)', pg_temp.id('bill'))) AS ai_skip,
+       pg_temp.try('SELECT public.undo_bill_entry(gen_random_uuid())') AS ai_undo \gset
+SELECT pg_temp.check('no header: skip_bill() and undo_bill_entry() refuse a connected app',
+  :'ai_skip' = '42501 Connected apps cannot skip a bill.'
+  AND :'ai_undo' = '42501 Connected apps cannot undo a payment.', :'ai_skip' || ', ' || :'ai_undo');
 
 SELECT pg_temp.become('the admin through a connected app, wrong header', :'admin', 'test-client', 'not-the-secret');
 SELECT pg_temp.visible() AS ai_wrong_visible,
@@ -1288,6 +1294,48 @@ SELECT pg_temp.check('the last instalment closes the bill, on the day it was mov
               AND h.due_date = p.due_date AND h.paid_date = p.paid_date
        FROM public.payments p JOIN public.payment_history h ON h.payment_id = p.id
        WHERE p.id = :'last_bill'), :'paid_last');
+
+-- Only the app skips and undoes: an AI app never deletes a row.
+SELECT pg_temp.try(format('SELECT public.skip_bill(%L, (current_date + interval ''2 months'')::date, NULL)', pg_temp.id('bill'))) AS ai_skip,
+       (SELECT pg_temp.try(format('SELECT public.undo_bill_entry(%L)', h.id))
+        FROM public.payment_history h WHERE h.payment_id = :'last_bill') AS ai_undo \gset
+SELECT pg_temp.check('with the header too, skip_bill() and undo_bill_entry() refuse a connected app',
+  :'ai_skip' = '42501 Connected apps cannot skip a bill.'
+  AND :'ai_undo' = '42501 Connected apps cannot undo a payment.', :'ai_skip' || ', ' || :'ai_undo');
+
+-- The app undoes what an AI app paid. The row that moved an instalment is still
+-- there and finds it by its own date, so the bill has to go back to that one, and
+-- not to the day the payment was booked on, more than a month later here.
+RESET ROLE;
+SELECT (current_date + interval '1 month')::date AS second_due \gset
+INSERT INTO payments (family_id, name, amount, due_date, due_anchor_day, is_recurring, recurrence_period, remaining_occurrences)
+VALUES (:'fam', 'Connected apps check, two instalments', 500, current_date, extract(day FROM current_date), true, 'limited', 2)
+RETURNING id AS two_bill \gset
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
+VALUES (:'two_bill', :'fam', :'second_due', 'reschedule', :'second_due'::date + 40);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SELECT public.pay_bill(:'two_bill', current_date, :'second_due', 500) ->> 'status' AS paid_first \gset
+-- now() stands still inside a transaction, and the entries need an order.
+RESET ROLE;
+UPDATE payment_history SET created_at = created_at - interval '1 day' WHERE payment_id = :'two_bill';
+SET LOCAL ROLE authenticated;
+SELECT public.pay_bill(:'two_bill', :'second_due', NULL, 500) ->> 'status' AS paid_second \gset
+SELECT pg_temp.become('the member, app session', :'member');
+SELECT public.undo_bill_entry(h.id) ->> 'status' AS undone_second
+FROM public.payment_history h WHERE h.payment_id = :'two_bill' ORDER BY h.created_at DESC LIMIT 1 \gset
+SELECT pg_temp.check('the app undoes an AI app''s payment of a moved last instalment: it waits on its own date, still moved',
+  concat_ws(' ', :'paid_first', :'paid_second', :'undone_second') = 'paid paid undone'
+  AND (SELECT NOT p.is_paid AND p.paid_date IS NULL AND p.remaining_occurrences = 1 AND p.due_date = :'second_due'
+              AND o.override_date = :'second_due'::date + 40
+       FROM public.payments p JOIN public.payment_overrides o ON o.payment_id = p.id AND o.occurrence_date = p.due_date
+       WHERE p.id = :'two_bill'), concat_ws(' ', :'paid_first', :'paid_second', :'undone_second'));
+SELECT public.undo_bill_entry(h.id) ->> 'status' AS undone_first
+FROM public.payment_history h WHERE h.payment_id = :'two_bill' \gset
+SELECT pg_temp.check('and then the payment before it: the bill is back where it started',
+  :'undone_first' = 'undone'
+  AND (SELECT NOT p.is_paid AND p.remaining_occurrences = 2 AND p.due_date = current_date
+       FROM public.payments p WHERE p.id = :'two_bill'), :'undone_first');
 
 -- The next instalment, moved to the day the one before it was booked on: the
 -- trigger adds no second expense for one bill and day.
