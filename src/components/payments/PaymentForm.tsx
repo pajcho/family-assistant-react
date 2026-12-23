@@ -41,6 +41,8 @@ import { cn } from "@/lib/cn";
 
 /** Form payload - mirrors the Vue PaymentForm.vue submit shape. */
 export type PaymentFormPayload = {
+  /** A new payment has one too, see `CreatePaymentInput`. */
+  id: string;
   name: string;
   description: string | null;
   /** Always RSD - foreign entries are converted here, at submit time. */
@@ -73,6 +75,8 @@ export type PaymentFormPayload = {
 };
 
 export type PaymentFormState = {
+  /** A new payment gets one at the first try to save it. */
+  id: string | null;
   name: string;
   description: string;
   /** kept as string so the controlled <input type="number"> can be empty */
@@ -137,6 +141,7 @@ export function initialPaymentFormState(
 ): PaymentFormState {
   const foreign = !!payment && payment.currency !== "RSD" && payment.original_amount != null;
   return {
+    id: payment?.id ?? null,
     name: payment?.name ?? "",
     description: payment?.description ?? "",
     // Foreign payments edit in their original currency; `amount` (RSD) is derived.
@@ -283,7 +288,11 @@ export function PaymentForm({
     if (!frozen) return;
     const remainingNum =
       form.remaining_occurrences === "" ? null : Number(form.remaining_occurrences);
+    // Kept, so that saving again after an error sends the same id.
+    const id = form.id ?? crypto.randomUUID();
+    setForm((s) => ({ ...s, id }));
     onSubmit({
+      id,
       name: form.name.trim(),
       description: form.description.trim() || null,
       ...frozen,

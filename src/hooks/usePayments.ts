@@ -51,6 +51,8 @@ export interface PaymentHistoryFilters {
 }
 
 export type CreatePaymentInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreatePayment`. */
+  id: string;
   name: string;
   description?: string | null;
   /** Always RSD (already converted for foreign-currency entries). */
@@ -197,14 +199,15 @@ async function fetchPaymentHistoryByPaymentId(paymentId: string): Promise<Paymen
 /**
  * Imperative helper - called from inside mutations / UI handlers (e.g. the
  * payments page checks this before opening the edit dialog to disable the
- * recurrence-type radios). Not a React Query hook on purpose.
+ * recurrence-type radios). Not a React Query hook on purpose. Throws when it
+ * cannot tell, so that adding a bill does not take that for a no.
  */
 export async function hasPaymentHistory(paymentId: string): Promise<boolean> {
   const { count, error } = await supabase
     .from("payment_history")
     .select("id", { count: "exact", head: true })
     .eq("payment_id", paymentId);
-  if (error) return false;
+  if (error) throw new Error(error.message);
   return (count ?? 0) > 0;
 }
 
@@ -363,32 +366,38 @@ export function useCreatePayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (payload: CreatePaymentInput): Promise<Payment> => {
+    mutationFn: async (payload: CreatePaymentInput): Promise<void> => {
       if (!familyId) throw new Error("Nema porodice");
       const { assignees, ...columns } = payload;
-      const { data, error } = await supabase
-        .from("payments")
-        .insert({
-          family_id: familyId,
-          ...columns,
-          // Anchor the series on the day the user picked, explicitly - the
-          // column has no DB default, and every later advance steps from it.
-          due_anchor_day: dayOfMonth(columns.due_date),
-          is_paid: false,
-          paid_date: null,
-        })
-        .select()
-        .single();
+      const bill = {
+        family_id: familyId,
+        ...columns,
+        // Anchor the series on the day the user picked, explicitly - the
+        // column has no DB default, and every later advance steps from it.
+        due_anchor_day: dayOfMonth(columns.due_date),
+      };
+      let { error } = await supabase.from("payments").insert(bill);
+      // Duplicate id: an earlier try already added the bill, maybe with its assignees.
+      // The user may have changed the form since, and someone may have paid the bill on
+      // another phone.
+      if (error?.code === "23505") {
+        if (await hasPaymentHistory(bill.id)) throw new Error(MOVED_ON);
+        ({ error } = await supabase.from("payments").update(bill).eq("id", bill.id));
+        if (error) throw new Error(error.message);
+        ({ error } = await supabase
+          .from("payment_participants")
+          .delete()
+          .eq("payment_id", bill.id));
+      }
       if (error) throw new Error(error.message);
-      const payment = data as Payment;
-      if (assignees) await changePaymentParticipants(familyId, payment.id, assignees);
-      return payment;
-    },
-    onSuccess: () => {
-      invalidateAll(queryClient, familyId);
+      if (assignees) await changePaymentParticipants(familyId, bill.id, assignees);
     },
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri dodavanju plaćanja");
+    },
+    // Also after an error, because the bill may have been added.
+    onSettled: () => {
+      invalidateAll(queryClient, familyId);
     },
   });
 }

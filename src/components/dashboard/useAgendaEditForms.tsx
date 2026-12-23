@@ -97,7 +97,9 @@ export function useAgendaEditForms(): AgendaEditForms {
     setPaymentDialogOpen(true);
     // The PaymentForm disables the recurrence radios when history exists. Look
     // it up alongside the open so the radios settle correctly.
-    void hasPaymentHistory(payment.id).then(setPaymentHasHistory);
+    void hasPaymentHistory(payment.id)
+      .catch(() => false)
+      .then(setPaymentHasHistory);
   };
 
   const openEditBirthday = (birthday: Birthday) => {

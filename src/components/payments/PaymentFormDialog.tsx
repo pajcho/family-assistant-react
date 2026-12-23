@@ -205,7 +205,9 @@ export function PaymentFormDialog({
                 savedPersonIds={savedPersonIds}
                 hasHistory={hasHistory}
                 saving={saving}
-                onSubmit={onSubmit}
+                // The form is still there while the sheet slides away, and saving an
+                // edited bill once more would then go out as adding a new one.
+                onSubmit={(payload) => open && onSubmit(payload)}
                 onCancel={() => onOpenChange(false)}
                 onOpenView={(kind) => stack.push({ kind })}
                 onScanReceipt={onScanReceipt}
