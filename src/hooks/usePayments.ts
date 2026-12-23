@@ -114,6 +114,7 @@ const REPEAT_COLUMNS: ReadonlyArray<PaymentColumn> = [
   "recurrence_period",
   "recurrence_interval",
   "remaining_occurrences",
+  "is_paused",
 ];
 
 /** Columns that only make sense together: when one changed, all are saved. */

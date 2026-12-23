@@ -422,6 +422,12 @@ describe("saving the edit form of a bill", () => {
       { amount: 4500 },
     ],
     [
+      "a one-time bill without its pause",
+      MONTHLY,
+      { is_paused: true },
+      { is_recurring: false, recurrence_period: "one-time" },
+    ],
+    [
       "a link as the only one",
       { ...MONTHLY, activity_id: "activity" },
       { activity_id: null, event_id: "event" },
@@ -439,6 +445,7 @@ describe("saving the edit form of a bill", () => {
     ["date", MONTHLY, { due_date: MOVED_TO }, "u međuvremenu plaćeno"],
     ["number of instalments", limited(3), { remaining_occurrences: 5 }, "u međuvremenu plaćeno"],
     ["type", ONE_TIME, { is_recurring: true, recurrence_period: "monthly" }, "već plaćeno"],
+    ["pause", limited(1), { is_paused: true }, "već plaćeno"],
   ])(
     "refuses a new %s once the instalment it shows is paid",
     async (_label, before, changes, message) => {
