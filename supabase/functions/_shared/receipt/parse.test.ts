@@ -7,7 +7,7 @@ import { parseJournal, parseReceiptHtml, parseSerbianAmount, ReceiptParseError }
 import { transliterateReceipt } from "./transliterate.ts";
 
 // vitest runs with cwd = repo root; resolve the real captured fixtures from there.
-const FIXTURE_DIR = join(process.cwd(), "supabase/functions/receipt-import/__fixtures__");
+const FIXTURE_DIR = join(process.cwd(), "supabase/functions/_shared/receipt/__fixtures__");
 
 function fixture(name: string): string {
   return readFileSync(join(FIXTURE_DIR, name), "utf8");
