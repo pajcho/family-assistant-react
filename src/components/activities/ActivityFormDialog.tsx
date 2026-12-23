@@ -149,7 +149,9 @@ export function ActivityFormDialog({
                 paymentsSection={
                   activity && open ? <ActivityMoneySection activity={activity} /> : undefined
                 }
-                onSubmit={onSubmit}
+                // A saved form is still there while its sheet slides away, and Enter must
+                // not save it again.
+                onSubmit={(payload) => open && onSubmit(payload)}
                 onCancel={() => onOpenChange(false)}
                 onOpenView={(kind) => stack.push({ kind })}
               />
