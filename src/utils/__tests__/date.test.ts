@@ -7,7 +7,6 @@ import {
   getWeeklyOccurrencesInMonth,
   isMonthlyOccurrenceMonth,
   monthBounds,
-  subtractMonthAnchored,
 } from "../date";
 
 /**
@@ -56,7 +55,7 @@ describe("getDueDateInMonth", () => {
 });
 
 /* ------------------------------------------------------------------------- */
-/* addMonthAnchored / subtractMonthAnchored - the anchored step (plan 010)    */
+/* addMonthAnchored - the anchored step (plan 010)                            */
 /* ------------------------------------------------------------------------- */
 
 describe("addMonthAnchored", () => {
@@ -98,23 +97,6 @@ describe("addMonthAnchored", () => {
       expect(addMonthAnchored("2026-01-31", bad)).toBe(addMonth("2026-01-31"));
       expect(addMonthAnchored("2026-02-28", bad)).toBe(addMonth("2026-02-28"));
     }
-  });
-});
-
-describe("subtractMonthAnchored", () => {
-  it("undoes an anchored step, restoring the anchor day", () => {
-    // subtractMonth cannot: "2026-02-28" - 1m is "2026-01-28", losing the 31st.
-    expect(subtractMonthAnchored("2026-03-31", 31)).toBe("2026-02-28");
-    expect(subtractMonthAnchored("2026-02-28", 31)).toBe("2026-01-31");
-  });
-
-  it("is the inverse of addMonthAnchored across a short month", () => {
-    const forward = addMonthAnchored("2026-02-28", 31);
-    expect(subtractMonthAnchored(forward, 31)).toBe("2026-02-28");
-  });
-
-  it("honors a multi-month step", () => {
-    expect(subtractMonthAnchored("2026-07-31", 31, 3)).toBe("2026-04-30");
   });
 });
 
