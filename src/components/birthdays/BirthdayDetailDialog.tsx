@@ -44,7 +44,7 @@ import { useEventParticipants } from "@/hooks/useEventParticipants";
 import { useLinkedExpenses } from "@/hooks/useExpenses";
 import { usePaymentsList } from "@/hooks/usePayments";
 import type { Birthday, Event } from "@/types/database";
-import { currentAge, daysUntilBirthday, nextBirthdayDate } from "@/utils/birthday";
+import { daysUntilBirthday, nextAge, nextBirthdayDate } from "@/utils/birthday";
 import { formatDate } from "@/utils/date";
 import { getDisplayName } from "@/utils/identity";
 
@@ -189,7 +189,7 @@ export function BirthdayDetailDialog({
   };
 
   const days = birthday ? daysUntilBirthday(birthday.birth_date) : 0;
-  const nextAge = birthday ? currentAge(birthday.birth_date) + 1 : 0;
+  const age = birthday ? nextAge(birthday.birth_date) : null;
 
   const titleFor = (view: View) =>
     view === "delete"
@@ -248,10 +248,8 @@ export function BirthdayDetailDialog({
                           label: daysLabel(days),
                           tone: days <= 1 ? "accent" : "neutral",
                         },
-                        {
-                          label: ageLabel(nextAge),
-                          tone: "neutral",
-                        },
+                        // No age on the day of birth itself.
+                        ...(age ? [{ label: ageLabel(age), tone: "neutral" as const }] : []),
                       ]}
                     />
 

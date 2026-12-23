@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The rows below carry no participants, but the import alone would pull in
 // `useFamilyMembers` → the Supabase client, which throws without env vars.
@@ -156,6 +156,27 @@ describe("AgendaItemRow time column", () => {
 
   it("annotates a recurring payment with its period", () => {
     expect(renderRow(paymentItem)).toHaveTextContent("mesečno");
+  });
+});
+
+describe("AgendaItemRow birthday number", () => {
+  // Today is the birthday itself: the number follows the row's own date, not
+  // the clock, because the month view opens past and future days too.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 7, 4, 12, 0));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["today", "2026-08-04", "8. rođendan"],
+    ["last year", "2025-08-04", "7. rođendan"],
+    ["next year", "2027-08-04", "9. rođendan"],
+  ])("%s", (_label, date, label) => {
+    renderRow({ ...birthdayItem, date });
+    expect(screen.getByText(label)).toBeInTheDocument();
   });
 });
 
