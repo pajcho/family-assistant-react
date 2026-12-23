@@ -39,13 +39,13 @@ export function recurrenceLabel(period: RecurrencePeriod | null, interval: numbe
 
 /**
  * The date the series advances to after the current occurrence is resolved
- * (paid or canceled) - i.e. when the NEXT payment comes due. Mirrors the
- * advance in `useMarkPaymentPaid` / `useCancelPaymentOccurrence`: monthly →
+ * (paid or canceled) - i.e. when the NEXT payment comes due: monthly →
  * +N months, weekly → +N weeks, limited → +1 month (null on the last
  * instalment). One-time payments have no next occurrence (null).
  *
- * Used both for the cancel-dialog copy and to cap the reschedule date picker
- * (you shouldn't move the current occurrence past the next one).
+ * `useMarkPaymentPaid` and `useCancelPaymentOccurrence` move the bill to it. Also
+ * used for the cancel-dialog copy and to cap the reschedule date picker (you
+ * shouldn't move the current occurrence past the next one).
  */
 export function nextPaymentOccurrenceDate(
   payment: Pick<
@@ -59,9 +59,8 @@ export function nextPaymentOccurrenceDate(
 ): string | null {
   const period = payment.recurrence_period;
   const interval = Math.max(1, payment.recurrence_interval ?? 1);
-  // Anchored, because the mutations this mirrors are: telling the user the next
-  // instalment lands on the 28th while the DB advances to the 31st is exactly
-  // the split this file exists to close.
+  // Stepping from the anchor, not from the previous result: otherwise a bill due
+  // on the 31st lands on the 28th in its first February and stays there.
   const anchorDay = payment.due_anchor_day ?? dayOfMonth(payment.due_date);
   if (period === "weekly") return addWeek(payment.due_date, interval);
   if (period === "monthly") return addMonthAnchored(payment.due_date, anchorDay, interval);

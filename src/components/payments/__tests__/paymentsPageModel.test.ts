@@ -60,6 +60,7 @@ function closingEntry(over: Partial<PaymentHistory> = {}): PaymentHistory {
     original_amount: null,
     exchange_rate: null,
     due_date: "2026-12-22",
+    occurrence_date: "2026-12-22",
     paid_date: CLOSED_AT,
     status: "paid",
     note: null,

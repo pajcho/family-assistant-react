@@ -25,8 +25,8 @@ import { overrideKey, paymentOccurrencesInMonth } from "@/utils/payment";
  *
  * Closing leaves the same `paid_date` on both (null for a skip), which is how
  * they are matched. Without a match the bill's own row stays: the bill was
- * closed before history existed, or an undo stopped half way, with the entry
- * already gone and the bill not yet reopened.
+ * closed before history existed, or an undo in an older version of the app
+ * stopped half way, with the entry already gone and the bill not yet reopened.
  */
 function isClosedInHistory(payment: Payment, history: readonly PaymentHistory[]): boolean {
   return (

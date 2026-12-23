@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * "Poništi plaćanje" is the only way back from a bill marked as paid by
- * mistake, so paying (or skipping) and then undoing has to leave the bill
- * exactly as it was. Bills with no next date - a one-time bill, or the last
- * instalment of a limited one - used to stay marked as paid while their history
- * entry and expense were already gone.
+ * Paying, skipping and undoing a bill each run as one database function, and
+ * `supabase/tests/bill_payments_verification.sql` checks what those write. Here:
+ * what the hooks ask for, what they say when refused, and that they write nothing
+ * themselves.
  *
- * The real hooks run here, against rows held in memory.
+ * Adding, moving, pausing and editing still write from the app, so they run
+ * against rows held in memory.
  */
 
 type Row = Record<string, unknown>;
@@ -20,10 +20,15 @@ const db = vi.hoisted(() => ({
   writes: 0,
   /** Runs before each write. Can stop it, or change the bill as another phone would. */
   onWrite: undefined as ((write: number) => "fails" | "loses its answer" | undefined) | undefined,
+  rpc: vi.fn<(name: string, args: Row) => Promise<unknown>>(),
 }));
+const errorToast = vi.hoisted(() => vi.fn<(message: string) => void>());
+
+vi.mock("sonner", () => ({ toast: { error: errorToast } }));
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
+    rpc: db.rpc,
     // Only what the payment hooks use. Rows are appended in order, so the last
     // match is also the newest one.
     from: (table: string) => {
@@ -37,10 +42,7 @@ vi.mock("@/lib/supabase", () => ({
           filters.push((row) => row[column] === value);
           return read;
         },
-        order: (): unknown => read,
-        limit: (): unknown => read,
         single: newest,
-        maybeSingle: newest,
       };
 
       // `null` stands for a table that cannot be read.
@@ -116,7 +118,7 @@ vi.mock("@/hooks/useProfile", () => ({
   useProfile: () => ({ familyId: "fam-1" }),
 }));
 
-import type { Payment, PaymentHistory } from "@/types/database";
+import type { Payment } from "@/types/database";
 import { useUpsertPaymentOverride } from "@/hooks/usePaymentOverrides";
 import type { AssigneeChanges } from "@/hooks/usePaymentParticipants";
 import {
@@ -127,11 +129,14 @@ import {
   useUndoLastPayment,
   useUpdatePayment,
   type CreatePaymentInput,
+  type MarkPaymentPaidInput,
   type UpdatePaymentInput,
 } from "@/hooks/usePayments";
 
 // The bills below are due on this day, and the sheet was opened on it.
 const DUE_DATE = "2026-01-31";
+// Where paying it moves a monthly or a limited one.
+const NEXT_DUE_DATE = "2026-02-28";
 /** What the edit form sends back, see `PaymentFormPayload`. */
 const FORM_FIELDS: Row = {
   id: "bill",
@@ -170,6 +175,10 @@ const limited = (remaining: number): Row => ({
   remaining_occurrences: remaining,
 });
 
+// What a payment on another phone does to a bill: it closes it, or moves it on.
+const CLOSED: Row = { is_paid: true };
+const MOVED_ON: Row = { due_date: NEXT_DUE_DATE };
+
 const MOVED_TO = "2026-02-10";
 const override = (action: "cancel" | "reschedule") => ({
   paymentId: "bill",
@@ -183,36 +192,31 @@ const NEW_NAME = { name: "Struja i voda" };
 
 const bill = () => db.tables.payments[0];
 const people = () => db.tables.payment_participants.map((row) => row.person_id);
-const lastEntry = () => db.tables.payment_history.at(-1) as Row;
 
 const LIST_KEY = ["payments", "fam-1", { hidePaid: false }];
 const BY_ID_KEY = ["payments", "fam-1", "by-id", "bill"];
 
-function setup(
-  payment: Row,
-  rest: { history?: Row[]; overrides?: Row[]; personIds?: string[] } = {},
-) {
+/**
+ * `payment` is the bill the sheet and the form keep showing, `current` is what it
+ * became since then on another phone.
+ */
+function setup(payment: Row, rest: { current?: Row; personIds?: string[] } = {}) {
   db.writes = 0;
   db.onWrite = undefined;
   db.tables = {
-    payments: [payment],
-    payment_history: rest.history ?? [],
-    payment_overrides: rest.overrides ?? [],
+    payments: [rest.current ?? payment],
+    payment_overrides: [],
     payment_participants: (rest.personIds ?? []).map((person_id) => ({
       payment_id: "bill",
       person_id,
     })),
   };
-  // What the sheet and the form keep showing, whatever happens to the bill.
   const opened = payment as unknown as Payment;
   const client = new QueryClient();
   // The lists as loaded before the bill changes. Nothing on screen uses them
   // here, so they are never fetched again.
-  const loadLists = () => {
-    client.setQueryData(LIST_KEY, [opened]);
-    client.setQueryData(BY_ID_KEY, opened);
-  };
-  loadLists();
+  client.setQueryData(LIST_KEY, [opened]);
+  client.setQueryData(BY_ID_KEY, opened);
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -229,14 +233,15 @@ function setup(
     { wrapper },
   );
   return {
-    loadLists,
     listed: () => [client.getQueryData<Row[]>(LIST_KEY)?.[0], client.getQueryData<Row>(BY_ID_KEY)],
     willReload: () => client.getQueryState(LIST_KEY)?.isInvalidated,
-    pay: () => act(() => result.current.pay.mutateAsync({ id: "bill", dueDate: DUE_DATE })),
+    pay: (typed: Partial<MarkPaymentPaidInput> = {}) =>
+      act(() => result.current.pay.mutateAsync({ id: "bill", dueDate: DUE_DATE, ...typed })),
     skip: () =>
-      act(() => result.current.skip.mutateAsync({ id: "bill", dueDate: DUE_DATE, reason: null })),
-    undo: (entry = lastEntry()) =>
-      act(() => result.current.undo.mutateAsync(entry as unknown as PaymentHistory)),
+      act(() =>
+        result.current.skip.mutateAsync({ id: "bill", dueDate: DUE_DATE, reason: "Odmor" }),
+      ),
+    undo: () => act(() => result.current.undo.mutateAsync({ id: "entry" })),
     pause: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: true })),
     resume: () => act(() => result.current.setPaused.mutateAsync({ id: "bill", paused: false })),
     add: (payload: Row) =>
@@ -262,69 +267,111 @@ function setup(
   };
 }
 
-describe("useUndoLastPayment", () => {
-  it.each([
-    ["a one-time bill", ONE_TIME],
-    ["the last instalment of a limited bill", limited(1)],
-    ["an earlier instalment of a limited bill", limited(3)],
-    ["a monthly bill", MONTHLY],
-    ["a weekly bill", WEEKLY],
-  ])("puts %s back as it was before paying", async (_label, before) => {
-    const { pay, undo } = setup(before);
+beforeEach(() => {
+  db.rpc.mockReset();
+  errorToast.mockReset();
+});
 
-    await pay();
-    expect(bill()).not.toEqual(before);
+const answer = (status: string, bill?: Row) =>
+  db.rpc.mockResolvedValue({ data: { status, bill }, error: null });
 
-    await undo();
-    expect(bill()).toEqual(before);
-    expect(db.tables.payment_history).toEqual([]);
-  });
+describe("paying, skipping and undoing a bill", () => {
+  const SERIES = [
+    ["a monthly bill", MONTHLY, NEXT_DUE_DATE],
+    ["a bill due every three months", { ...MONTHLY, recurrence_interval: 3 }, "2026-04-30"],
+    ["a weekly bill", WEEKLY, "2026-02-07"],
+    ["an earlier instalment of a limited bill", limited(3), NEXT_DUE_DATE],
+    ["the last instalment of a limited bill", limited(1), null],
+  ] as const;
 
-  it("reopens a skipped last instalment", async () => {
-    const { skip, undo } = setup(limited(1));
+  it.each([["a one-time bill", ONE_TIME, null], ...SERIES] as const)(
+    "pays %s with one call",
+    async (_label, before, next) => {
+      answer("paid");
+      const { pay } = setup(before);
+      await pay();
+
+      expect(db.rpc).toHaveBeenCalledExactlyOnceWith("pay_bill", {
+        p_payment_id: "bill",
+        p_due_date: DUE_DATE,
+        p_next_due_date: next,
+        p_amount: 4000,
+        p_currency: "RSD",
+        p_original_amount: null,
+        p_exchange_rate: null,
+      });
+      expect(db.writes).toBe(0);
+    },
+  );
+
+  it.each(SERIES)("skips %s with one call", async (_label, before, next) => {
+    answer("skipped");
+    const { skip } = setup(before);
     await skip();
-    await undo();
-    expect(bill()).toEqual(limited(1));
-  });
 
-  it("keeps the due date of a last instalment that was paid on a moved date", async () => {
-    const { pay, undo } = setup(limited(1), {
-      overrides: [
-        {
-          payment_id: "bill",
-          occurrence_date: ONE_TIME.due_date,
-          action: "reschedule",
-          override_date: "2026-02-10",
-        },
-      ],
+    expect(db.rpc).toHaveBeenCalledExactlyOnceWith("skip_bill", {
+      p_payment_id: "bill",
+      p_due_date: DUE_DATE,
+      p_next_due_date: next,
+      p_reason: "Odmor",
     });
-    await pay();
+    expect(db.writes).toBe(0);
+  });
+
+  it("undoes an entry with one call", async () => {
+    answer("undone", MONTHLY);
+    const { undo } = setup(MONTHLY);
     await undo();
-    expect(bill()).toEqual(limited(1));
+
+    expect(db.rpc).toHaveBeenCalledExactlyOnceWith("undo_bill_entry", { p_history_id: "entry" });
+    expect(db.writes).toBe(0);
   });
 
-  it("does not roll the date back when the payment stopped before moving it", async () => {
-    const { undo } = setup(MONTHLY, {
-      history: [{ id: "entry", payment_id: "bill", due_date: MONTHLY.due_date }],
-    });
-    await undo();
-    expect(bill()).toEqual(MONTHLY);
-    expect(db.tables.payment_history).toEqual([]);
+  it.each([
+    ["the amount typed for a variable bill", { amount: 9120.5 }, { p_amount: 9120.5 }],
+    ["the usual amount when nothing above zero was typed", { amount: 0 }, { p_amount: 4000 }],
+    [
+      "a foreign bill at the confirmed rate",
+      { amount: 11738, currency: "EUR", original_amount: 100, exchange_rate: 117.38 },
+      { p_amount: 11738, p_currency: "EUR", p_original_amount: 100, p_exchange_rate: 117.38 },
+    ],
+  ])("pays %s", async (_label, typed, asked) => {
+    answer("paid");
+    const { pay } = setup(MONTHLY);
+    await pay(typed);
+
+    expect(db.rpc).toHaveBeenCalledExactlyOnceWith("pay_bill", expect.objectContaining(asked));
   });
 
-  it("refuses to undo the same payment twice", async () => {
-    const older = { id: "older", payment_id: "bill", due_date: "2025-12-31" };
-    const { pay, undo, loadLists, willReload } = setup(MONTHLY, { history: [older] });
-    await pay();
-    const entry = lastEntry();
-    await undo(entry);
-    loadLists();
-
-    await expect(undo(entry)).rejects.toThrow("u međuvremenu plaćeno");
-    expect(bill()).toEqual(MONTHLY);
-    expect(db.tables.payment_history).toEqual([older]);
-    expect(willReload()).toBe(true);
+  it.each([
+    ["pay", "changed", "u međuvremenu plaćeno"],
+    ["pay", "booked", "već ima uplatu za taj dan"],
+    ["skip", "changed", "u međuvremenu plaćeno"],
+    ["undo", "changed", "u međuvremenu plaćeno"],
+  ] as const)("says why when a call to %s answers '%s'", async (action, status, message) => {
+    answer(status);
+    const hooks = setup(MONTHLY);
+    await expect(hooks[action]()).rejects.toThrow(message);
+    // The list it was opened from is outdated too.
+    expect(hooks.willReload()).toBe(true);
   });
+
+  it("does not take an answer it does not know for a payment", async () => {
+    answer("new");
+    const { pay } = setup(MONTHLY);
+    await expect(pay()).rejects.toBeInstanceOf(Error);
+    expect(errorToast.mock.lastCall?.[0]).toBe("Greška pri označavanju plaćanja");
+  });
+
+  it.each(["pay", "skip", "undo"] as const)(
+    "shows the bill anew after a %s whose answer got lost",
+    async (action) => {
+      db.rpc.mockResolvedValue({ data: null, error: { message: "Failed to fetch" } });
+      const hooks = setup(MONTHLY);
+      await expect(hooks[action]()).rejects.toThrow("Failed to fetch");
+      expect(hooks.willReload()).toBe(true);
+    },
+  );
 });
 
 /**
@@ -333,24 +380,23 @@ describe("useUndoLastPayment", () => {
  */
 describe("paying, moving, skipping or pausing a bill", () => {
   it.each([
-    ["pay a one-time bill", ONE_TIME, "pay", "već plaćeno"],
-    ["skip the last instalment", limited(1), "skip", "već plaćeno"],
-    ["move the last instalment", limited(1), "move", "već plaćeno"],
-    ["cancel a one-time bill", ONE_TIME, "cancelOneTime", "već plaćeno"],
-    ["move a one-time bill", ONE_TIME, "moveOneTime", "već plaćeno"],
-    ["pause a limited bill", limited(1), "pause", "već plaćeno"],
+    ["pay a one-time bill", ONE_TIME, CLOSED, "pay", "već plaćeno"],
+    ["skip the last instalment", limited(1), CLOSED, "skip", "već plaćeno"],
+    ["move the last instalment", limited(1), CLOSED, "move", "već plaćeno"],
+    ["cancel a one-time bill", ONE_TIME, CLOSED, "cancelOneTime", "već plaćeno"],
+    ["move a one-time bill", ONE_TIME, CLOSED, "moveOneTime", "već plaćeno"],
+    ["pause a limited bill", limited(1), CLOSED, "pause", "već plaćeno"],
     // Paying these moves the bill to its next instalment instead of closing it.
-    ["pay an instalment of a monthly bill", MONTHLY, "pay", "u međuvremenu plaćeno"],
-    ["skip an instalment of a monthly bill", MONTHLY, "skip", "u međuvremenu plaćeno"],
-    ["move an instalment of a monthly bill", MONTHLY, "move", "u međuvremenu plaćeno"],
-  ] as const)("refuses to %s once it is paid", async (_label, before, action, message) => {
-    const hooks = setup(before);
-    await hooks.pay();
-    const paid = structuredClone(db.tables);
-    hooks.loadLists();
+    ["pay an instalment of a monthly bill", MONTHLY, MOVED_ON, "pay", "u međuvremenu plaćeno"],
+    ["skip an instalment of a monthly bill", MONTHLY, MOVED_ON, "skip", "u međuvremenu plaćeno"],
+    ["move an instalment of a monthly bill", MONTHLY, MOVED_ON, "move", "u međuvremenu plaćeno"],
+  ] as const)("refuses to %s once it is paid", async (_label, before, paid, action, message) => {
+    const hooks = setup(before, { current: { ...before, ...paid } });
+    const tables = structuredClone(db.tables);
 
     await expect(hooks[action]()).rejects.toThrow(message);
-    expect(db.tables).toEqual(paid);
+    expect(db.tables).toEqual(tables);
+    expect(db.rpc).not.toHaveBeenCalled();
     // The list it was opened from is outdated too.
     expect(hooks.willReload()).toBe(true);
   });
@@ -450,16 +496,14 @@ describe("adding a bill", () => {
 
 describe("saving the edit form of a bill", () => {
   it.each([
-    ["a payment of a monthly bill", MONTHLY, "pay"],
-    ["a payment of a limited bill", limited(3), "pay"],
-    ["a pause", MONTHLY, "pause"],
-  ] as const)("keeps %s made while the form was open", async (_label, before, action) => {
-    const hooks = setup(before);
-    await hooks[action]();
-    const current = bill();
+    ["a payment of a monthly bill", MONTHLY, MOVED_ON],
+    ["a payment of a limited bill", limited(3), { ...MOVED_ON, remaining_occurrences: 2 }],
+    ["a pause", MONTHLY, { is_paused: true }],
+  ])("keeps %s made while the form was open", async (_label, before, elsewhere) => {
+    const { edit } = setup(before, { current: { ...before, ...elsewhere } });
 
-    await hooks.edit({ name: "Struja i voda" });
-    expect(bill()).toEqual({ ...current, name: "Struja i voda" });
+    await edit({ name: "Struja i voda" });
+    expect(bill()).toEqual({ ...before, ...elsewhere, name: "Struja i voda" });
   });
 
   it.each([
@@ -473,8 +517,7 @@ describe("saving the edit form of a bill", () => {
     ["number of instalments", limited(3), { remaining_occurrences: 10 }, { is_paused: true }],
     ["pause", MONTHLY, { is_paused: true }, { recurrence_interval: 2 }],
   ])("keeps a new %s from another phone", async (_label, before, elsewhere, changes) => {
-    const { edit } = setup(before);
-    db.tables.payments = [{ ...before, ...elsewhere }];
+    const { edit } = setup(before, { current: { ...before, ...elsewhere } });
 
     await edit(changes);
     expect(bill()).toEqual({ ...before, ...elsewhere, ...changes });
@@ -506,27 +549,31 @@ describe("saving the edit form of a bill", () => {
       { activity_id: null, birthday_id: "birthday" },
     ],
   ])("saves %s when another phone changed that too", async (_label, before, elsewhere, changes) => {
-    const { edit } = setup(before);
-    db.tables.payments = [{ ...before, ...elsewhere }];
+    const { edit } = setup(before, { current: { ...before, ...elsewhere } });
 
     await edit(changes);
     expect(bill()).toEqual({ ...before, ...changes });
   });
 
   it.each([
-    ["date", MONTHLY, { due_date: MOVED_TO }, "u međuvremenu plaćeno"],
-    ["number of instalments", limited(3), { remaining_occurrences: 5 }, "u međuvremenu plaćeno"],
-    ["type", ONE_TIME, { is_recurring: true, recurrence_period: "monthly" }, "već plaćeno"],
-    ["pause", limited(1), { is_paused: true }, "već plaćeno"],
+    ["date", MONTHLY, MOVED_ON, { due_date: MOVED_TO }, "u međuvremenu plaćeno"],
+    [
+      "number of instalments",
+      limited(3),
+      { ...MOVED_ON, remaining_occurrences: 2 },
+      { remaining_occurrences: 5 },
+      "u međuvremenu plaćeno",
+    ],
+    ["type", ONE_TIME, CLOSED, { is_recurring: true, recurrence_period: "monthly" }, "već plaćeno"],
+    ["pause", limited(1), CLOSED, { is_paused: true }, "već plaćeno"],
   ])(
     "refuses a new %s once the instalment it shows is paid",
-    async (_label, before, changes, message) => {
-      const { pay, edit } = setup(before, { personIds: ["ana"] });
-      await pay();
-      const paid = structuredClone(db.tables);
+    async (_label, before, paid, changes, message) => {
+      const { edit } = setup(before, { current: { ...before, ...paid }, personIds: ["ana"] });
+      const tables = structuredClone(db.tables);
 
       await expect(edit(changes, VID_INSTEAD_OF_ANA)).rejects.toThrow(message);
-      expect(db.tables).toEqual(paid);
+      expect(db.tables).toEqual(tables);
     },
   );
 
@@ -603,13 +650,17 @@ describe("the loaded lists", () => {
   it.each([
     ["moving a one-time bill", ONE_TIME, "moveOneTime"],
     ["resuming an overdue bill", { ...MONTHLY, is_paused: true }, "resume"],
-    ["undoing a payment", { ...MONTHLY, due_date: "2026-02-28" }, "undo"],
   ] as const)("have the new due date right after %s", async (_label, before: Row, action) => {
-    const hooks = setup(before, {
-      history: [{ id: "entry", payment_id: "bill", due_date: DUE_DATE }],
-    });
+    const hooks = setup(before);
     await hooks[action]();
     expect(bill().due_date).not.toBe(before.due_date);
     expect(hooks.listed()).toEqual([bill(), bill()]);
+  });
+
+  it("have the bill as undoing left it", async () => {
+    answer("undone", MONTHLY);
+    const { undo, listed } = setup({ ...MONTHLY, ...MOVED_ON });
+    await undo();
+    expect(listed()).toEqual([MONTHLY, MONTHLY]);
   });
 });
