@@ -23,7 +23,7 @@ import { useFamilyMembers } from "@/hooks/useFamilyMembers";
 import { useMemberEmoji } from "@/hooks/useMemberAvatarStyle";
 import type { Profile } from "@/types/database";
 import { fallbackColorForProfile } from "@/utils/activity";
-import { currentAge } from "@/utils/birthday";
+import { birthdayLabel } from "@/utils/birthday";
 import { getDisplayName } from "@/utils/identity";
 import { isUpcomingPaymentOccurrence } from "@/utils/payment";
 import { taskRecurrenceLabel } from "@/utils/task";
@@ -424,14 +424,12 @@ function cardContent(
         ) : null,
       };
     }
-    case "birthday": {
-      const nextAge = currentAge(item.birthday.birth_date) + 1;
+    case "birthday":
       return {
         square: <TypeSquare tone="pos" icon={CakeIcon} />,
         title: <>{item.birthday.name}</>,
-        meta: <>{nextAge}. rođendan</>,
+        meta: birthdayLabel(item.birthday.birth_date, item.date),
       };
-    }
   }
 }
 
@@ -451,7 +449,7 @@ function SpanChip({
     item.kind === "event" && item.totalDays > 1
       ? `Dan ${item.dayIndex}/${item.totalDays}`
       : item.kind === "birthday"
-        ? `${currentAge(item.birthday.birth_date) + 1}. rođendan`
+        ? content.meta
         : "ceo dan";
 
   return (

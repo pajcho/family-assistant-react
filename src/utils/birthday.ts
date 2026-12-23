@@ -1,7 +1,6 @@
 import {
   parseISO,
   startOfDay,
-  differenceInYears,
   differenceInDays,
   getMonth,
   getDate,
@@ -12,11 +11,26 @@ import {
 import type { Birthday } from "@/types/database";
 import { startOfToday } from "./date";
 
-/** Current age from birth_date (YYYY-MM-DD). */
-export function currentAge(birthDate: string): number {
-  const today = startOfToday();
-  const birth = startOfDay(parseISO(birthDate));
-  return differenceInYears(today, birth);
+/**
+ * Age turned on the birthday that falls on `occurrenceISO` (YYYY-MM-DD). A year
+ * difference, never "age today + 1": that is one too high on the day itself, and
+ * wrong on a row that shows another year. Null on the day of birth.
+ */
+export function ageOnOccurrence(birthDate: string, occurrenceISO: string): number | null {
+  const born = Number(birthDate.slice(0, 4));
+  const year = Number(occurrenceISO.slice(0, 4));
+  if (!Number.isFinite(born) || !Number.isFinite(year)) return null;
+  const age = year - born;
+  return age > 0 && age < 130 ? age : null;
+}
+
+/**
+ * "8. rođendan" for the birthday on `occurrenceISO`, plain "rođendan" on the day
+ * of birth. An ordinal, to sidestep Serbian plural agreement on "godina".
+ */
+export function birthdayLabel(birthDate: string, occurrenceISO: string): string {
+  const age = ageOnOccurrence(birthDate, occurrenceISO);
+  return age ? `${age}. rođendan` : "rođendan";
 }
 
 /** Next birthday date (this year or next). */
@@ -30,6 +44,11 @@ export function nextBirthdayDate(birthDate: string): Date {
     next = startOfDay(new Date(today.getFullYear() + 1, month, day));
   }
   return next;
+}
+
+/** Age turned on the next birthday, which is today's when it is today. */
+export function nextAge(birthDate: string): number | null {
+  return ageOnOccurrence(birthDate, format(nextBirthdayDate(birthDate), "yyyy-MM-dd"));
 }
 
 /** Days until next birthday. */

@@ -10,14 +10,13 @@ import {
   KidTag,
   KidTile,
 } from "@/components/kid/KidUi";
-import { ageOnOccurrence } from "@/components/kid/kidAgendaModel";
 import { countdownLabel, formatKidLongDate } from "@/components/kid/kidCopy";
 import type { KidBirthdayVisibility } from "@/components/kid/useKidBirthdayVisibility";
 import type { Birthday, Profile } from "@/types/database";
 import { fallbackColorForProfile } from "@/utils/activity";
 import { getDisplayName } from "@/utils/identity";
 import { resolveMemberAvatar } from "@/utils/memberAvatar";
-import { daysUntilBirthday, nextBirthdayDate } from "@/utils/birthday";
+import { ageOnOccurrence, daysUntilBirthday, nextBirthdayDate } from "@/utils/birthday";
 
 /**
  * Porodica - who is in the family, and whose birthday is next.

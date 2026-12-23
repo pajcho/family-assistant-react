@@ -4,6 +4,7 @@ import type { AgendaKind } from "@/utils/agendaFilters";
 import { filterAgendaItems } from "@/utils/agendaFilters";
 import type { ResolvedActivityBlock } from "@/utils/activity";
 import { normalizeTime, toMondayFirstDow } from "@/utils/activity";
+import { ageOnOccurrence } from "@/utils/birthday";
 import { parseDate } from "@/utils/date";
 import type { KidTagTone } from "@/components/kid/KidUi";
 import {
@@ -334,15 +335,6 @@ function isKidTaskDone(
   ctx: KidAgendaContext,
 ): boolean {
   return ctx.taskDone?.(item.task.id, item.occurrenceDate) ?? item.isDone;
-}
-
-/** Age turned on a given occurrence - year difference, no Date arithmetic. */
-export function ageOnOccurrence(birthDate: string, occurrenceISO: string): number | null {
-  const born = Number(birthDate.slice(0, 4));
-  const year = Number(occurrenceISO.slice(0, 4));
-  if (!Number.isFinite(born) || !Number.isFinite(year)) return null;
-  const age = year - born;
-  return age > 0 && age < 130 ? age : null;
 }
 
 // ---------------------------------------------------------------------------

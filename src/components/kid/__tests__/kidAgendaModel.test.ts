@@ -5,7 +5,6 @@ import type { Activity, Birthday, Event, Task } from "@/types/database";
 import type { ResolvedActivityBlock } from "@/utils/activity";
 import {
   KID_AGENDA_KINDS,
-  ageOnOccurrence,
   kidCardModel,
   kidDetailModel,
   repeatLine,
@@ -527,11 +526,6 @@ describe("helpers", () => {
         recurrence_weekdays: [2, 0, 2, 9],
       } as Task),
     ).toBe("Ponedeljkom i sredom");
-  });
-
-  it("reads an age off the occurrence year, not off today", () => {
-    expect(ageOnOccurrence("1958-10-14", "2026-10-14")).toBe(68);
-    expect(ageOnOccurrence("2026-10-14", "2026-10-14")).toBeNull();
   });
 
   it("formats a span across two dates", () => {

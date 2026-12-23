@@ -10,7 +10,7 @@ import {
 } from "@/components/common/ItemCard";
 import { Pill } from "@/components/common/Pill";
 import type { Birthday, Event } from "@/types/database";
-import { currentAge, daysUntilBirthday } from "@/utils/birthday";
+import { daysUntilBirthday, nextAge } from "@/utils/birthday";
 import { formatDate } from "@/utils/date";
 
 /**
@@ -41,12 +41,12 @@ export function BirthdayTimelineRow({
   celebration: Event | null;
   onSelect: (birthday: Birthday) => void;
 }) {
-  const nextAge = currentAge(birthday.birth_date) + 1;
+  const age = nextAge(birthday.birth_date);
   const days = daysUntilBirthday(birthday.birth_date);
   const meta = [
     birthday.description?.trim() || null,
     formatDate(birthday.birth_date),
-    `puni ${nextAge}`,
+    age ? `puni ${age}` : null,
   ]
     .filter(Boolean)
     .join(" · ");

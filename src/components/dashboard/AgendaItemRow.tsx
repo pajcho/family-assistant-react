@@ -29,7 +29,7 @@ import {
   normalizeTime,
   type ResolvedActivityBlock,
 } from "@/utils/activity";
-import { currentAge } from "@/utils/birthday";
+import { birthdayLabel } from "@/utils/birthday";
 import { isEventEnded } from "@/utils/event";
 import { isUpcomingPaymentOccurrence } from "@/utils/payment";
 
@@ -97,7 +97,7 @@ export function AgendaItemRow({
         />
       );
     case "birthday":
-      return <BirthdayRow birthday={item.birthday} onClick={onClick} />;
+      return <BirthdayRow birthday={item.birthday} date={item.date} onClick={onClick} />;
     case "external":
       return (
         <ExternalEventRow
@@ -294,11 +294,16 @@ const RECURRENCE_LABEL: Record<RecurrencePeriod, string | null> = {
   "one-time": null,
 };
 
-function BirthdayRow({ birthday, onClick }: { birthday: Birthday; onClick: () => void }) {
-  // Next age = the birthday they're about to have. Rendered as an ordinal
-  // (an ordinal "Nth birthday") to sidestep Serbian plural agreement on "godina".
-  const nextAge = currentAge(birthday.birth_date) + 1;
-
+function BirthdayRow({
+  birthday,
+  date,
+  onClick,
+}: {
+  birthday: Birthday;
+  /** The day this row stands for - past and future months show other birthdays. */
+  date: string;
+  onClick: () => void;
+}) {
   return (
     <li>
       <ItemCard onClick={onClick}>
@@ -309,7 +314,7 @@ function BirthdayRow({ birthday, onClick }: { birthday: Birthday; onClick: () =>
           </ItemTitle>
           <ItemMeta>
             <span className="min-w-0 truncate">
-              {nextAge}. rođendan
+              {birthdayLabel(birthday.birth_date, date)}
               {birthday.description ? ` · ${birthday.description}` : ""}
             </span>
           </ItemMeta>
