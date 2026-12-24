@@ -57,6 +57,13 @@ import { type ActivityRow, addDays, type ShiftAnchorRow } from "../_shared/agend
 import type { TaskOccurrenceRecord } from "../_shared/expandTask.ts";
 import { type AccessTokenClaims, isKidToken, isOAuthClientToken } from "../_shared/authProof.ts";
 import { assertMonth, assertRange, belgradeToday } from "../_shared/mcp/dates.ts";
+import {
+  type ChangeEventArgs,
+  changeEventResult,
+  type EventContext,
+  planChangeEvent,
+  REMOVABLE,
+} from "../_shared/mcp/eventChanges.ts";
 import { resolveByName } from "../_shared/mcp/names.ts";
 import {
   agendaAnswer,
@@ -118,7 +125,6 @@ import {
   prepareAddTasks,
   resolveTaskList,
   restoreEventResult,
-  type StoredEvent,
   type TaskItemArgs,
   type TerminSetup,
 } from "../_shared/mcp/writes.ts";
@@ -497,6 +503,30 @@ function buildServer(deps: Deps): McpServer {
     "change",
     z.object({ event_id: z.string() }),
     (family, args) => restoreEvent(deps, family, args.event_id),
+  );
+
+  writeTool(
+    server,
+    deps,
+    "change_event",
+    "change",
+    z.object({
+      event_id: z.string(),
+      new_title: z.string().optional().describe(w.change_event.args.new_title),
+      new_note: z.string().optional().describe(w.change_event.args.new_note),
+      new_description: z.string().optional().describe(w.change_event.args.new_description),
+      remind_minutes_before: z
+        .number()
+        .int()
+        .optional()
+        .describe(w.change_event.args.remind_minutes_before),
+      add_participants: z
+        .array(z.string())
+        .optional()
+        .describe(w.change_event.args.add_participants),
+      remove: z.array(z.enum(REMOVABLE)).optional().describe(w.change_event.args.remove),
+    }),
+    (family, args) => changeEvent(deps, family, args.event_id, args),
   );
 
   writeTool(
@@ -1087,10 +1117,15 @@ async function addExpense(
   return addExpenseResult({ planned, columns, expenseId, today: day, appUrl });
 }
 
-const EVENT_COLUMNS = "id, name, date, end_date, start_time, end_time, canceled_at";
+const EVENT_COLUMNS =
+  "id, name, description, notes, date, end_date, start_time, end_time, remind_minutes_before, canceled_at";
 
 /** The family's event `eventId` names. A mirrored Google event is not one. */
-async function loadEvent(db: Db, familyId: string, eventId: string): Promise<StoredEvent> {
+async function loadEvent(
+  db: Db,
+  familyId: string,
+  eventId: string,
+): Promise<EventContext["event"]> {
   const id = assertEventId(eventId);
   const found = row(
     await db
@@ -1101,7 +1136,7 @@ async function loadEvent(db: Db, familyId: string, eventId: string): Promise<Sto
       .maybeSingle(),
   );
   if (!found) throw noSuchEvent(eventId);
-  return found as StoredEvent;
+  return found as EventContext["event"];
 }
 
 /** `useUpdateEvent` with the columns the event dialog sends. */
@@ -1145,6 +1180,46 @@ async function restoreEvent({ db, appUrl }: Deps, familyId: string, eventId: str
   const event = await loadEvent(db, familyId, eventId);
   await updateEvent(db, familyId, event.id, planRestoreEvent(event));
   return restoreEventResult({ event, today: today(), appUrl });
+}
+
+/** The event form's `useUpdateEvent`, then `replaceEventParticipants` without its delete. */
+async function changeEvent(
+  { db, appUrl }: Deps,
+  familyId: string,
+  eventId: string,
+  args: ChangeEventArgs,
+) {
+  const [event, everyone] = await Promise.all([
+    loadEvent(db, familyId, eventId),
+    loadMembers(db, familyId),
+  ]);
+  const chosen = rows(
+    await db
+      .from("event_participants")
+      .select("person_id")
+      .eq("family_id", familyId)
+      .eq("event_id", event.id),
+  );
+  const members = namedMembers(everyone);
+  const participants = members.filter((m) => chosen.some((c) => c.person_id === m.id));
+  const now = belgradeToday(new Date());
+  const ctx = { event, participants };
+  const change = planChangeEvent(ctx, args, members, now);
+
+  const patched = Object.keys(change.patch).length > 0;
+  if (patched) await updateEvent(db, familyId, event.id, { ...change.patch });
+  let participantsSaved = true;
+  if (change.added.length > 0) {
+    const insert = db
+      .from("event_participants")
+      .insert(
+        change.added.map((p) => ({ event_id: event.id, family_id: familyId, person_id: p.id })),
+      );
+    // With nothing else to change, a member who was not added is an error, not a half.
+    if (patched) participantsSaved = await secondStep("event_participants", insert);
+    else rows(await insert);
+  }
+  return changeEventResult({ ctx, change, participantsSaved, today: now.date, appUrl });
 }
 
 interface TerminChangeArgs {
