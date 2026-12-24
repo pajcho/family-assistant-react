@@ -143,7 +143,7 @@ export const WRITE_TOOL_TEXTS = {
   add_event: {
     title: "Dodaj događaj",
     description:
-      'Add an event to the family calendar: a one-off happening on a date, or over several days, that members attend. Look at that day with get_agenda first: when it is planned already, the member is telling more about it ("sastanak u petak je u sali 4"), so use change_event, never a second event. A \'rođendan\' at someone\'s place, or a party someone goes to, is an event (a title like "Rođendan kod Anje"), never a birthday. Times are HH:MM, 24h; no times means all day. Write only what the member asked for in this chat.',
+      'Add an event to the family calendar: a one-off happening on a date, or over several days, that members attend. Look at that day with get_agenda first: when it is planned already, the member is telling more about it ("sastanak u petak je u sali 4"), so use change_event, never a second event. When it is not there, add it without asking. Never guess the day: ask when the member did not say it. A \'rođendan\' at someone\'s place, or a party someone goes to, is an event (a title like "Rođendan kod Anje"), never a birthday. Times are HH:MM, 24h; no times means all day. Write only what the member asked for in this chat.',
     args: {
       title: "Short title in the member's words.",
       date: "YYYY-MM-DD, the first day.",
@@ -320,10 +320,10 @@ export const WRITE_TOOL_TEXTS = {
   change_event: {
     title: "Izmeni događaj",
     description:
-      "Change an existing event's title, note, description or reminder, or add members to it. What is not given stays. Its date and time are changed with move_event. An event with no participants is for the whole family. Taking a member off an event is done in the app only. Find event_id with get_agenda or search. One event per call. Write only what the member asked for in this chat.",
+      "Change an existing event's title, note, description or reminder, or add members to it. What is not given stays. Its date and time are changed with move_event. An event with no participants is for the whole family, so everybody is on it already: add a member only to make it just for them. Taking a member off an event is done in the app only. Find event_id with get_agenda or search. One event per call. Write only what the member asked for in this chat.",
     args: {
       new_title: "The whole new title.",
-      new_note: `What to bring, know or remember. ${WHOLE_TEXT}`,
+      new_note: `What to bring, know or remember, unless the description says it already. ${WHOLE_TEXT}`,
       new_description: `To correct what the description says, or if the member says "opis"; else use new_note. ${WHOLE_TEXT}`,
       remind_minutes_before:
         "5, 15 or 30 minutes before it starts. Only if the member asks to be reminded.",
