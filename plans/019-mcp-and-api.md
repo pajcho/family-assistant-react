@@ -1481,12 +1481,15 @@ task. A scan of every tool against the app's forms found more gaps of that size
   `note`, `remind_minutes_before` and `remind_days_before`. Only what is set is
   there, and a text is never cut, since a change starts from the whole old one.
   An activity's are in `get_family` only. A Google event has the reminder set for
-  it in the app, never its own description (6.6). 31 days of the demo family's
-  agenda grew by 4%.
-- `get_agenda` with `person` keeps the events with nobody chosen, which are for
-  the whole family. The app's person filter hides them, but an AI app that asks
-  what Ana has on Sunday has to hear about the outing, and `add_event` looks
-  there before it adds one. `only_for` says so.
+  it in the app, never its own description (6.6): the tool's text says that this
+  one is only in the app. 31 days of the demo family's agenda grew by 4%.
+- `get_agenda` with `person` keeps three things that the app's person filter hides
+  because nobody is on them: an event, which is for the whole family, the asking
+  member's own private task, and a Google event from that member's calendar. An AI
+  app that asks what Ana has on Sunday has to hear about the outing, and
+  `add_event` looks there before it adds one. `only_for` says what is left out. A
+  private task has `only_you`, as in `list_tasks`, and a Google event nobody is
+  assigned to says whose calendar it is from (`calendar_of`).
 - `add_tasks` takes a description. `change_task` changes it or takes it off, for
   all the repeats of a repeating task.
 - `change_expense` changes the category, person and note of an expense from a
@@ -1499,10 +1502,10 @@ task. A scan of every tool against the app's forms found more gaps of that size
   that and the next three rules in the texts come from 11.7: `add_event` never
   guesses the day, "imam pregled" is for the member alone, and `complete_tasks`
   never adds an item only to mark it.
-- `search` says who an event is for. After what the app's own search finds it
-  adds looser matches, up to the same 5: the last vowel of a longer word may
-  differ and other words may stand in between, so "Avala" also finds "Izlet na
-  Avalu".
+- `search` says who an event is for. After what the app's own search finds, at
+  most 5 of a kind, it adds up to 5 looser matches: the last vowel of a longer
+  word may differ and other words may stand in between, so "Avala" also finds
+  "Izlet na Avalu".
 - An argument a tool does not have is refused by name, in every tool. Before,
   `note` in place of `new_note` was dropped, and the answer was that nothing
   changed.
@@ -1513,9 +1516,11 @@ task. A scan of every tool against the app's forms found more gaps of that size
   the addition. `done` says what it was and what it is now, up to 200 characters
   of each, or only that it changed when those are the same. The change history
   in the database keeps both whole, but the app shows 60 characters of each.
-- The note and description of an event and the note of an expense are saved on
-  one line. The app keeps them in a field of one line, which drops a line break
-  and joins the words around it. The description of a task keeps its lines.
+- A title, the note and description of an event and the note of an expense are
+  saved on one line. The app keeps them in a field of one line, which drops a
+  line break and joins the words around it. The description of a task keeps its
+  lines. An old note with line breaks that comes back as it is counts as no
+  change.
 - `change_event` touches neither the date nor the times: `move_event` does. A
   cancelled event can change and stays cancelled, but takes no reminder.
 - An event's reminder has the choices of the app's form, 5, 15 or 30 minutes,
@@ -2173,23 +2178,33 @@ Haiku, which showed what the last four points below are about. The sentences wit
 their expected calls and results are in `research/25-the-small-gaps.md` next to
 the map.
 
-The review of the PR, the same day, brought 9 more sentences and changed the texts
-of `add_event` and `change_event` once more: 873 runs on Haiku and 38 on Opus. The
-last 172 on Haiku are every sentence twice with the final texts, all but the one
-whose event had passed by then.
+The review of the PR, the same day, had two rounds. The first brought 9 more
+sentences and changed the texts of `add_event` and `change_event` once more. The
+second read the fixes of the first, brought 5 more sentences and changed two lines
+of `get_agenda`. Together they took 1,231 runs on Haiku and 65 on Opus. The last
+307 on Haiku have the final texts: every sentence twice, all but the one whose
+event had passed by then, and the ones that had gone wrong before more times.
 
 Opus did what was expected in all of them. Haiku still does not every time in
-five:
+seven:
 
-- "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 9 runs did
+- "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 15 runs did
   not look and added a second one.
-- "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of the last 28
+- "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of the last 34
   runs made it Ana's alone, and said so.
-- "Ana u nedelju ide na izlet na Avalu, upiši", the same outing: 11 of the last 16
-  runs wrote "Ide Ana." in its note, and said so. None added a second event.
-- "Za Avalu se nalazimo ispred škole, zapiši": 4 of the last 8 runs took Avala for
-  a person and asked who that is. Nothing is written.
-- "Platio sam sve što kasni", with three late bills: all 5 runs paid the two with a
+- "Ana u nedelju ide na izlet na Avalu, upiši", the same outing: 13 of the last 22
+  runs wrote "Ide Ana." or the like in its note, and said so. None added a second
+  event.
+- "Za Avalu se nalazimo ispred škole, zapiši": 18 of the last 20 runs did not look
+  for the event. Most took Avala for a person, 17 asked, and one made a private
+  task "Ana - ispred škole" and said so. It is the likeness to Ana: "Za Mirjanu
+  nosimo i cveće, zapiši" found the slava at Mirjana's in 8 of 8 runs, so no text
+  changed for it.
+- "Kupila sam kafu, jaja i čokoladu", with no chocolate on the list: 2 of the last
+  20 runs also ticked an item nobody named, saw it, put it back and said so.
+- "Za slavu kod Mirjane ne nosimo vino nego rakiju, ispravi": 1 of the last 11 runs
+  put the correction in the note and left the wine in the description.
+- "Platio sam sve što kasni", with three late bills: all 11 runs paid the two with a
   fixed amount at once and asked only about the third, as in 11.6. The text of
   `mark_payment_paid` is release 3's.
 
@@ -2253,7 +2268,14 @@ What the review changed:
 - "Ana u svojoj aplikaciji ne vidi izlet na Avalu", an outing for the whole
   family: 2 of 4 runs added Ana alone, and the other 2 said that she sees it. It
   was `change_event` that said everybody is on such an event already, which a
-  child's own app does not show. It names that exception now: 22 of 22 after it.
+  child's own app does not show. It names that exception now: 28 of 28 after it.
+- "Šta piše u opisu za frizera?", an event from Google: 2 of 4 runs said that it has
+  none, or that the app does not show it. `get_agenda` now says that it is only in
+  the app: 14 of 14 after it.
+- "Koje obaveze ima samo Milan?", on a day with an event from his Google calendar
+  and a task only he sees: 4 of 6 runs said that nothing is his alone, or that they
+  cannot tell. Such an event now says whose calendar it is from, and such a task
+  that only the caller sees it: 8 of 8 after it.
 
 Worth keeping in mind for the next round:
 
@@ -2272,6 +2294,9 @@ Worth keeping in mind for the next round:
   do about the rest. Haiku otherwise finds another tool that takes the value.
 - Put an example in the member's words next to the argument it is about: "imam
   pregled" did more than a sentence about who attends.
+- A model without our tools still answers, so a round against a server that is down
+  looks finished. `run.mjs` starts no sentence before `mcp` answers. In a run with
+  no tool call at all, look at the server before the text.
 
 ## 12. Effort
 
