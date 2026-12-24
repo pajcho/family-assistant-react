@@ -32,7 +32,9 @@
 -- write set of 20261220134827_connected_app_writes.sql and
 -- 20261223173542_connected_app_more_writes.sql. Section 11 is the
 -- latter's own: lists, ticks, corrections, bills and receipts, and that the app
--- can undo what an AI app paid (20261223203746_bills_in_one_call.sql).
+-- can undo what an AI app paid (20261223203746_bills_in_one_call.sql). Section
+-- 12 is 20261224184545_connected_app_bills_and_incomes.sql's own: bills added,
+-- moved and skipped, and incomes.
 
 \set ON_ERROR_STOP on
 \pset tuples_only on
@@ -101,8 +103,9 @@ LANGUAGE sql AS $$
   ]
 $$;
 
--- The write set of plan 019 (7.1 and 7.5), 20261220134827_connected_app_writes.sql
--- and 20261223173542_connected_app_more_writes.sql: the INSERTs and
+-- The write set of plan 019 (7.1, 7.5 and 7.7), 20261220134827_connected_app_writes.sql,
+-- 20261223173542_connected_app_more_writes.sql and
+-- 20261224184545_connected_app_bills_and_incomes.sql: the INSERTs and
 -- UPDATEs mcp's header lets a connected app make, as '<table> insert' and
 -- '<table> update'. No DELETE is ever in it.
 CREATE FUNCTION pg_temp.write_set()
@@ -110,11 +113,14 @@ RETURNS text[]
 LANGUAGE sql AS $$
   SELECT ARRAY[
     'activity_overrides insert', 'event_participants insert', 'events insert',
-    'expenses insert', 'lists insert', 'payment_history insert',
+    'expenses insert', 'income_entries insert', 'lists insert',
+    'payment_history insert', 'payment_overrides insert',
+    'payment_participants insert', 'payments insert',
     'receipt_items insert', 'receipts insert', 'task_assignees insert',
     'task_occurrences insert', 'tasks insert',
     'activity_overrides update', 'events update', 'expenses update',
-    'lists update', 'payments update', 'receipt_items update',
+    'income_entries update', 'lists update', 'payment_overrides update',
+    'payments update', 'receipt_items update',
     'receipts update', 'task_occurrences update', 'tasks update'
   ]
 $$;
@@ -198,7 +204,7 @@ BEGIN
   RETURN result;
 END $$;
 
--- One valid INSERT per table on the write set plus `payments`, which stays
+-- One valid INSERT per table on the write set plus `incomes`, which stays
 -- outside it, each undone: {table: result}. Every row passes the family's own
 -- policies, so for an app session each one inserts.
 CREATE FUNCTION pg_temp.inserts()
@@ -249,6 +255,20 @@ BEGIN
       pg_temp.id('receipt'), fam, 'Connected apps check')),
     'payments', pg_temp.try(format(
       'INSERT INTO public.payments (family_id, name, amount, due_date) VALUES (%L, %L, 100, current_date)',
+      fam, 'Connected apps check')),
+    'payment_participants', pg_temp.try(format(
+      'INSERT INTO public.payment_participants (payment_id, person_id, family_id) VALUES (%L, %L, %L)',
+      pg_temp.id('bill'), member, fam)),
+    'payment_overrides', pg_temp.try(format(
+      'INSERT INTO public.payment_overrides (payment_id, family_id, occurrence_date, action)
+       VALUES (%L, %L, current_date, %L)',
+      pg_temp.id('bill'), fam, 'cancel')),
+    'income_entries', pg_temp.try(format(
+      'INSERT INTO public.income_entries (family_id, name, amount, month, is_one_time)
+       VALUES (%L, %L, 100, %L, true)',
+      fam, 'Connected apps check', '2026-12')),
+    'incomes', pg_temp.try(format(
+      'INSERT INTO public.incomes (family_id, name, amount, day_of_month) VALUES (%L, %L, 100, 1)',
       fam, 'Connected apps check'))
   );
 END $$;
@@ -459,6 +479,8 @@ VALUES (:'repeating_task', current_date - 7, 'done', now());
 INSERT INTO payments (family_id, name, amount, due_date, due_anchor_day, is_recurring, recurrence_period)
 VALUES (:'fam', 'Connected apps check, bill', 3000, current_date, extract(day FROM current_date), true, 'monthly')
 RETURNING id AS bill \gset
+INSERT INTO payment_participants (payment_id, family_id, person_id)
+VALUES (:'bill', :'fam', :'kid_profile');
 INSERT INTO expenses (family_id, amount, spent_on, note)
 VALUES (:'fam', 100, current_date, 'Connected apps check')
 RETURNING id AS expense \gset
@@ -467,6 +489,16 @@ VALUES (:'fam', 'https://receipt.invalid/connected-apps-check', 100, current_dat
 RETURNING id AS receipt \gset
 INSERT INTO receipt_items (receipt_id, family_id, idx, name, total)
 VALUES (:'receipt', :'fam', 0, 'Connected apps check', 100);
+
+-- For bills and incomes: a far instalment of the bill that was moved, a regular
+-- income, and a one-off one that came in.
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
+VALUES (:'bill', :'fam', (current_date + interval '30 months')::date, 'reschedule', (current_date + interval '30 months')::date + 1);
+INSERT INTO incomes (family_id, person_id, name, amount, day_of_month)
+VALUES (:'fam', :'member', 'Connected apps check, salary', 90000, 10)
+RETURNING id AS income \gset
+INSERT INTO income_entries (family_id, name, amount, month, is_one_time)
+VALUES (:'fam', 'Connected apps check, one-off', 100, '2026-12', true);
 
 -- A row in every deny-list table that the admin's own session can see.
 INSERT INTO kid_devices (profile_id, family_id, token_hash) VALUES (:'kid_profile', :'fam', 'connected-apps-check');
@@ -499,7 +531,8 @@ FROM (VALUES ('fam', :'fam'), ('admin', :'admin'), ('member', :'member'),
              ('event', :'event'), ('list', :'list'), ('task', :'task'),
              ('schedule', :'schedule'), ('other_fam', :'other_fam'),
              ('repeating_task', :'repeating_task'), ('bill', :'bill'),
-             ('expense', :'expense'), ('receipt', :'receipt')) AS ids (k, v)
+             ('expense', :'expense'), ('receipt', :'receipt'),
+             ('income', :'income')) AS ids (k, v)
 \gset
 
 -- A throwaway header secret, in Vault and in a setting the sessions read.
@@ -753,13 +786,12 @@ SELECT pg_temp.check('no header: bump_receipt_import_rate() refuses a connected 
   :'ai_bump' = '42501 Connected apps cannot import receipts.', :'ai_bump');
 SELECT pg_temp.check('no header: bump_ai_receipt_rate() refuses a connected app too',
   :'ai_ai_bump' = '42501 Only the mcp function counts AI receipts.', :'ai_ai_bump');
-SELECT pg_temp.check('no header: pay_bill() finds no bill',
-  public.pay_bill(:'bill', current_date, NULL, 3000) ->> 'status' = 'changed');
-SELECT pg_temp.try(format('SELECT public.skip_bill(%L, current_date, NULL)', pg_temp.id('bill'))) AS ai_skip,
-       pg_temp.try('SELECT public.undo_bill_entry(gen_random_uuid())') AS ai_undo \gset
-SELECT pg_temp.check('no header: skip_bill() and undo_bill_entry() refuse a connected app',
-  :'ai_skip' = '42501 Connected apps cannot skip a bill.'
-  AND :'ai_undo' = '42501 Connected apps cannot undo a payment.', :'ai_skip' || ', ' || :'ai_undo');
+SELECT pg_temp.check('no header: pay_bill() and skip_bill() find no bill',
+  public.pay_bill(:'bill', current_date, NULL, 3000) ->> 'status' = 'changed'
+  AND public.skip_bill(:'bill', current_date, NULL) ->> 'status' = 'changed');
+SELECT pg_temp.try('SELECT public.undo_bill_entry(gen_random_uuid())') AS ai_undo \gset
+SELECT pg_temp.check('no header: undo_bill_entry() refuses a connected app',
+  :'ai_undo' = '42501 Connected apps cannot undo a payment.', :'ai_undo');
 
 SELECT pg_temp.become('the admin through a connected app, wrong header', :'admin', 'test-client', 'not-the-secret');
 SELECT pg_temp.visible() AS ai_wrong_visible,
@@ -806,10 +838,12 @@ SELECT pg_temp.check('with the header: the deny-list tables and google_connectio
 SELECT pg_temp.check('with the header: another family''s expenses and events stay invisible',
   (SELECT count(*) FROM public.expenses WHERE family_id::text = pg_temp.id('other_fam')) = 0
   AND (SELECT count(*) FROM public.events WHERE family_id::text = pg_temp.id('other_fam')) = 0);
--- 20261220134827_connected_app_writes.sql and
--- 20261223173542_connected_app_more_writes.sql open INSERT and UPDATE
--- with the header on the write set, and nowhere else: INSERT on payments and
--- UPDATE on families or activities stay refused, and no DELETE touches a row.
+-- 20261220134827_connected_app_writes.sql,
+-- 20261223173542_connected_app_more_writes.sql and
+-- 20261224184545_connected_app_bills_and_incomes.sql open INSERT and UPDATE
+-- with the header on the write set, and nowhere else: INSERT on incomes and
+-- UPDATE on incomes, families or activities stay refused, and no DELETE touches
+-- a row.
 SELECT pg_temp.check('with the header: outside the write set no UPDATE or DELETE touches a row, and INSERT fails on "Connected apps: inserts"',
   pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true, pg_temp.write_set()) IS NULL,
   pg_temp.writes_that_got_through(:'mcp_sweep'::jsonb, :'mcp_inserts'::jsonb, true, pg_temp.write_set()));
@@ -1295,13 +1329,11 @@ SELECT pg_temp.check('the last instalment closes the bill, on the day it was mov
        FROM public.payments p JOIN public.payment_history h ON h.payment_id = p.id
        WHERE p.id = :'last_bill'), :'paid_last');
 
--- Only the app skips and undoes: an AI app never deletes a row.
-SELECT pg_temp.try(format('SELECT public.skip_bill(%L, (current_date + interval ''2 months'')::date, NULL)', pg_temp.id('bill'))) AS ai_skip,
-       (SELECT pg_temp.try(format('SELECT public.undo_bill_entry(%L)', h.id))
-        FROM public.payment_history h WHERE h.payment_id = :'last_bill') AS ai_undo \gset
-SELECT pg_temp.check('with the header too, skip_bill() and undo_bill_entry() refuse a connected app',
-  :'ai_skip' = '42501 Connected apps cannot skip a bill.'
-  AND :'ai_undo' = '42501 Connected apps cannot undo a payment.', :'ai_skip' || ', ' || :'ai_undo');
+-- Only the app undoes: an AI app never deletes a row.
+SELECT pg_temp.try(format('SELECT public.undo_bill_entry(%L)', h.id)) AS ai_undo
+FROM public.payment_history h WHERE h.payment_id = :'last_bill' \gset
+SELECT pg_temp.check('with the header too, undo_bill_entry() refuses a connected app',
+  :'ai_undo' = '42501 Connected apps cannot undo a payment.', :'ai_undo');
 
 -- The app undoes what an AI app paid. The row that moved an instalment is still
 -- there and finds it by its own date, so the bill has to go back to that one, and
@@ -1428,6 +1460,168 @@ SELECT pg_temp.check('the history marks the connected app on the list, the task,
        OR (entity_type = 'receipts' AND action = 'create'))) = 5,
   (SELECT string_agg(DISTINCT entity_type || ' ' || action, ', ') FROM public.audit_log
    WHERE via_client_id = 'test-client' AND actor_id = :'member'));
+
+-- ===========================================================================
+-- 12. Bills added, moved and skipped, and incomes, through mcp
+--     (20261224184545_connected_app_bills_and_incomes.sql)
+-- ===========================================================================
+-- The writes of plan 019's 7.7 tools, by the member, each kept like the ones in
+-- sections 10 and 11.
+\echo ''
+\echo '=== 12. Bills added, moved and skipped, and incomes through mcp ==='
+
+SET LOCAL ROLE authenticated;
+
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('auth.uid() is the member', auth.uid()::text = :'member');
+
+-- add_payment: the bill, then whom it is for.
+INSERT INTO public.payments (family_id, name, amount, due_date, due_anchor_day, is_recurring, recurrence_period, remaining_occurrences)
+VALUES (:'fam', 'Connected apps check, added bill', 500, current_date, extract(day FROM current_date), true, 'limited', 3)
+RETURNING id AS ai_bill, coalesce(created_by_id::text, '<null>') AS ai_bill_created_by \gset
+INSERT INTO public.payment_participants (payment_id, family_id, person_id)
+VALUES (:'ai_bill', :'fam', :'kid_profile');
+SELECT pg_temp.check('add_payment: a bill added through mcp has the member as its author',
+  :'ai_bill_created_by' = :'member', :'ai_bill_created_by');
+
+-- move_payment, twice on one instalment, as useUpsertPaymentOverride writes it.
+-- The first also tries to set the mark by hand.
+INSERT INTO public.payment_overrides (payment_id, family_id, occurrence_date, action, override_date, reason, via_client_id)
+VALUES (:'ai_bill', :'fam', current_date, 'reschedule', current_date + 3, 'Connected apps check', 'not-a-real-client')
+ON CONFLICT (payment_id, occurrence_date) DO UPDATE SET
+  action = EXCLUDED.action, override_date = EXCLUDED.override_date, reason = EXCLUDED.reason
+RETURNING coalesce(via_client_id, '<null>') AS ai_first_move_mark \gset
+SELECT pg_temp.check('move_payment: the mark comes from the token, never from the call',
+  :'ai_first_move_mark' = 'test-client', :'ai_first_move_mark');
+INSERT INTO public.payment_overrides (payment_id, family_id, occurrence_date, action, override_date, reason)
+VALUES (:'ai_bill', :'fam', current_date, 'reschedule', current_date + 5, NULL)
+ON CONFLICT (payment_id, occurrence_date) DO UPDATE SET
+  action = EXCLUDED.action, override_date = EXCLUDED.override_date, reason = EXCLUDED.reason
+RETURNING id AS ai_move, override_date = current_date + 5 AS ai_move_again,
+          coalesce(via_client_id, '<null>') AS ai_move_mark,
+          coalesce(created_by_id::text, '<null>') AS ai_move_created_by,
+          coalesce(updated_by_id::text, '<null>') AS ai_move_updated_by
+\gset
+SELECT pg_temp.check('move_payment: a moved instalment carries the connected app''s mark from the token and the member as its author',
+  :'ai_move_again'::boolean AND :'ai_move_mark' = 'test-client'
+  AND :'ai_move_created_by' = :'member' AND :'ai_move_updated_by' = :'member',
+  :'ai_move_mark' || ', ' || :'ai_move_created_by' || ', ' || :'ai_move_updated_by');
+
+SELECT pg_temp.become('the admin, app session', :'admin');
+UPDATE public.payment_overrides SET reason = 'Changed in the app', via_client_id = 'test-client'
+WHERE id = :'ai_move'
+RETURNING coalesce(via_client_id, '<null>') AS app_move_mark,
+          coalesce(created_by_id::text, '<null>') AS app_move_created_by,
+          coalesce(updated_by_id::text, '<null>') AS app_move_updated_by
+\gset
+SELECT pg_temp.check('an app edit of the moved instalment clears the mark and names the admin as the last editor',
+  :'app_move_mark' = '<null>'
+  AND :'app_move_created_by' = :'member' AND :'app_move_updated_by' = :'admin',
+  :'app_move_mark' || ', ' || :'app_move_created_by' || ', ' || :'app_move_updated_by');
+
+-- skip_payment on a bill that repeats, through skip_bill(): twice for the same
+-- instalment, which was moved.
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+SELECT pg_temp.check('skip_bill() refuses to move a bill back in time',
+  pg_temp.try(format('SELECT public.skip_bill(%L, current_date, current_date)', :'ai_bill'))
+    LIKE '22023 skip_bill: the next due date must be after %');
+SELECT (current_date + interval '1 month')::date AS next_due \gset
+SELECT public.skip_bill(:'ai_bill', current_date, :'next_due', 'Connected apps check') ->> 'status' AS skipped,
+       public.skip_bill(:'ai_bill', current_date, :'next_due', 'Connected apps check') ->> 'status' AS skipped_again
+\gset
+SELECT pg_temp.check('skip_payment: the instalment is skipped once, with its reason and no expense, and the bill moves on',
+  :'skipped' = 'skipped' AND :'skipped_again' = 'changed'
+  AND (SELECT count(*) = 1 AND bool_and(status = 'canceled' AND note = 'Connected apps check'
+                                        AND due_date = current_date + 5 AND occurrence_date = current_date)
+       FROM public.payment_history WHERE payment_id = :'ai_bill')
+  AND NOT EXISTS (SELECT 1 FROM public.expenses WHERE payment_id = :'ai_bill')
+  AND (SELECT due_date = :'next_due' AND NOT is_paid AND remaining_occurrences = 2
+       FROM public.payments WHERE id = :'ai_bill'),
+  :'skipped' || ', ' || :'skipped_again');
+SELECT pg_temp.check('skip_payment: the row that moved the instalment stays',
+  EXISTS (SELECT 1 FROM public.payment_overrides WHERE id = :'ai_move'));
+
+-- The last instalment, moved: skipping it closes the bill on the day it was
+-- moved to. The app undoes that, and the bill waits on its own date, still moved.
+RESET ROLE;
+INSERT INTO payments (family_id, name, amount, due_date, due_anchor_day, is_recurring, recurrence_period, remaining_occurrences)
+VALUES (:'fam', 'Connected apps check, last to skip', 500, current_date, extract(day FROM current_date), true, 'limited', 1)
+RETURNING id AS last_skip \gset
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action, override_date)
+VALUES (:'last_skip', :'fam', current_date, 'reschedule', current_date + 40);
+SET LOCAL ROLE authenticated;
+SELECT public.skip_bill(:'last_skip', current_date, NULL) ->> 'status' AS skipped_last \gset
+SELECT pg_temp.check('skip_payment: a skipped last instalment closes the bill, on the day it was moved to',
+  :'skipped_last' = 'skipped'
+  AND (SELECT is_paid AND paid_date IS NULL AND remaining_occurrences = 0 AND due_date = current_date + 40
+       FROM public.payments WHERE id = :'last_skip'), :'skipped_last');
+SELECT pg_temp.become('the member, app session', :'member');
+SELECT public.undo_bill_entry(h.id) ->> 'status' AS undone_skip
+FROM public.payment_history h WHERE h.payment_id = :'last_skip' \gset
+SELECT pg_temp.check('the app undoes that skip: the bill waits on its own date, still moved',
+  :'undone_skip' = 'undone'
+  AND (SELECT NOT p.is_paid AND p.remaining_occurrences = 1 AND p.due_date = current_date
+              AND o.override_date = current_date + 40
+       FROM public.payments p JOIN public.payment_overrides o ON o.payment_id = p.id AND o.occurrence_date = p.due_date
+       WHERE p.id = :'last_skip'), :'undone_skip');
+
+-- skip_payment on a one-time bill cancels it with a row of its own, and
+-- skip_bill() leaves it, a paused bill and a cancelled instalment alone.
+RESET ROLE;
+INSERT INTO payments (family_id, name, amount, due_date, is_recurring, recurrence_period, is_paused)
+VALUES (:'fam', 'Connected apps check, paused monthly', 500, current_date, true, 'monthly', true)
+RETURNING id AS paused_monthly \gset
+INSERT INTO payments (family_id, name, amount, due_date, is_recurring, recurrence_period)
+VALUES (:'fam', 'Connected apps check, cancelled monthly', 500, current_date, true, 'monthly')
+RETURNING id AS cancelled_monthly \gset
+INSERT INTO payment_overrides (payment_id, family_id, occurrence_date, action)
+VALUES (:'cancelled_monthly', :'fam', current_date, 'cancel');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.become('the member through mcp', :'member', 'test-client', pg_temp.id('secret'));
+INSERT INTO public.payments (family_id, name, amount, due_date)
+VALUES (:'fam', 'Connected apps check, to cancel', 500, current_date)
+RETURNING id AS to_cancel \gset
+INSERT INTO public.payment_overrides (payment_id, family_id, occurrence_date, action, reason)
+VALUES (:'to_cancel', :'fam', current_date, 'cancel', 'Connected apps check')
+RETURNING coalesce(via_client_id, '<null>') AS cancel_mark \gset
+SELECT pg_temp.check('skip_payment: a one-time bill is cancelled through mcp, with the mark', :'cancel_mark' = 'test-client', :'cancel_mark');
+SELECT concat_ws(', ',
+  public.skip_bill(:'to_cancel', current_date, :'next_due') ->> 'status',
+  public.skip_bill(:'paused_monthly', current_date, :'next_due') ->> 'status',
+  public.skip_bill(:'cancelled_monthly', current_date, :'next_due') ->> 'status') AS not_skipped \gset
+SELECT pg_temp.check('skip_bill() leaves a one-time, a paused and a cancelled bill alone',
+  :'not_skipped' = 'changed, changed, changed', :'not_skipped');
+
+-- confirm_income: one entry per regular income and month, so a second one fails.
+INSERT INTO public.income_entries (family_id, income_id, person_id, name, amount, month, received_on, is_one_time)
+VALUES (:'fam', :'income', :'member', 'Connected apps check, salary', 91000, '2026-12', '2026-12-10', false)
+RETURNING id AS ai_entry, coalesce(created_by_id::text, '<null>') AS ai_entry_created_by \gset
+SELECT pg_temp.check('confirm_income: an income confirmed through mcp has the member as its author',
+  :'ai_entry_created_by' = :'member', :'ai_entry_created_by');
+SELECT pg_temp.try(format(
+  'INSERT INTO public.income_entries (family_id, income_id, name, amount, month, is_one_time) VALUES (%L, %L, %L, 1, %L, false)',
+  pg_temp.id('fam'), pg_temp.id('income'), 'Connected apps check, salary', '2026-12')) AS confirmed_twice \gset
+SELECT pg_temp.check('confirm_income: the same income for the same month is refused by its key',
+  :'confirmed_twice' LIKE '23505 %', :'confirmed_twice');
+
+-- add_income, change_income.
+INSERT INTO public.income_entries (family_id, income_id, person_id, name, amount, month, received_on, note, is_one_time)
+VALUES (:'fam', NULL, NULL, 'Connected apps check, bonus', 5000, '2026-12', '2026-12-12', 'Connected apps check', true);
+WITH corrected AS (
+  UPDATE public.income_entries SET amount = 92000, received_on = '2026-12-11' WHERE id = :'ai_entry'
+  RETURNING amount, updated_by_id
+)
+SELECT pg_temp.check('add_income, change_income: a one-off income is added and an income is corrected through mcp',
+  count(*) = 1 AND bool_and(amount = 92000 AND updated_by_id::text = :'member'))
+FROM corrected;
+
+-- The history, read as postgres.
+RESET ROLE;
+SELECT pg_temp.check('the history marks the connected app on the added and skipped bill, and on the added and corrected income',
+  (SELECT count(DISTINCT (entity_type, action)) FROM public.audit_log
+   WHERE via_client_id = 'test-client' AND actor_id = :'member'
+     AND ((entity_type = 'payments' AND entity_id = :'ai_bill' AND (action = 'create' OR changes ? 'due_date'))
+       OR (entity_type = 'income_entries' AND entity_id = :'ai_entry' AND (action = 'create' OR changes ? 'amount')))) = 4);
 
 RESET ROLE;
 ROLLBACK;
