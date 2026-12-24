@@ -523,7 +523,14 @@ export function agendaAnswer(input: AgendaInput) {
           ...details(e),
           // On a multi-day span the start belongs to the first day, the end to the last.
           time: timeText(date === e.date ? e.start_time : null, date === last ? e.end_time : null),
-          ...(last !== e.date ? { first_day: e.date, last_day: last } : {}),
+          ...(last !== e.date
+            ? {
+                first_day: e.date,
+                first_weekday: weekdayOf(e.date),
+                last_day: last,
+                last_weekday: weekdayOf(last),
+              }
+            : {}),
           participants: namesOf(
             (eventPeople.get(e.id) ?? []).map((p) => p.person_id),
             names,
@@ -557,7 +564,11 @@ export function agendaAnswer(input: AgendaInput) {
         person: names.get(m.personId) ?? m.personId,
         person_id: m.personId,
         time: timeText(m.override.override_start_time, m.override.override_end_time),
-        moved_from: { date: m.override.date, time: timeText(m.rule.start_time, m.rule.end_time) },
+        moved_from: {
+          date: m.override.date,
+          weekday: weekdayOf(m.override.date),
+          time: timeText(m.rule.start_time, m.rule.end_time),
+        },
         ...(m.override.note ? { note: m.override.note } : {}),
       }));
 
@@ -643,21 +654,19 @@ function terminChange(
   if (override.action === "cancel") {
     return { change: { cancelled: true, note, link: links.activityWeek(date) } };
   }
+  // The new day is often outside the range the AI app asked for, so its weekday
+  // is nowhere else in the answer.
+  const movedTo = (day: string, time: string | null) => ({
+    change: { moved_to: { date: day, weekday: weekdayOf(day), time }, note },
+  });
   const sameDay = sameDayReschedule(override, date);
-  if (sameDay) {
-    return { change: { moved_to: { date, time: `${sameDay.start}-${sameDay.end}` }, note } };
-  }
-  if (movedAway(override, date)) {
+  if (sameDay) return movedTo(date, `${sameDay.start}-${sameDay.end}`);
+  if (override.override_date && movedAway(override, date)) {
     const both = override.override_start_time && override.override_end_time;
-    return {
-      change: {
-        moved_to: {
-          date: override.override_date,
-          time: both ? timeText(override.override_start_time, override.override_end_time) : null,
-        },
-        note,
-      },
-    };
+    return movedTo(
+      override.override_date,
+      both ? timeText(override.override_start_time, override.override_end_time) : null,
+    );
   }
   // A reschedule with half its times written: the app keeps the rule's times.
   return {};
@@ -716,23 +725,24 @@ export function searchAnswer(input: SearchInput) {
   const links = appLinks(input.appUrl);
   return {
     query: input.query,
-    events: input.events.map((e) => ({
-      event_id: e.id,
-      title: e.name,
-      ...details(e),
-      date: e.date,
-      weekday: weekdayOf(e.date),
-      ...(eventLastDay(e) !== e.date
-        ? { last_day: eventLastDay(e), last_weekday: weekdayOf(eventLastDay(e)) }
-        : {}),
-      participants: namesOf(
-        e.event_participants.map((p) => p.person_id),
-        names,
-      ),
-      ...(e.canceled_at ? { cancelled: true } : {}),
-      // A cancelled event is not on its day in the Kalendar, only in the events list.
-      link: e.canceled_at ? links.events : links.day(e.date),
-    })),
+    events: input.events.map((e) => {
+      const last = eventLastDay(e);
+      return {
+        event_id: e.id,
+        title: e.name,
+        ...details(e),
+        date: e.date,
+        weekday: weekdayOf(e.date),
+        ...(last !== e.date ? { last_day: last, last_weekday: weekdayOf(last) } : {}),
+        participants: namesOf(
+          e.event_participants.map((p) => p.person_id),
+          names,
+        ),
+        ...(e.canceled_at ? { cancelled: true } : {}),
+        // A cancelled event is not on its day in the Kalendar, only in the events list.
+        link: e.canceled_at ? links.events : links.day(e.date),
+      };
+    }),
     activities: input.activities.map((a) => ({ id: a.id, name: a.name, ...details(a) })),
     lists: input.lists
       .filter((l) => l.scope === "family" || l.owner_id === input.callerId)

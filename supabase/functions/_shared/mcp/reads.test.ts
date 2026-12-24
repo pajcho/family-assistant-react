@@ -214,7 +214,10 @@ describe("get_agenda", () => {
         person: "Mia",
         person_id: "mia",
         time: "17:00-18:00",
-        change: { moved_to: { date: "2026-12-22", time: "16:00-17:30" }, note: null },
+        change: {
+          moved_to: { date: "2026-12-22", weekday: "Tuesday", time: "16:00-17:30" },
+          note: null,
+        },
       },
     ]);
     expect(day(answer, "2026-12-22").termins_moved_here).toEqual([
@@ -225,7 +228,7 @@ describe("get_agenda", () => {
         person: "Mia",
         person_id: "mia",
         time: "16:00-17:30",
-        moved_from: { date: "2026-12-21", time: "17:00-18:00" },
+        moved_from: { date: "2026-12-21", weekday: "Monday", time: "17:00-18:00" },
       },
     ]);
     // Wednesday is untouched.
@@ -257,7 +260,9 @@ describe("get_agenda", () => {
     expect((day(answer, "2026-12-22").events as object[])[0]).toMatchObject({
       event_id: "e1",
       first_day: "2026-12-21",
+      first_weekday: "Monday",
       last_day: "2026-12-23",
+      last_weekday: "Wednesday",
     });
   });
 
