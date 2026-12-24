@@ -259,8 +259,9 @@ export interface PaymentHistory {
   due_date: string;
   /**
    * The bill's own `due_date` when this occurrence was paid or canceled, before
-   * any move. Undoing the entry puts the bill back on it. NULL for entries
-   * created before this column existed.
+   * any move. Undoing the entry puts the bill back on it, unless the entry closed
+   * the bill and the bill was given another date since. NULL when the entry is
+   * older than this column, or written by an older version of the app.
    */
   occurrence_date: string | null;
   /** When it was actually paid. NULL for canceled occurrences. */

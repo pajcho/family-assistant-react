@@ -669,8 +669,9 @@ export type UndoEntry = Pick<PaymentHistory, "id">;
 
 /**
  * Undo the last payment or skip of a bill: `undo_bill_entry` deletes the entry
- * (a trigger deletes its expense) and puts the bill back on the date it had
- * before it.
+ * (a trigger deletes a payment's expense) and opens the bill again on the
+ * instalment it settled. A closed bill that was given another date since keeps
+ * that one.
  *
  * Refuses if `entry`, the one the sheet shows, is no longer the bill's newest:
  * it was undone on another phone, or a newer one was recorded.

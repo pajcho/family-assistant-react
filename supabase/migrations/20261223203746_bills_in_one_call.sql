@@ -32,7 +32,7 @@
 ALTER TABLE public.payment_history ADD COLUMN occurrence_date DATE;
 
 COMMENT ON COLUMN public.payment_history.occurrence_date IS
-  'The bill''s own due date when this instalment was paid or skipped, before any move, like payment_overrides.occurrence_date. Undoing the entry puts the bill back on it. NULL when the entry is older than this column, or written by an older version of the app.';
+  'The bill''s own due date when this instalment was paid or skipped, before any move, like payment_overrides.occurrence_date. Undoing the entry puts the bill back on it, unless the entry closed the bill and the bill was given another date since. NULL when the entry is older than this column, or written by an older version of the app.';
 
 -- ---------------------------------------------------------------------------
 -- 2. pay_bill(), for the app as well
@@ -214,9 +214,13 @@ COMMENT ON FUNCTION public.skip_bill(UUID, DATE, DATE, TEXT) IS
 -- ---------------------------------------------------------------------------
 -- 4. undo_bill_entry(): the last payment or skip taken back
 -- ---------------------------------------------------------------------------
--- The entry goes, its trigger takes the expense with it, and the bill is as it
--- was before the entry. Only the bill's newest entry can be undone, or the bill
--- would not know where to go back to.
+-- The entry goes, a payment's expense goes with it, and the bill waits on that
+-- instalment again. Only the bill's newest entry can be undone, or the bill would
+-- not know where to go back to.
+--
+-- Three things do not come back: the row that moved the instalment, once paying or
+-- skipping deleted it; the date of a closed bill that was given another one since;
+-- and the amount of a one-time bill that an AI app paid with another one.
 --
 -- Undoing deletes, which an AI app never does, so connected apps are refused.
 CREATE FUNCTION public.undo_bill_entry(p_history_id UUID)
@@ -298,7 +302,7 @@ REVOKE ALL ON FUNCTION public.undo_bill_entry(UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.undo_bill_entry(UUID) TO authenticated;
 
 COMMENT ON FUNCTION public.undo_bill_entry(UUID) IS
-  'Deletes a bill''s newest payment_history entry, a payment or a skip, and puts the bill back as it was before it. Answers {"status": "undone", "bill": the bill as it is now}, or writes nothing and answers "changed" when that entry is gone or no longer the newest. Refuses connected apps.';
+  'Deletes a bill''s newest payment_history entry, a payment or a skip, and opens the bill again on the instalment it settled. Does not bring back a deleted move of that instalment, the date of a closed bill that was given another one since, or the amount of a one-time bill that an AI app paid with another one. Answers {"status": "undone", "bill": the bill as it is now}, or writes nothing and answers "changed" when that entry is gone or no longer the newest. Refuses connected apps.';
 
 -- ---------------------------------------------------------------------------
 -- 5. Undoing a skip leaves every expense
