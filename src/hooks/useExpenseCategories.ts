@@ -11,15 +11,17 @@ import { useProfile } from "@/hooks/useProfile";
  * TanStack Query. Same shape as the other entity hooks.
  *
  * Surface:
- *   - `useExpenseCategories()`      - list query (sorted) + `byId`
- *   - `useCreateExpenseCategory()`  - insert (appends after the last sort_order)
- *   - `useUpdateExpenseCategory()`  - rename / color / icon / limit / sort
- *   - `useDeleteExpenseCategory()`  - delete (expenses.category_id SET NULL in DB)
+ *   - `useExpenseCategories()`        - list query (sorted) + `byId`
+ *   - `useCreateExpenseCategories()`  - add one or more (after the last sort_order)
+ *   - `useUpdateExpenseCategory()`    - rename / color / icon / limit / sort
+ *   - `useDeleteExpenseCategory()`    - delete (expenses.category_id SET NULL in DB)
  *
  * `familyId` always comes from `useProfile()` so the RLS guard matches.
  */
 
 export type CreateExpenseCategoryInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreateExpenseCategories`. */
+  id: string;
   name: string;
   color: string;
   icon: string;
@@ -65,39 +67,37 @@ export function useExpenseCategories(): UseExpenseCategoriesResult {
   return { categories, byId, isLoading: query.isLoading };
 }
 
-export function useCreateExpenseCategory() {
+/**
+ * Adds categories, all of them or none. When the answer gets lost, saving again sends the
+ * same ids, so the rows that got in are written over instead of doubled.
+ */
+export function useCreateExpenseCategories() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (payload: CreateExpenseCategoryInput): Promise<ExpenseCategory> => {
+    mutationFn: async (categories: CreateExpenseCategoryInput[]): Promise<void> => {
       if (!familyId) throw new Error("Nema porodice");
-      // Append after the current max sort_order so a new bucket lands last.
-      const { data: last } = await supabase
+      const { data: existing, error: readError } = await supabase
         .from("expense_categories")
-        .select("sort_order")
-        .eq("family_id", familyId)
-        .order("sort_order", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      const nextSort = ((last?.sort_order as number | undefined) ?? -1) + 1;
+        .select("id, sort_order")
+        .eq("family_id", familyId);
+      if (readError) throw new Error(readError.message);
+      // New ones go last, and one that an earlier try added stays where it is.
+      const places = new Map<string, number>(existing.map((row) => [row.id, row.sort_order]));
+      const nextPlace = Math.max(-1, ...places.values()) + 1;
 
-      const { data, error } = await supabase
-        .from("expense_categories")
-        .insert({
+      const { error } = await supabase.from("expense_categories").upsert(
+        categories.map((category, i) => ({
           family_id: familyId,
-          name: payload.name,
-          color: payload.color,
-          icon: payload.icon,
-          monthly_limit: payload.monthly_limit ?? null,
-          sort_order: nextSort,
-        })
-        .select()
-        .single();
+          ...category,
+          sort_order: places.get(category.id) ?? nextPlace + i,
+        })),
+      );
       if (error) throw new Error(error.message);
-      return data as ExpenseCategory;
     },
-    onSuccess: () => {
+    // Also after an error, because the categories may have been added.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["expense_categories", familyId] });
     },
     onError: (error: Error) => {

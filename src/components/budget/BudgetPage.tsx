@@ -54,7 +54,7 @@ import {
   useUpdateExpense,
   type ExpenseSearchHit,
 } from "@/hooks/useExpenses";
-import { useCreateExpenseCategory, useExpenseCategories } from "@/hooks/useExpenseCategories";
+import { useCreateExpenseCategories, useExpenseCategories } from "@/hooks/useExpenseCategories";
 import { useIncomes } from "@/hooks/useIncomes";
 import { useMerchantAliases } from "@/hooks/useMerchantAliases";
 import { useIncomeEntries } from "@/hooks/useIncomeEntries";
@@ -418,20 +418,16 @@ export function BudgetPage({
   // One-tap suggested category set - offered while the family has none (in the
   // starter checklist and as a standalone prompt); gone after the first
   // category exists, however it was created.
-  const createCategory = useCreateExpenseCategory();
-  const [seedingCategories, setSeedingCategories] = useState(false);
-  const seedCategories = async () => {
+  const createCategories = useCreateExpenseCategories();
+  const seedingCategories = createCategories.isPending;
+  // Made at the first tap and kept, so that every later tap sends the same ids: the button
+  // stays after an error, and after a save until the list is loaded again.
+  const [suggestedIds, setSuggestedIds] = useState<string[] | null>(null);
+  const seedCategories = () => {
     if (seedingCategories || categories.length > 0) return;
-    setSeedingCategories(true);
-    try {
-      // Sequential on purpose: the insert appends after the current max
-      // sort_order, so parallel inserts would race to the same slot.
-      for (const c of SUGGESTED_CATEGORIES) await createCategory.mutateAsync(c);
-    } catch {
-      /* hook toasts; the button stays for a retry */
-    } finally {
-      setSeedingCategories(false);
-    }
+    const ids = suggestedIds ?? SUGGESTED_CATEGORIES.map(() => crypto.randomUUID());
+    setSuggestedIds(ids);
+    createCategories.mutate(SUGGESTED_CATEGORIES.map((c, i) => ({ id: ids[i], ...c })));
   };
 
   const openEdit = (expense: Expense) => {
@@ -786,9 +782,7 @@ export function BudgetPage({
               description="Hrana, Računi, Prevoz, Deca, Ostalo - kasnije ih menjaš po želji."
               done={categories.length > 0}
               busy={seedingCategories}
-              onClick={() => {
-                void seedCategories();
-              }}
+              onClick={seedCategories}
             />
           </div>
           <p className="mt-4 text-xs font-normal text-muted-foreground">
@@ -807,14 +801,7 @@ export function BudgetPage({
               Predloženi set: Hrana, Računi, Prevoz, Deca, Ostalo.
             </div>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={seedingCategories}
-            onClick={() => {
-              void seedCategories();
-            }}
-          >
+          <Button size="sm" variant="outline" disabled={seedingCategories} onClick={seedCategories}>
             {seedingCategories ? "Ubacujem…" : "Ubaci predloženi set"}
           </Button>
         </MoneyCard>

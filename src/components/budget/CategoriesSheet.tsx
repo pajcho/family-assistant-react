@@ -13,7 +13,7 @@ import {
 } from "@/components/budget/categoryIcons";
 import type { ExpenseCategory } from "@/types/database";
 import {
-  useCreateExpenseCategory,
+  useCreateExpenseCategories,
   useDeleteExpenseCategory,
   useExpenseCategories,
   useUpdateExpenseCategory,
@@ -67,15 +67,18 @@ function editorFrom(c: ExpenseCategory): EditorState {
 type View = "list" | "editor" | "delete";
 export function CategoriesSheet({ open, onOpenChange }: CategoriesSheetProps) {
   const { categories } = useExpenseCategories();
-  const createCategory = useCreateExpenseCategory();
+  const createCategories = useCreateExpenseCategories();
   const updateCategory = useUpdateExpenseCategory();
   const deleteCategory = useDeleteExpenseCategory();
 
   const stack = useSheetStack<View>(open, onOpenChange, "list");
   const { view, push, pop } = stack;
   const [editor, setEditor] = useState<EditorState | null>(null);
+  // Made at the first try to save a new category and kept, so that saving again after an
+  // error sends the same id.
+  const [newId, setNewId] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<ExpenseCategory | null>(null);
-  const saving = createCategory.isPending || updateCategory.isPending;
+  const saving = createCategories.isPending || updateCategory.isPending;
 
   // Gesture/outside dismissals pop the sheet stack without going through the
   // form buttons. Drop the corresponding payload once the list is visible so
@@ -92,6 +95,7 @@ export function CategoriesSheet({ open, onOpenChange }: CategoriesSheetProps) {
 
   const openEditor = (initial: EditorState) => {
     setEditor(initial);
+    setNewId(null);
     push("editor");
   };
 
@@ -129,12 +133,17 @@ export function CategoriesSheet({ open, onOpenChange }: CategoriesSheetProps) {
           },
         });
       } else {
-        await createCategory.mutateAsync({
-          name: editor.name.trim(),
-          color: editor.color,
-          icon: editor.icon,
-          monthly_limit,
-        });
+        const id = newId ?? crypto.randomUUID();
+        setNewId(id);
+        await createCategories.mutateAsync([
+          {
+            id,
+            name: editor.name.trim(),
+            color: editor.color,
+            icon: editor.icon,
+            monthly_limit,
+          },
+        ]);
       }
       setEditor(null);
       pop();
