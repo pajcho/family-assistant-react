@@ -7,14 +7,14 @@
 // carries the `x-mcp-secret` header, without which the "Connected apps"
 // policies give an AI token nothing (20261219220818_ai_token_guards.sql).
 //
-// This file is the I/O shell: the checks below, the first read and write tools,
-// and the server. taskTools.ts, moneyTools.ts and schoolTools.ts next to it
-// hold the rest of the tools, on what db.ts and register.ts share. What can be
-// pure lives in _shared/mcp/ (the texts, the refusals, names, dates, the read
-// answers and the write rules) and in _shared/agenda.ts, _shared/money.ts,
-// _shared/school.ts and _shared/receipt/, all tested by vitest. Writes go
-// through the same client and header as reads; two migrations
-// (20261220134827_connected_app_writes.sql and
+// This file is the I/O shell: the checks below, the first read and write tools
+// with change_event, and the server. taskTools.ts, moneyTools.ts and
+// schoolTools.ts next to it hold the rest of the tools, on what db.ts and
+// register.ts share. What can be pure lives in _shared/mcp/ (the texts, the
+// refusals, names, dates, the read answers and the write rules) and in
+// _shared/agenda.ts, _shared/money.ts, _shared/school.ts and _shared/receipt/,
+// all tested by vitest. Writes go through the same client and header as reads;
+// two migrations (20261220134827_connected_app_writes.sql and
 // 20261223173542_connected_app_more_writes.sql) open exactly the tables and
 // operations they use, and no tool ever deletes.
 //

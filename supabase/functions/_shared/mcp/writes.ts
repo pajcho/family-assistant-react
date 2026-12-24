@@ -1,14 +1,14 @@
 // supabase/functions/_shared/mcp/writes.ts
 //
 // What the tools that add, move and cancel check, write and answer (plan 019,
-// 7.3 and 7.4): events, termins, new tasks and new expenses. taskChanges.ts and
-// moneyChanges.ts hold the rules of the newer write tools (7.5). The shell
-// (functions/mcp/index.ts) loads the rows these functions read and sends the
-// writes they plan; the rules live here. Each write mirrors the app code that
-// makes the same change, column for column: `useCreateEvent` with
-// `replaceEventParticipants`, `useCreateTask` with `taskDraftColumns` and
-// `replaceTaskAssignees`, `useCreateExpense`, the event detail dialog's move,
-// cancel and restore, and `useUpsertActivityOverride`.
+// 7.3 and 7.4): events, termins, new tasks and new expenses. taskChanges.ts,
+// moneyChanges.ts and eventChanges.ts hold the rules of the newer write tools
+// (7.5 and 7.6). The shell (functions/mcp/index.ts) loads the rows these
+// functions read and sends the writes they plan; the rules live here. Each
+// write mirrors the app code that makes the same change, column for column:
+// `useCreateEvent` with `replaceEventParticipants`, `useCreateTask` with
+// `taskDraftColumns` and `replaceTaskAssignees`, `useCreateExpense`, the event
+// detail dialog's move, cancel and restore, and `useUpsertActivityOverride`.
 //
 // Every answer is `{ done, fix_in_app, ...id }`: `done` is one Serbian
 // sentence the AI app relays to the member, and `fix_in_app` the link where

@@ -3,8 +3,9 @@
 // Every text an AI app reads from the `mcp` server: the server's name and
 // instructions, each tool's title, description and argument descriptions, and
 // the refusals a member sees. The instructions and the tool texts were tested
-// with real sentences in a real AI app (plan 019, 11.6), since a single word
-// can change which tool it calls. Change one only with a new test round.
+// with real sentences in a real AI app (plan 019, 11.6 and 11.7), since a
+// single word can change which tool it calls. Change one only with a new test
+// round.
 
 export const SERVER_NAME = "family-assistant";
 
@@ -36,7 +37,7 @@ export const UNAVAILABLE = "Porodični asistent trenutno nije dostupan. Pokušaj
 export const SESSION_ENDED_DESCRIPTION =
   "Your sign-in to the family assistant has ended. Connect again to continue.";
 
-// ──── The read tools (plan 019, 6.6 and 7.5) ────
+// ──── The read tools (plan 019, 6.6, 7.5 and 7.6) ────
 
 export interface ToolText {
   /** Shown on approval cards. Serbian. */
@@ -124,7 +125,7 @@ export const READ_TOOL_TEXTS = {
 
 export type ReadToolName = keyof typeof READ_TOOL_TEXTS;
 
-// ──── The write tools (plan 019, 7.3 and 7.5) ────
+// ──── The write tools (plan 019, 7.3, 7.5 and 7.6) ────
 
 /** The by-name rule every name argument repeats, as tested in ticket 09. */
 const BY_NAME = "by name as get_family shows it (diacritics optional), or by id.";
