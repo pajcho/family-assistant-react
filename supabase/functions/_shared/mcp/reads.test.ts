@@ -363,6 +363,45 @@ describe("get_agenda", () => {
     ]);
   });
 
+  it("shows the reminder the app keeps for a Google event, but none on an all-day one", () => {
+    const google = {
+      id: "g",
+      family_id: FAMILY,
+      local_date: "2026-12-21",
+      start_time: "09:00:00",
+      end_time: null,
+      is_all_day: false,
+      location: null,
+      visibility: "family",
+      owner_user_id: "luka",
+    };
+    const answer = agendaAnswer(
+      agendaInput({
+        external: [
+          { ...google, title: "Zubar", ical_uid: "u1" },
+          { ...google, title: "Odmor", ical_uid: "u2", start_time: null, is_all_day: true },
+          { ...google, title: "Banka", ical_uid: "u3" },
+        ],
+        externalLocal: [
+          { ical_uid: "u1", assigned_person_id: "mia", remind_minutes_before: 30 },
+          { ical_uid: "u2", assigned_person_id: null, remind_minutes_before: 30 },
+        ],
+      }),
+    );
+    const from = { source: "google", read_only: true };
+    expect(day(answer, "2026-12-21").google_events).toEqual([
+      {
+        title: "Zubar",
+        time: "from 09:00",
+        assigned_to: "Mia",
+        remind_minutes_before: 30,
+        ...from,
+      },
+      { title: "Odmor", time: "all day", ...from },
+      { title: "Banka", time: "from 09:00", ...from },
+    ]);
+  });
+
   it("lists due tasks with their list, and hides a personal task of someone else", () => {
     const answer = agendaAnswer(
       agendaInput({

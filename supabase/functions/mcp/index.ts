@@ -693,7 +693,7 @@ async function getAgenda(
       .order("start_time", { nullsFirst: true }),
     db
       .from("external_event_local")
-      .select("ical_uid, assigned_person_id")
+      .select("ical_uid, assigned_person_id, remind_minutes_before")
       .eq("family_id", familyId),
     db
       .from("tasks")

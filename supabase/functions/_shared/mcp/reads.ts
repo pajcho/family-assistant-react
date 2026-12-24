@@ -106,10 +106,11 @@ export interface ExternalRow extends ExternalEventRow {
   location: string | null;
 }
 
-/** `external_event_local`: who a mirrored Google event is assigned to in the app. */
+/** `external_event_local`: what the app adds to a mirrored Google event. */
 export interface ExternalLocalRow {
   ical_uid: string;
   assigned_person_id: string | null;
+  remind_minutes_before: number | null;
 }
 
 export interface TaskRow extends TaskSeries, ReminderColumns {
@@ -426,9 +427,7 @@ export function agendaAnswer(input: AgendaInput) {
 
   const eventPeople = group(input.eventParticipants, (p) => p.event_id);
   const aidx = buildActivityIndex(input);
-  const assignedByUid = new Map(
-    input.externalLocal.map((l) => [l.ical_uid, l.assigned_person_id] as const),
-  );
+  const localByUid = new Map(input.externalLocal.map((l) => [l.ical_uid, l] as const));
   const externalByDay = group(
     input.external.filter((x) => externalVisibleTo(x, input.callerId)),
     (x) => x.local_date,
@@ -543,16 +542,19 @@ export function agendaAnswer(input: AgendaInput) {
 
     const google = (externalByDay.get(date) ?? [])
       .filter((x) => {
-        const assigned = assignedByUid.get(x.ical_uid) ?? null;
+        const assigned = localByUid.get(x.ical_uid)?.assigned_person_id;
         return forPerson(assigned ? [assigned] : []);
       })
       .map((x) => {
-        const assigned = assignedByUid.get(x.ical_uid) ?? null;
+        const local = localByUid.get(x.ical_uid);
+        const assigned = local?.assigned_person_id;
         return {
           title: x.title,
           time: x.is_all_day ? "all day" : timeText(x.start_time, x.end_time),
           ...(x.location ? { location: x.location } : {}),
           ...(assigned ? { assigned_to: names.get(assigned) ?? assigned } : {}),
+          // As in the app: an all-day one takes no reminder, whatever is saved.
+          ...(x.is_all_day ? {} : details({ remind_minutes_before: local?.remind_minutes_before })),
           source: "google",
           read_only: true,
         };
