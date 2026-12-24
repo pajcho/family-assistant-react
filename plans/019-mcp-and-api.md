@@ -2510,7 +2510,11 @@ round, of 4 runs each:
 
 Two more had the right date with the wrong day of the week. The school break ends on
 18 January, a Monday, and all 4 runs called it a Sunday; 2 of 4 called the Sunday of
-the outing a Wednesday. `get_school` and `search` give these dates without the day.
+the outing a Wednesday. `get_school` and `search` gave these dates without the day.
+Both give it now: `from_weekday` and `to_weekday` of a break, `weekday` of an event and
+`last_weekday` of one over several days. The 67 sentences that used either tool, run
+again four times each on Haiku, named a wrong day in 0 of 268 runs, where the last
+round had 6.
 
 What the round changed:
 
