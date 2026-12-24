@@ -44,7 +44,11 @@
 -- 20261223203746_bills_in_one_call.sql:
 --   - `payment_history.occurrence_date` exists;
 --   - `skip_bill` and `undo_bill_entry` have the same rights as `pay_bill`, and
---     refuse connected apps.
+--     `undo_bill_entry` refuses connected apps.
+-- 20261224184545_connected_app_bills_and_incomes.sql adds bills and incomes to
+-- `write_set`, lets connected apps skip a bill, and:
+--   - `payment_overrides` has the same three columns and three triggers as
+--     `activity_overrides`.
 
 WITH rls_tables AS (
   SELECT c.oid, c.relname
@@ -77,16 +81,19 @@ deny_list (name) AS (
   ])
 ),
 -- The table and command pairs where `mcp`'s header lets a connected app
--- write ('a' insert, 'w' update; never 'd'), plan 019 7.1 and 7.5. `lists` has
--- its update only because a change to a task bumps its list.
+-- write ('a' insert, 'w' update; never 'd'), plan 019 7.1, 7.5 and 7.7. `lists`
+-- has its update only because a change to a task bumps its list.
 write_set (relname, cmd) AS (
   VALUES ('events', 'a'), ('event_participants', 'a'), ('tasks', 'a'),
          ('task_assignees', 'a'), ('expenses', 'a'), ('activity_overrides', 'a'),
          ('lists', 'a'), ('task_occurrences', 'a'), ('payment_history', 'a'),
-         ('receipts', 'a'), ('receipt_items', 'a'),
+         ('receipts', 'a'), ('receipt_items', 'a'), ('payments', 'a'),
+         ('payment_participants', 'a'), ('payment_overrides', 'a'),
+         ('income_entries', 'a'),
          ('events', 'w'), ('activity_overrides', 'w'), ('lists', 'w'),
          ('tasks', 'w'), ('task_occurrences', 'w'), ('expenses', 'w'),
-         ('payments', 'w'), ('receipts', 'w'), ('receipt_items', 'w')
+         ('payments', 'w'), ('receipts', 'w'), ('receipt_items', 'w'),
+         ('payment_overrides', 'w'), ('income_entries', 'w')
 ),
 -- One row per policy every RLS table must have. A read or a delete has only
 -- USING, an insert only WITH CHECK, an update both.
@@ -222,7 +229,10 @@ FROM (VALUES ('audit_log', 'via_client_id'),
              ('activity_overrides', 'created_by_id'),
              ('activity_overrides', 'updated_by_id'),
              ('activity_overrides', 'via_client_id'),
-             ('payment_history', 'occurrence_date')) AS x (tab, col)
+             ('payment_history', 'occurrence_date'),
+             ('payment_overrides', 'created_by_id'),
+             ('payment_overrides', 'updated_by_id'),
+             ('payment_overrides', 'via_client_id')) AS x (tab, col)
 WHERE NOT EXISTS (
   SELECT 1 FROM pg_attribute a
   WHERE a.attrelid = to_regclass('public.' || x.tab)
@@ -245,13 +255,14 @@ WHERE NOT EXISTS (
 
 UNION ALL
 -- tgtype: ROW 1 + BEFORE 2, plus INSERT 4 and/or UPDATE 16.
-SELECT 'activity_overrides is missing its trigger ' || x.tgname
-FROM (VALUES ('set_audit_actor', 'public.set_audit_actor()', 7),
-             ('update_audit_actor', 'public.update_audit_actor()', 19),
-             ('set_via_client_id', 'public.set_via_client_id()', 23)) AS x (tgname, fn, tgtype)
+SELECT o.tab || ' is missing its trigger ' || x.tgname
+FROM (VALUES ('activity_overrides'), ('payment_overrides')) AS o (tab)
+CROSS JOIN (VALUES ('set_audit_actor', 'public.set_audit_actor()', 7),
+                   ('update_audit_actor', 'public.update_audit_actor()', 19),
+                   ('set_via_client_id', 'public.set_via_client_id()', 23)) AS x (tgname, fn, tgtype)
 WHERE NOT EXISTS (
   SELECT 1 FROM pg_trigger t
-  WHERE t.tgrelid = to_regclass('public.activity_overrides')
+  WHERE t.tgrelid = to_regclass('public.' || o.tab)
     AND t.tgname = x.tgname
     AND t.tgfoid = to_regprocedure(x.fn)
     AND t.tgtype = x.tgtype
@@ -275,8 +286,7 @@ WHERE NOT EXISTS (
 UNION ALL
 SELECT 'function ' || p.oid::regprocedure::text || ' does not refuse connected apps'
 FROM pg_proc p
-WHERE p.oid IN (to_regprocedure('public.skip_bill(uuid,date,date,text)'),
-                to_regprocedure('public.undo_bill_entry(uuid)'))
+WHERE p.oid = to_regprocedure('public.undo_bill_entry(uuid)')
   AND p.prosrc NOT LIKE '%is_oauth_client%'
 
 ORDER BY 1;
