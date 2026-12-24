@@ -16,6 +16,8 @@ type Row = Record<string, unknown>;
 
 const db = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
+  /** What the reads of a table find. The forms only need an answer, so most find nothing. */
+  reads: {} as Record<string, Row[] | Promise<Row[]>>,
   writes: 0,
   /** The write that goes wrong. */
   cut: null as { write: number; outcome: string } | null,
@@ -25,13 +27,13 @@ vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (table: string) => {
       const rows = () => db.tables[table] ?? [];
-      // The forms only need an answer to their reads, so all of them find nothing.
       const read: unknown = new Proxy(
         {},
         {
           get: (_target, key) =>
             key === "then"
-              ? (resolve: (answer: unknown) => void) => resolve({ data: [], error: null })
+              ? async (resolve: (answer: unknown) => void) =>
+                  resolve({ data: (await db.reads[table]) ?? [], error: null })
               : () => read,
         },
       );
@@ -53,11 +55,18 @@ vi.mock("@/lib/supabase", () => ({
             ...rows(),
             ...[added].flat().map((row, i) => ({ id: `row-${rows().length + i}`, ...row })),
           ]),
-        upsert: (row: Row) =>
-          write(() => [
-            ...rows().filter((old) => old.id !== row.id),
-            { ...rows().find((old) => old.id === row.id), ...row },
-          ]),
+        upsert: (sent: Row | Row[]) =>
+          write(() =>
+            [sent]
+              .flat()
+              .reduce<Row[]>(
+                (all, row) => [
+                  ...all.filter((old) => old.id !== row.id),
+                  { ...all.find((old) => old.id === row.id), ...row },
+                ],
+                rows(),
+              ),
+          ),
         delete: () => ({
           eq: (column: string, value: unknown) =>
             write(() => rows().filter((row) => row[column] !== value)),
@@ -71,7 +80,8 @@ const members = vi.hoisted(() => [
   { id: "ana", first_name: "Ana" },
   { id: "vid", first_name: "Vid" },
 ]);
-vi.mock("@/hooks/useFamilyMembers", () => ({
+vi.mock("@/hooks/useFamilyMembers", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   useFamilyMembers: () => ({ members, byId: new Map(members.map((m) => [m.id, m])) }),
 }));
 vi.mock("@/hooks/useProfile", () => ({
@@ -84,10 +94,13 @@ vi.mock("@/components/budget/receipt/ReceiptScanDialog", () => ({ default: () =>
 
 import { ActivityAddDialog } from "@/components/activities/ActivityAddDialog";
 import { BirthdayQuickAddFlow } from "@/components/birthdays/BirthdayQuickAddFlow";
+import { BudgetPage } from "@/components/budget/BudgetPage";
+import { CategoriesSheet } from "@/components/budget/CategoriesSheet";
 import { ExpenseQuickAddFlow } from "@/components/budget/ExpenseQuickAddFlow";
 import { IncomesSheet } from "@/components/budget/IncomesSheet";
 import { ReceiptExpenseDialog } from "@/components/budget/ReceiptExpenseDialog";
 import { EventQuickAddFlow } from "@/components/events/EventQuickAddFlow";
+import { AddMemberDialog } from "@/components/family/AddMemberDialog";
 import { SchoolOptionsSheet } from "@/components/school/SchoolOptionsSheet";
 import { ListQuickAddFlow } from "@/components/tasks/ListQuickAddFlow";
 import { TaskQuickAddFlow } from "@/components/tasks/TaskQuickAddFlow";
@@ -114,7 +127,12 @@ const Incomes = (props: FormProps) => <IncomesSheet {...props} month="2026-01" /
 const receipt = { id: "r", amount: 900, spent_on: "2026-01-31", source: "receipt" } as Expense;
 const Receipt = (props: FormProps) => <ReceiptExpenseDialog {...props} expense={receipt} />;
 
-/** `writes` is how many one save takes, `path` is what to tap to get to the form. */
+const NewMember = (props: FormProps) => <AddMemberDialog {...props} onCreated={() => {}} />;
+
+/**
+ * `writes` is how many one save takes, `path` is what to tap to get to the form, and
+ * `list` is what the app calls the list of a table when that is not the table's name.
+ */
 const FORMS = [
   {
     label: "event",
@@ -162,6 +180,20 @@ const FORMS = [
     writes: 1,
     path: ["Dodaj jednokratni prihod"],
   },
+  {
+    label: "expense category",
+    Form: CategoriesSheet,
+    table: "expense_categories",
+    writes: 1,
+    path: ["Dodaj kategoriju"],
+  },
+  {
+    label: "family member",
+    Form: NewMember,
+    table: "profiles",
+    list: "family-members",
+    writes: 1,
+  },
 ];
 
 // A closed sheet stays on screen until its animation ends. jsdom has no animations,
@@ -173,9 +205,10 @@ vi.spyOn(window, "getComputedStyle").mockImplementation((element) =>
   }),
 );
 
-// `hidden`, because an open sheet hides everything under it.
+// `hidden`, because an open sheet hides everything under it. The first one, because the
+// closing form of a category turns back into the list it was opened from.
 const tap = (name: string | RegExp) =>
-  fireEvent.click(screen.getByRole("button", { name, hidden: true }));
+  fireEvent.click(screen.getAllByRole("button", { name, hidden: true })[0]);
 
 /** Shows a form under a button that opens and closes it. */
 function renderForm(Form: ComponentType<FormProps>, path: (string | RegExp)[]) {
@@ -223,9 +256,11 @@ function renderForm(Form: ComponentType<FormProps>, path: (string | RegExp)[]) {
     }
   };
   const save = async () => {
-    // The last one, because a receipt has its own under the one of its tip.
+    // The last one, because a receipt has its own under the one of its tip. A closing
+    // category has none.
     const name = /^(Dodaj|Dodaj zadatak|Sačuvaj)$/;
-    fireEvent.click(screen.getAllByRole("button", { name, hidden: true }).at(-1)!);
+    const button = screen.queryAllByRole("button", { name, hidden: true }).at(-1);
+    if (button) fireEvent.click(button);
     await waitFor(() => expect(client.isMutating()).toBe(0));
   };
   return { fill, save, reload };
@@ -233,15 +268,16 @@ function renderForm(Form: ComponentType<FormProps>, path: (string | RegExp)[]) {
 
 beforeEach(() => {
   db.tables = {};
+  db.reads = {};
   db.writes = 0;
   db.cut = null;
 });
 
-describe.each(FORMS)("a new $label", ({ Form, table, people, writes, path = [] }) => {
+describe.each(FORMS)("a new $label", ({ Form, table, list = table, people, writes, path = [] }) => {
   // Not every form has people.
   const who = (...ids: string[]) => (people ? ids : undefined);
   const saved = () => ({
-    texts: (db.tables[table] ?? []).map((row) => String(row.name ?? row.amount)),
+    texts: (db.tables[table] ?? []).map((row) => String(row.name ?? row.first_name ?? row.amount)),
     people: people && (db.tables[people] ?? []).map((row) => row.person_id),
   });
 
@@ -256,7 +292,7 @@ describe.each(FORMS)("a new $label", ({ Form, table, people, writes, path = [] }
     fill("1", who("ana", "vid"));
     await save();
     // The people too. Only an activity reloads them later, once they are saved.
-    const reloaded = people && table !== "activities" ? [table, people] : [table];
+    const reloaded = people && table !== "activities" ? [list, people] : [list];
     for (const key of reloaded) expect(reload).toHaveBeenCalledWith({ queryKey: [key, "fam-1"] });
 
     db.cut = null;
@@ -272,7 +308,7 @@ describe.each(FORMS)("a new $label", ({ Form, table, people, writes, path = [] }
     const opener = path.at(-1) ?? "Otvori formu";
     fill("1", who("ana"));
     await save();
-    await screen.findByRole("button", { name: opener, hidden: true });
+    await screen.findAllByRole("button", { name: opener, hidden: true });
     await save();
     expect(db.writes).toBe(writes);
 
@@ -281,4 +317,79 @@ describe.each(FORMS)("a new $label", ({ Form, table, people, writes, path = [] }
     await save();
     expect(saved()).toEqual({ texts: ["1", "2"], people: who("ana", "vid") });
   });
+});
+
+it("keeps the place of a new category when the user saves again", async () => {
+  const { fill, save } = renderForm(CategoriesSheet, ["Dodaj kategoriju"]);
+  db.reads.expense_categories = [{ id: "older", sort_order: 4 }];
+  db.cut = { write: 1, outcome: "loses its answer" };
+  fill("1");
+  await save();
+
+  // Another member adds one before the second try.
+  const later = { id: "later", sort_order: 6 };
+  db.reads.expense_categories.push(...db.tables.expense_categories, later);
+  db.cut = null;
+  fill("2");
+  await save();
+  expect(db.tables.expense_categories).toMatchObject([{ name: "2", sort_order: 5 }]);
+});
+
+function renderBudget() {
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <BudgetPage
+        view="overview"
+        month="2026-01"
+        onMonthChange={() => {}}
+        searchTerm=""
+        onScanReceipt={() => {}}
+        onAttachReceipt={() => {}}
+        addSlot={null}
+      />
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+it("adds the suggested categories once when the answer gets lost and the user taps again", async () => {
+  const client = renderBudget();
+  const addSuggested = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /^Ubaci predložene kategorije/ }));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+  };
+
+  db.cut = { write: 1, outcome: "loses its answer" };
+  await addSuggested();
+  db.cut = null;
+  await addSuggested();
+  expect(db.tables.expense_categories?.map((row) => row.name)).toEqual([
+    "Hrana",
+    "Računi",
+    "Prevoz",
+    "Deca",
+    "Ostalo",
+  ]);
+});
+
+// Until then the list looks empty also in a family that has categories.
+it.each([
+  {
+    place: "prompt",
+    name: "Ubaci predloženi set",
+    expenses: [{ id: "e", amount: 900, spent_on: "2026-01-31" }],
+  },
+  { place: "first steps", name: /^Ubaci predložene kategorije/, expenses: [] },
+])("offers the suggested categories in the $place once the list is loaded", async (offer) => {
+  let load = (_categories: Row[]) => {};
+  db.reads.expenses = offer.expenses;
+  db.reads.expense_categories = new Promise((resolve) => (load = resolve));
+  renderBudget();
+  await waitFor(() => expect(screen.queryByText("Učitavanje…")).toBeNull());
+  const button = () => screen.queryByRole<HTMLButtonElement>("button", { name: offer.name });
+  expect(button()?.disabled ?? true).toBe(true);
+
+  load([]);
+  await waitFor(() => expect(button()).toBeEnabled());
 });
