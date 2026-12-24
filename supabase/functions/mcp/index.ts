@@ -152,7 +152,7 @@ import { registerMoneyTools } from "./moneyTools.ts";
 import { registerSchoolTools } from "./schoolTools.ts";
 import { registerTaskTools } from "./taskTools.ts";
 
-const SERVER_VERSION = "1.1.0";
+const SERVER_VERSION = "1.2.0";
 
 /** The header the "Connected apps" policies look for; its value never leaves this function. */
 const MCP_REQUEST_SECRET = Deno.env.get("MCP_REQUEST_SECRET") ?? "";

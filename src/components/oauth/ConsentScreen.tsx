@@ -42,7 +42,7 @@ const KID_REFUSAL = "Dečiji nalog ne može da poveže AI aplikacije.";
 const SWITCH_OFF =
   "Povezane aplikacije su isključene za tvoju porodicu. Uključuje ih administrator porodice: Podešavanja > Povezane aplikacije.";
 const MAY_DO =
-  "Moći će da čita podatke porodice, da dodaje događaje, zadatke, liste, stavke za kupovinu, troškove i fiskalne račune, da pomera ili otkazuje događaje i termine, da završava i menja zadatke, da ispravlja troškove i da označava plaćanja kao plaćena. Nikad ne može ništa da obriše.";
+  "Moći će da čita podatke porodice, da dodaje događaje, zadatke, liste, stavke za kupovinu, troškove i fiskalne račune, da menja, pomera ili otkazuje događaje, da pomera ili otkazuje termine, da završava i menja zadatke, da ispravlja troškove i da označava plaćanja kao plaćena. Nikad ne može ništa da obriše.";
 const WARNING = "Dozvoli samo vezu koju upravo pokrećeš iz svog Claude-a ili ChatGPT-a.";
 
 function unknownApp(host: string): string {
