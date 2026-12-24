@@ -35,6 +35,7 @@ import { MemberRefusal, ToolError } from "./results.ts";
 import {
   assertEvery,
   assertReminderAhead,
+  NO_REMINDER,
   noReminderLeft,
   PAYMENT_REPEAT_EVERY,
   paymentReminder,
@@ -617,10 +618,11 @@ export function moveBillResult(input: {
   bill: BillRow;
   move: PlannedBillMove;
   reason: string | undefined;
-  today: string;
+  now: Today;
   appUrl: string;
 }) {
-  const { bill, move, today } = input;
+  const { bill, move, now } = input;
+  const today = now.date;
   const others =
     move.override && nextDueDateAfterPaying(bill) ? " Ostale rate ostaju po rasporedu." : "";
   // The app has a place for it only on an instalment.
@@ -629,9 +631,20 @@ export function moveBillResult(input: {
     : cleanText(input.reason)
       ? " Razlog se ne čuva uz jednokratno plaćanje."
       : "";
-  const past = move.to < today ? " Pažnja: rok je u prošlosti." : "";
+  // The reminder goes with the new date, and one whose morning is gone never comes.
+  const reminder = reminderMoment(
+    { ...NO_REMINDER, remind_days_before: bill.remind_days_before },
+    { date: move.to, time: null },
+    now,
+  );
+  const warning =
+    move.to < today
+      ? " Pažnja: rok je u prošlosti."
+      : reminder?.past
+        ? " Podsetnik za novi rok neće stići, jer je njegovo vreme već prošlo."
+        : "";
   return {
-    done: `${sentence(`Pomeren rok za „${bill.name}": bio je ${srDate(move.from, today)}, sada je ${srDate(move.to, today)}`)}${others}${why}${past}`,
+    done: `${sentence(`Pomeren rok za „${bill.name}": bio je ${srDate(move.from, today)}, sada je ${srDate(move.to, today)}`)}${others}${why}${warning}`,
     fix_in_app: appLinks(input.appUrl).payments,
     payment_id: bill.id,
   };

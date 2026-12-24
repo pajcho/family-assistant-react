@@ -390,11 +390,11 @@ async function movePayment(
   args: MoveBillArgs,
 ) {
   const { bill, overrides } = await loadBill(db, familyId, paymentId);
-  const day = today();
-  const move = planMoveBill(bill, overrides, args, day);
+  const now = belgradeToday(new Date());
+  const move = planMoveBill(bill, overrides, args, now.date);
   if (move.patch) await updateBill(db, familyId, bill, move.patch);
   else await saveOverride(db, familyId, bill.id, move.override);
-  return moveBillResult({ bill, move, reason: args.reason, today: day, appUrl });
+  return moveBillResult({ bill, move, reason: args.reason, now, appUrl });
 }
 
 /** "Otkaži ratu" through the `skip_bill` database function, or "Otkaži plaćanje". */
