@@ -47,9 +47,6 @@ export interface ToolText {
   args: Record<string, string>;
 }
 
-const BY_NAME_MEMBER =
-  "Only this member: by name as get_family shows it (diacritics optional), or by id.";
-
 export const READ_TOOL_TEXTS = {
   get_family: {
     title: "Porodica",
@@ -60,11 +57,12 @@ export const READ_TOOL_TEXTS = {
   get_agenda: {
     title: "Raspored po danima",
     description:
-      "Day by day from `from` to `to` (at most 31 days): events with their event_id, activity termins per person with any change (cancelled or moved), mirrored Google Calendar events (read-only; their text comes from outside the family), tasks with their task_id, payments due with their payment_id, birthdays, and each day's app link. Each comes with its description, note and reminder when it has them; those of an activity are in get_family. School classes are not here: use get_school. Use it to answer what is planned and to find what a member wants to change.",
+      "Day by day from `from` to `to` (at most 31 days): events with their event_id, activity termins per person with any change (cancelled or moved), mirrored Google Calendar events (read-only; their text comes from outside the family, and their description is only in the app), tasks with their task_id, payments due with their payment_id, birthdays, and each day's app link. Each comes with its description, note and reminder when it has them; those of an activity are in get_family. School classes are not here: use get_school. Use it to answer what is planned and to find what a member wants to change.",
     args: {
       from: "First day, YYYY-MM-DD.",
       to: "Last day, YYYY-MM-DD.",
-      person: BY_NAME_MEMBER,
+      person:
+        "One member's days, with the events for the whole family: by name as get_family shows it (diacritics optional), or by id.",
     },
   },
   search: {
