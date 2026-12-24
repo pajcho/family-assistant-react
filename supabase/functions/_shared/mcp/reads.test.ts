@@ -623,6 +623,7 @@ describe("search", () => {
       payments: [
         {
           ...payment({ id: "p1", name: "Voda" }),
+          paid_date: null,
           // Moved, so it is due on the day mark_payment_paid asks for.
           payment_overrides: [
             {
@@ -635,6 +636,7 @@ describe("search", () => {
         },
         {
           ...payment({ id: "p2", name: "Voda, stari stan" }),
+          paid_date: null,
           payment_overrides: [
             {
               payment_id: "p2",
@@ -643,6 +645,17 @@ describe("search", () => {
               override_date: null,
             },
           ],
+        },
+        {
+          ...payment({ id: "p3", name: "Voda za letovanje", is_paid: true }),
+          paid_date: "2026-12-20T10:00:00Z",
+          payment_overrides: [],
+        },
+        {
+          // Its last instalment was skipped.
+          ...payment({ id: "p4", name: "Voda na rate", is_paid: true }),
+          paid_date: null,
+          payment_overrides: [],
         },
       ],
       birthdays: [],
@@ -662,6 +675,8 @@ describe("search", () => {
         due_date: "2026-12-22",
         cancelled: true,
       },
+      expect.objectContaining({ payment_id: "p3", paid: true }),
+      expect.objectContaining({ payment_id: "p4", ended: true }),
     ]);
   });
 });
@@ -1075,7 +1090,9 @@ describe("descriptions, notes and reminders", () => {
       activities: [{ id: "a1", name: "Zubar", ...texts, remind_minutes_before: 15 }],
       lists: [{ ...list, description: "Za selidbu" }],
       tasks: [{ ...task({ description: "Plava kanta", remind_days_before: 1 }), list_name: null }],
-      payments: [{ ...payment({ description: "Račun 12-34" }), payment_overrides: [] }],
+      payments: [
+        { ...payment({ description: "Račun 12-34" }), paid_date: null, payment_overrides: [] },
+      ],
       birthdays: [{ name: "Mira", birth_date: "1980-12-21", description: "Kuma" }],
       external: [
         {

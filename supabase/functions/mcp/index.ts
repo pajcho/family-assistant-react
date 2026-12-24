@@ -807,7 +807,7 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
         db
           .from("payments")
           .select(
-            "id, name, description, amount, due_date, is_paid, remind_days_before, payment_overrides(payment_id, occurrence_date, action, override_date)",
+            "id, name, description, amount, due_date, is_paid, paid_date, remind_days_before, payment_overrides(payment_id, occurrence_date, action, override_date)",
           )
           .eq("family_id", familyId)
           .ilike("name", pattern)

@@ -281,6 +281,8 @@ export interface StoredBill extends PaymentSeries, MoneyColumns {
   is_recurring: boolean | null;
   is_variable_amount: boolean;
   is_paid: boolean;
+  /** Null on a paid bill too, when its last instalment was skipped: see `whyClosed`. */
+  paid_date: string | null;
   is_paused: boolean;
 }
 
@@ -322,6 +324,16 @@ export function assertBillId(value: string): string {
   return assertId(value, noSuchBill);
 }
 
+/**
+ * Why nothing waits on a bill with `is_paid`. Skipping the last instalment sets
+ * it too, with no `paid_date`, and that one must not be told as paid.
+ */
+export function whyClosed(bill: StoredBill): string {
+  return bill.paid_date
+    ? `Plaćanje „${bill.name}" je već plaćeno`
+    : `Plaćanje „${bill.name}" je završeno, jer je poslednja rata preskočena`;
+}
+
 /** Said when the bill was paid or changed between the read and the write. */
 export function billMovedOn(bill: StoredBill): MemberRefusal {
   return new MemberRefusal(
@@ -348,7 +360,7 @@ export function waitingDueDate(input: {
   today: string;
 }): string {
   const { bill, byKey, verb, today } = input;
-  if (bill.is_paid) throw new MemberRefusal(`Plaćanje „${bill.name}" je već plaćeno.`);
+  if (bill.is_paid) throw new MemberRefusal(`${whyClosed(bill)}.`);
   const dueDate = effectivePaymentDueDate(bill.id, bill.due_date, byKey);
   const asked = assertDate(input.asked, "due_date");
   const nextUnpaid = `Sledeći neplaćen rok je ${srDate(dueDate, today)}`;

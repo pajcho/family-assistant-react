@@ -27,7 +27,14 @@ import {
   type PaymentSeries,
 } from "../money.ts";
 import { assertDate, belgradeToday, type Today } from "./dates.ts";
-import { billMoney, billMovedOn, isOneTime, rateDay, waitingDueDate } from "./moneyChanges.ts";
+import {
+  billMoney,
+  billMovedOn,
+  isOneTime,
+  rateDay,
+  waitingDueDate,
+  whyClosed,
+} from "./moneyChanges.ts";
 import type { NewMoney, StoredBill } from "./moneyChanges.ts";
 import { membersToAdd, type Named, nameList, resolveByName, sameName } from "./names.ts";
 import { appLinks, money } from "./reads.ts";
@@ -385,8 +392,11 @@ export interface PlannedBillChange {
 function assertChangesWhilePaid(bill: BillRow, args: ChangeBillArgs, asked: NewMoney | null) {
   if (!bill.is_paid) return;
   if (asked || args.remind_days_before !== undefined || args.paused !== undefined) {
+    const undo = bill.paid_date
+      ? "Pogrešan iznos se ispravlja u aplikaciji: uplata se poništi, pa se plati ponovo."
+      : "Preskočena rata se vraća u aplikaciji.";
     throw new MemberRefusal(
-      `Plaćanje „${bill.name}" je već plaćeno, pa se iznos, podsetnik i pauza više ne menjaju. Pogrešan iznos se ispravlja u aplikaciji: uplata se poništi, pa se plati ponovo.`,
+      `${whyClosed(bill)}, pa se iznos, podsetnik i pauza više ne menjaju. ${undo}`,
     );
   }
 }

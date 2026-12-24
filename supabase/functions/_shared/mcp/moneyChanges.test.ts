@@ -220,6 +220,7 @@ const BILL: StoredBill = {
   remaining_occurrences: null,
   is_variable_amount: false,
   is_paid: false,
+  paid_date: null,
   is_paused: false,
   category_id: HOME.id,
 };
@@ -311,7 +312,13 @@ describe("mark_payment_paid", () => {
     expect(() => pay(BILL, { due_date: "2027-01-16" })).toThrow(
       '"Internet" is now due on 2026-12-15, not on 2027-01-16.',
     );
-    expect(() => pay({ ...BILL, is_paid: true })).toThrow('Plaćanje „Internet" je već plaćeno.');
+    const closed = { ...BILL, is_paid: true };
+    expect(() => pay({ ...closed, paid_date: "2026-12-15T10:00:00Z" })).toThrow(
+      'Plaćanje „Internet" je već plaćeno.',
+    );
+    expect(() => pay(closed)).toThrow(
+      'Plaćanje „Internet" je završeno, jer je poslednja rata preskočena.',
+    );
   });
 
   it("pays a moved instalment by the date it was moved to, and locks on the row's own", () => {

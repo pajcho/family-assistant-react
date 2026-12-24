@@ -701,7 +701,7 @@ export interface SearchInput {
     | keyof ReminderColumns
   > & { list_name: string | null })[];
   payments: (Pick<PaymentRow, "id" | "name" | "amount" | "due_date" | "is_paid"> &
-    DetailColumns & { payment_overrides: PaymentOverrideRow[] })[];
+    DetailColumns & { paid_date: string | null; payment_overrides: PaymentOverrideRow[] })[];
   birthdays: (Pick<BirthdayRow, "name" | "birth_date"> & DetailColumns)[];
   external: Pick<ExternalRow, "title" | "local_date" | "visibility" | "owner_user_id">[];
 }
@@ -743,14 +743,16 @@ export function searchAnswer(input: SearchInput) {
     payments: input.payments.map((p) => {
       const overrides = paymentOverridesByKey(p.payment_overrides);
       const cancelled = overrides.get(paymentOverrideKey(p.id, p.due_date))?.action === "cancel";
+      // A bill whose last instalment was skipped is closed with no payment.
+      const closed = p.paid_date ? { paid: true } : { ended: true };
       return {
         payment_id: p.id,
         name: p.name,
         ...details(p),
         amount_rsd: p.amount,
         due_date: effectivePaymentDueDate(p.id, p.due_date, overrides),
-        // list_payments leaves both of these out.
-        ...(p.is_paid ? { paid: true } : cancelled ? { cancelled: true } : {}),
+        // list_payments leaves all of these out.
+        ...(p.is_paid ? closed : cancelled ? { cancelled: true } : {}),
       };
     }),
     birthdays: input.birthdays.map((b) => ({
