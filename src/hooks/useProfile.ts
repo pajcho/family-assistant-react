@@ -29,9 +29,12 @@ async function fetchProfileWithFamily(userId: string): Promise<ProfileWithFamily
     .from("profiles")
     .select("*")
     .eq("id", userId)
-    .single();
+    .maybeSingle();
 
-  if (profileError || !profile) return null;
+  // Only a missing row means "no profile". A failed read must fail the query:
+  // cached as null, it would switch off every hook that waits for `familyId`.
+  if (profileError) throw new Error(profileError.message);
+  if (!profile) return null;
   const typedProfile = profile as Profile;
 
   if (!typedProfile.family_id) {

@@ -35,6 +35,11 @@ export function isKidShellPath(pathname: string): boolean {
   return inShell && !pathname.startsWith("/kid/preview");
 }
 
+/** The device-link route. Singled out because its token is single use. */
+export function isKidLinkPath(pathname: string): boolean {
+  return pathname.startsWith("/kid/link");
+}
+
 // ---------------------------------------------------------------------------
 // Themes - the only thing a kid can change about the app
 // ---------------------------------------------------------------------------
