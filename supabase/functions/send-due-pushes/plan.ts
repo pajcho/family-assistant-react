@@ -275,8 +275,8 @@ interface Index {
   subsByUser: Map<string, PushSubRow[]>;
   /** Keyed on every day an event covers, not just its start - see buildIndex. */
   eventsByFamilyDate: Map<string, EventRow[]>;
-  /** Unpaid bills with the date they are really due on - see duePayments. */
-  payments: PaymentRow[];
+  /** Unpaid bills with the date they are really due on - see duePayments(). */
+  duePayments: PaymentRow[];
   paymentsByFamilyDate: Map<string, PaymentRow[]>;
   birthdaysByFamily: Map<string, BirthdayRow[]>;
   externalByFamilyDate: Map<string, ExternalEventRow[]>;
@@ -358,9 +358,9 @@ function buildIndex(input: DispatchInput): Index {
     }
   }
 
-  const payments = duePayments(input);
+  const unpaid = duePayments(input);
   const paymentsByFamilyDate = new Map<string, PaymentRow[]>();
-  for (const p of payments) pushInto(paymentsByFamilyDate, `${p.family_id}|${p.due_date}`, p);
+  for (const p of unpaid) pushInto(paymentsByFamilyDate, `${p.family_id}|${p.due_date}`, p);
 
   const birthdaysByFamily = new Map<string, BirthdayRow[]>();
   for (const b of input.birthdays) pushInto(birthdaysByFamily, b.family_id, b);
@@ -405,7 +405,7 @@ function buildIndex(input: DispatchInput): Index {
     profilesByFamily,
     subsByUser,
     eventsByFamilyDate,
-    payments,
+    duePayments: unpaid,
     paymentsByFamilyDate,
     birthdaysByFamily,
     externalByFamilyDate,
@@ -613,7 +613,7 @@ function planEventReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
 
 function planPaymentReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const out: PlannedClaim[] = [];
-  for (const pay of idx.payments) {
+  for (const pay of idx.duePayments) {
     if (pay.remind_days_before == null) continue;
 
     const members = idx.profilesByFamily.get(pay.family_id) ?? [];
