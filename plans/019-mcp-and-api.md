@@ -1582,9 +1582,9 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
 **What changed in the older tools.**
 
 - `list_payments` says a bill's category and whom it is for, and `moved_from`,
-  the usual date of an instalment that was moved. `search` marks a one-time bill
-  that was cancelled, and with `ended` a repeating one whose last instalment was
-  skipped, which nobody paid.
+  the usual date of an instalment that was moved, with `move_reason`. `search`
+  marks a one-time bill that was cancelled, with `cancel_reason`, and with `ended`
+  a repeating one whose last instalment was skipped, which nobody paid.
 - `move_event`, `cancel_event`, `move_termin` and `cancel_termin` got the new text
   of `reason` too, because Haiku made up reasons (11.8).
 - `mark_payment_paid`: when the member paid several bills, the AI app lists them
@@ -1612,8 +1612,8 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
 - A value that a bill or an income has already is not a change, so it is never the
   reason to refuse the rest of the call: AI apps send it along.
 - `list_payment_history` finds an instalment that was moved by both its dates, the
-  usual one (`moved_from`) and the one it was paid on. A rent for November that was
-  moved to 2 December and paid then is in both months.
+  usual one (`moved_from`) and the one it was moved to. A rent for November that was
+  moved to 2 December is in both months.
 - `move_payment` and `skip_payment` name the due date that `list_payments` shows,
   so a call repeated after a timeout changes nothing. A later instalment has to
   wait for its turn, as in the app, and the member hears which one comes first,
@@ -1638,10 +1638,11 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
   line, as a title is (7.6).
 - Four things differ from the app's forms on purpose. `add_income` counts in the
   month of its date, where the form can put it in another. `change_payment` leaves
-  the amount and the reminder of a paid bill alone, since what was paid is in its
-  history and in the expense. `move_payment` moves an instalment that was moved
-  already, where the app first takes the old move back. EUR and USD always work,
-  as in `add_expense`, where the form offers the currencies the family has on.
+  the amount of a paid bill alone, since what was paid is in its history and in
+  the expense, and gives it no new reminder. `move_payment` moves an instalment
+  that was moved already, where the app first takes the old move back. EUR and USD
+  always work, as in `add_expense`, where the form offers the currencies the
+  family has on.
 
 **A new bill pushes to the family,** as one added in the app does, to the members
 who have "Novo plaćanje" on. The owner decided so on 2026-12-24. The rest of these
@@ -1965,9 +1966,10 @@ Before: the review is done, CI is green, and the gap in 9.6 is over (about
 Before: release 4 is live (9.8), and this branch is rebased onto the `main` that
 has it. The branch was cut before `608acd6` of PR #183, so a `send-due-pushes`
 deployed without the rebase would undo what that commit changed: a termin or a
-Google event moved to another time of the day would not remind again. The review is
-done and its findings are fixed, CI is green, 11.1 passes on a scratch stack with
-the final migration, and the gap in 9.6 is over.
+Google event moved to another time of the day would not remind again. PR #188, the
+day of the week next to more dates, is merged into this branch first, so that `mcp`
+is deployed once. The review is done and its findings are fixed, CI is green, 11.1
+passes on a scratch stack with the final migration, and the gap in 9.6 is over.
 
 1. `supabase migration list --linked` shows `20261224184545` as the only pending
    one. `supabase db push --linked`. If a newer migration went live before it, the
@@ -1978,8 +1980,10 @@ the final migration, and the gap in 9.6 is over.
 3. Deploy `mcp` and `send-due-pushes` from the PR's head with `--use-api`. A POST
    to `mcp` with no token answers 401. `send-due-pushes` runs every minute, so
    its next run shows in the logs. Neither logs an error.
-4. Merge, and confirm the live bundle the house way, by a string of the new
-   consent text ("menja, pomera ili otkazuje događaje i plaćanja").
+4. Merge soon after that: until then an overview can count a bill that was moved
+   to an earlier day, where the live app still shows it on its usual one. Confirm
+   the live bundle the house way, by a string of the new consent text ("menja,
+   pomera ili otkazuje događaje i plaćanja").
 5. ChatGPT members reload the tools (README). Claude reads them by itself.
 6. The owner tells the family what a connected AI app can do now, and that a bill
    it adds notifies them.
