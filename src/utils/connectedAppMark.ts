@@ -22,7 +22,7 @@ export const VIA_CONNECTED_APP = "preko povezane aplikacije";
  *   "Pomereno: Marija · pre 1 dan"
  *   "Otkazano · pre 3 dana"
  */
-export function occurrenceChangeCaption({
+export function overrideChangeCaption({
   action,
   author,
   viaConnectedApp,

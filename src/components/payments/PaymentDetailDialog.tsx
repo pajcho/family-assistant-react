@@ -22,7 +22,7 @@ import { DateField } from "@/components/common/DateField";
 import { SheetStackHeader, SheetStackViews, useSheetStack } from "@/components/common/SheetStack";
 import { AuditTimeline } from "@/components/common/AuditTimeline";
 import { DetailAuditLine } from "@/components/common/DetailAuditLine";
-import { OccurrenceChangeCaption } from "@/components/common/OccurrenceChangeCaption";
+import { OverrideChangeCaption } from "@/components/common/OverrideChangeCaption";
 import {
   DetailActionList,
   DetailActionRow,
@@ -592,9 +592,7 @@ export function PaymentDetailDialog({
                       <div className="mt-2">
                         <DetailBadgeRow badges={statusBadges} />
                       </div>
-                      {override ? (
-                        <OccurrenceChangeCaption row={override} className="mt-2" />
-                      ) : null}
+                      {override ? <OverrideChangeCaption row={override} className="mt-2" /> : null}
                     </div>
 
                     {personIds.length > 0 ||

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { occurrenceChangeCaption } from "@/utils/connectedAppMark";
+import { overrideChangeCaption } from "@/utils/connectedAppMark";
 
-describe("occurrenceChangeCaption", () => {
+describe("overrideChangeCaption", () => {
   it("names the member and the connected app for a cancel made through one", () => {
     expect(
-      occurrenceChangeCaption({
+      overrideChangeCaption({
         action: "cancel",
         author: "Nikola",
         viaConnectedApp: true,
@@ -16,7 +16,7 @@ describe("occurrenceChangeCaption", () => {
 
   it("names only the member for a move made in the app", () => {
     expect(
-      occurrenceChangeCaption({
+      overrideChangeCaption({
         action: "reschedule",
         author: "Marija",
         viaConnectedApp: false,
@@ -27,7 +27,7 @@ describe("occurrenceChangeCaption", () => {
 
   it("drops the name when the author is unknown", () => {
     expect(
-      occurrenceChangeCaption({
+      overrideChangeCaption({
         action: "cancel",
         author: null,
         viaConnectedApp: false,
