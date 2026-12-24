@@ -260,7 +260,9 @@ describe("change_income", () => {
 
   it("changes only the amount and the day of a regular one", () => {
     const regular = { ...CONFIRMED, person_id: NIKOLA.id };
-    expect(change({ new_amount: 178000 }, regular).patch).toEqual({ amount: 178000 });
+    // The name and the member it has already are not a change.
+    const same = { new_name: "Plata", new_person: "Nikola" };
+    expect(change({ new_amount: 178000, ...same }, regular).patch).toEqual({ amount: 178000 });
     for (const args of [
       { new_name: "x" },
       { new_person: "Jelena" },

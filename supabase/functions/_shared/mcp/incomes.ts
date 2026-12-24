@@ -314,11 +314,6 @@ export function planChangeIncome(
   if (offPerson && new_person !== undefined) {
     throw removeClash();
   }
-  if (entry.income_id && (new_name !== undefined || new_person !== undefined || offPerson)) {
-    throw new MemberRefusal(
-      `„${entry.name}" je redovni prihod, pa se ovde ispravljaju samo iznos i datum. Naziv i član se menjaju u aplikaciji: prvo u redovnim prihodima, pa se ovaj upis obriše i ponovo potvrdi.`,
-    );
-  }
   const name = new_name === undefined ? entry.name : oneLine(new_name);
   if (!name) throw new ToolError("new_name is empty.");
   const after: Required<IncomePatch> = {
@@ -337,6 +332,11 @@ export function planChangeIncome(
   const patch: IncomePatch = Object.fromEntries(
     Object.entries(after).filter(([column, value]) => entry[column as keyof IncomePatch] !== value),
   );
+  if (entry.income_id && ("name" in patch || "person_id" in patch)) {
+    throw new MemberRefusal(
+      `„${entry.name}" je redovni prihod, pa se ovde ispravljaju samo iznos i datum. Naziv i član se menjaju u aplikaciji: prvo u redovnim prihodima, pa se ovaj upis obriše i ponovo potvrdi.`,
+    );
+  }
   if (Object.keys(patch).length === 0) {
     throw new MemberRefusal(`Prihod „${entry.name}" je već takav.`);
   }

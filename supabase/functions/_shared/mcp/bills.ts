@@ -389,16 +389,13 @@ export interface PlannedBillChange {
  * A paid bill keeps its amount, because what was paid is in its history and in
  * the expense. Its reminder and its pause stay as they are too: nothing waits.
  */
-function assertChangesWhilePaid(bill: BillRow, args: ChangeBillArgs, asked: NewMoney | null) {
-  if (!bill.is_paid) return;
-  if (asked || args.remind_days_before !== undefined || args.paused !== undefined) {
-    const undo = bill.paid_date
-      ? "Pogrešan iznos se ispravlja u aplikaciji: uplata se poništi, pa se plati ponovo."
-      : "Preskočena rata se vraća u aplikaciji.";
-    throw new MemberRefusal(
-      `${whyClosed(bill)}, pa se iznos, podsetnik i pauza više ne menjaju. ${undo}`,
-    );
-  }
+function fixedWhilePaid(bill: BillRow): MemberRefusal {
+  const undo = bill.paid_date
+    ? "Pogrešan iznos se ispravlja u aplikaciji: uplata se poništi, pa se plati ponovo."
+    : "Preskočena rata se vraća u aplikaciji.";
+  return new MemberRefusal(
+    `${whyClosed(bill)}, pa se iznos, podsetnik i pauza više ne menjaju. ${undo}`,
+  );
 }
 
 /**
@@ -412,7 +409,7 @@ function pauseColumns(bill: BillRow, paused: boolean | undefined, today: string)
       `Pauzira se samo plaćanje koje se ponavlja, a „${bill.name}" je jednokratno. Može da se pomeri ili da se otkaže.`,
     );
   }
-  if (!paused && bill.is_paused && bill.due_date < today) {
+  if (!paused && bill.due_date < today) {
     return { is_paused: false, due_date: dueDateInMonthOf(today, bill.due_date) };
   }
   return { is_paused: paused };
@@ -432,14 +429,20 @@ export function planChangeBill(
   const { bill, now } = ctx;
   const byKey = paymentOverridesByKey(ctx.overrides);
   const cancelled = byKey.get(paymentOverrideKey(bill.id, bill.due_date))?.action === "cancel";
-  assertChangesWhilePaid(bill, args, asked);
   const remove = new Set(args.remove ?? []);
-  const days = args.remind_days_before;
   const clash =
     (remove.has("description") && args.new_description !== undefined) ||
     (remove.has("category") && args.new_category !== undefined) ||
-    (remove.has("reminder") && days !== undefined);
+    (remove.has("reminder") && args.remind_days_before !== undefined);
   if (clash) throw removeClash();
+  // AI apps send values that are there already too. Those are no change, so they
+  // are no reason to refuse the rest of the call either.
+  const days =
+    args.remind_days_before === bill.remind_days_before ? undefined : args.remind_days_before;
+  const paused = args.paused === bill.is_paused ? undefined : args.paused;
+  if (bill.is_paid && (asked || days !== undefined || paused !== undefined)) {
+    throw fixedWhilePaid(bill);
+  }
   const name = args.new_name === undefined ? bill.name : oneLine(args.new_name);
   if (!name) throw new ToolError("new_name is empty.");
   if (days !== undefined && cancelled) {
@@ -464,7 +467,7 @@ export function planChangeBill(
       : days === undefined
         ? bill.remind_days_before
         : paymentReminder(days).remind_days_before,
-    ...pauseColumns(bill, args.paused, now.date),
+    ...pauseColumns(bill, paused, now.date),
   };
   const before: BillPatch = { ...bill, description };
   const differs = ([column, value]: [string, unknown]) =>
