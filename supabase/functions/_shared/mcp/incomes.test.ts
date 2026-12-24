@@ -160,7 +160,7 @@ describe("confirm_income", () => {
   it("refuses a second one for the same month, and a paused one", () => {
     const saved = [{ month: "2026-12", amount: 178000, received_on: "2026-12-10" }];
     expect(() => confirm({}, saved)).toThrow(
-      'Prihod „Plata" je već upisan za decembar 2026: 178000 RSD, četvrtak 10. decembra. Ako nešto nije tačno, ispravi ga, a ako je ovo još jedan prihod, upiši ga kao jednokratan. Ništa nije promenjeno.',
+      'Prihod „Plata" je već upisan za decembar 2026: 178000 RSD, četvrtak 10. decembra. Ako nešto nije tačno, ispravi ga. Ako je ovo prihod za neki drugi mesec, reci za koji, a ako je još jedan, upiši ga kao jednokratan. Ništa nije promenjeno.',
     );
     expect(confirm({ received_on: "2026-11-30" }, saved).income.month).toBe("2026-11");
     expect(alreadyConfirmed("Plata", "2026-12", null, TODAY).message).toContain(
@@ -173,9 +173,14 @@ describe("confirm_income", () => {
 });
 
 describe("add_income", () => {
-  function add(args: Partial<AddIncomeArgs> = {}, day = TODAY, entries: IncomeEntry[] = []) {
+  function add(
+    args: Partial<AddIncomeArgs> = {},
+    day = TODAY,
+    entries: IncomeEntry[] = [],
+    incomes = [SALARY],
+  ) {
     const income = prepareAddIncome({ name: "Bonus", amount: 20000, ...args }, day, {
-      incomes: [SALARY],
+      incomes,
       entries,
       members: MEMBERS,
       today: TODAY,
@@ -204,10 +209,16 @@ describe("add_income", () => {
   });
 
   it("sends a regular income that still waits to confirm_income", () => {
-    expect(() => add({ name: "plata" })).toThrow("use confirm_income with income_id i1.");
+    const one = "use confirm_income with income_id i1 of Nikola. If it is another";
+    expect(() => add({ name: "plata" })).toThrow(one);
     // Only of the member it is said for.
-    expect(() => add({ name: "plata", person: "Nikola" })).toThrow('"Plata" of Nikola is a');
     expect(add({ name: "plata", person: "Jelena" }).income.person_id).toBe(JELENA.id);
+    // Both have one, and the call does not say whose it is.
+    const both = [SALARY, { ...SALARY, id: "i2", person_id: JELENA.id }];
+    expect(() => add({ name: "plata" }, TODAY, [], both)).toThrow(
+      "with income_id i1 of Nikola or income_id i2 of Jelena; ask the member whose it is",
+    );
+    expect(() => add({ name: "plata", person: "Nikola" }, TODAY, [], both)).toThrow(one);
     // Confirmed already, so this is another one.
     expect(add({ name: "plata", amount: 5000 }, TODAY, [CONFIRMED]).income.is_one_time).toBe(true);
   });
@@ -248,13 +259,14 @@ describe("change_income", () => {
   });
 
   it("changes only the amount and the day of a regular one", () => {
-    expect(change({ new_amount: 178000 }, CONFIRMED).patch).toEqual({ amount: 178000 });
+    const regular = { ...CONFIRMED, person_id: NIKOLA.id };
+    expect(change({ new_amount: 178000 }, regular).patch).toEqual({ amount: 178000 });
     for (const args of [
       { new_name: "x" },
-      { new_person: "Nikola" },
+      { new_person: "Jelena" },
       { remove: ["person" as const] },
     ]) {
-      expect(() => change(args, CONFIRMED)).toThrow(
+      expect(() => change(args, regular)).toThrow(
         '„Plata" je redovni prihod, pa se ovde ispravljaju samo iznos i datum. Naziv i član se menjaju u aplikaciji: prvo u redovnim prihodima, pa se ovaj upis obriše i ponovo potvrdi.',
       );
     }
