@@ -19,7 +19,7 @@ import {
   reminderMoment,
 } from "./schedule.ts";
 import { eventWhen, quoted, sentence, wasNow } from "./serbian.ts";
-import { changedText, cleanText, type StoredEvent } from "./writes.ts";
+import { changedText, cleanText, oneLine, type StoredEvent } from "./writes.ts";
 
 export const EVENT_REMOVABLE = ["description", "note", "reminder"] as const;
 
@@ -89,8 +89,8 @@ export function planChangeEvent(
     name,
     description: remove.has("description")
       ? null
-      : changedText("description", args.new_description, before.description),
-    notes: remove.has("note") ? null : changedText("note", args.new_note, before.notes),
+      : changedText("description", args.new_description, before.description, oneLine),
+    notes: remove.has("note") ? null : changedText("note", args.new_note, before.notes, oneLine),
     remind_minutes_before: remove.has("reminder")
       ? null
       : minutes === undefined

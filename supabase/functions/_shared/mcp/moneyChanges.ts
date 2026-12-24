@@ -29,10 +29,11 @@ import {
   assertAmount,
   assertId,
   assertSpentOn,
-  cleanText,
+  changedText,
   type ExpenseCurrency,
   type MoneyColumns,
   moneyColumns,
+  oneLine,
   srMoney,
 } from "./writes.ts";
 
@@ -122,11 +123,10 @@ export function prepareChangeExpense(
   }
 
   const remove = new Set(args.remove ?? []);
-  const newNote = args.new_note === undefined ? null : cleanText(args.new_note);
-  if (args.new_note !== undefined && !newNote) {
-    throw new ToolError('new_note is empty. To take the note off, pass remove: ["note"].');
-  }
-  if ((remove.has("person") && args.new_person) || (remove.has("note") && newNote)) {
+  if (
+    (remove.has("person") && args.new_person) ||
+    (remove.has("note") && args.new_note !== undefined)
+  ) {
     throw new ToolError("remove names something this call also sets. Pass one of the two.");
   }
   // An extra (a tip next to a receipt) takes the rest from what it belongs to.
@@ -172,7 +172,7 @@ export function prepareChangeExpense(
       : args.new_person
         ? resolveByName(ctx.members, args.new_person, "member").id
         : expense.person_id,
-    note: remove.has("note") ? null : (newNote ?? expense.note),
+    note: remove.has("note") ? null : changedText("note", args.new_note, expense.note, oneLine),
   };
 }
 

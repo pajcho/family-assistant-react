@@ -631,6 +631,15 @@ describe("add_tasks", () => {
 
 const RESTAURANTS = { id: "c1", name: "Restorani i dostava" };
 
+it("saves the note of an event or an expense on one line, as its field in the app does", () => {
+  const note = "Poneti:\n- knjižicu\n- vodu\n";
+  const line = "Poneti: - knjižicu - vodu";
+  expect(prepareEvent({ title: "Zubar", date: TODAY, note }, []).event.notes).toBe(line);
+  const ctx = { categories: [RESTAURANTS], members: MEMBERS, today: TODAY };
+  const expense = { amount: 100, spent_on: TODAY, category: RESTAURANTS.id, note };
+  expect(prepareAddExpense(expense, ctx).note).toBe(line);
+});
+
 describe("add_expense", () => {
   it("writes an RSD expense and answers as in the plan", () => {
     const planned = prepareAddExpense(

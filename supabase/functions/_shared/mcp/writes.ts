@@ -87,6 +87,14 @@ export function cleanText(value: string | null | undefined): string | null {
 }
 
 /**
+ * A text of an event or an expense. The app keeps those in a field of one line,
+ * which drops a line break and joins the words around it.
+ */
+export function oneLine(value: string | null | undefined): string | null {
+  return cleanText(value?.replace(/\s+/g, " "));
+}
+
+/**
  * A text that a change may replace: what the call gives, else what is there
  * now. Taking it off is a word of its own (`remove`), so an empty one is an
  * error, not a way to lose it.
@@ -95,9 +103,10 @@ export function changedText(
   field: string,
   given: string | undefined,
   now: string | null,
+  clean = cleanText,
 ): string | null {
   if (given === undefined) return now;
-  const text = cleanText(given);
+  const text = clean(given);
   if (!text)
     throw new ToolError(`new_${field} is empty. To take it off, pass remove: ["${field}"].`);
   return text;
@@ -230,7 +239,7 @@ export function prepareAddEvent(
       end_date: endDate,
       start_time: start,
       end_time: end,
-      notes: cleanText(args.note),
+      notes: oneLine(args.note),
       remind_minutes_before: minutes,
     },
     participants,
@@ -553,7 +562,7 @@ export function prepareAddExpense(
     spentOn: args.spent_on ? assertSpentOn(args.spent_on, "spent_on", ctx.today) : ctx.today,
     category: resolveByName(ctx.categories, args.category, "category"),
     person: args.person ? resolveByName(ctx.members, args.person, "member") : null,
-    note: cleanText(args.note),
+    note: oneLine(args.note),
   };
 }
 
