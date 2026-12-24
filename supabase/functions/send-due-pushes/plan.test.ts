@@ -686,7 +686,7 @@ describe("event reminders", () => {
       {
         userId: PARENT,
         kind: "event_reminder",
-        refId: "ev-1",
+        refId: "ev-1:2026-07-29:18:00-30m",
         title: "Trening",
         body: "Počinje za 30 min (u 18:00).",
         status: null,
@@ -694,12 +694,32 @@ describe("event reminders", () => {
       {
         userId: OTHER_PARENT,
         kind: "event_reminder",
-        refId: "ev-1",
+        refId: "ev-1:2026-07-29:18:00-30m",
         title: "Trening",
         body: "Počinje za 30 min (u 18:00).",
         status: null,
       },
     ]);
+  });
+
+  it("gives a moved event or a changed reminder a slot of its own, so it reminds again", () => {
+    const remind = (now: string, over: Partial<Parameters<typeof event>[0]>) =>
+      planDispatch(
+        input({
+          now: at(now),
+          profiles: [profile(PARENT)],
+          subs: [sub(PARENT)],
+          events: [{ ...reminderEvent, ...over }],
+        }),
+      ).map((c) => c.refId);
+    const keys = [
+      ...remind("2026-07-29T15:30:00Z", {}),
+      ...remind("2026-07-29T15:45:00Z", { remind_minutes_before: 15 }),
+      ...remind("2026-07-29T16:30:00Z", { start_time: "19:00:00" }),
+      ...remind("2026-07-30T15:30:00Z", { date: "2026-07-30" }),
+    ];
+    expect(keys).toHaveLength(4);
+    expect(new Set(keys).size).toBe(4);
   });
 
   it("never claims a slot for a member without a push subscription", () => {

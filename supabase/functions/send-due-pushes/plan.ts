@@ -518,6 +518,10 @@ function planDigest(
 // ---------------------------------------------------------------------------
 // 2. Event reminders
 // ---------------------------------------------------------------------------
+//
+// Idempotency key `<event_id>:<YYYY-MM-DD>:<HH:MM>-<minutes>m`: the day, the
+// start and the offset are in it, so an event that is moved, or gets another
+// reminder, after its first push went out reminds again.
 
 function planEventReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const utcToday = utcDateOf(input.now);
@@ -543,16 +547,17 @@ function planEventReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
         continue;
       }
       const startHHMM = ev.start_time.slice(0, 5);
+      const refId = `${ev.id}:${ev.date}:${startHHMM}-${ev.remind_minutes_before}m`;
       out.push({
         userId: member.id,
         kind: "event_reminder",
-        refId: ev.id,
+        refId,
         result: { user_id: member.id, kind: "event_reminder", event_id: ev.id },
         push: {
           title: ev.name,
           body: `Počinje za ${ev.remind_minutes_before} min (u ${startHHMM}).`,
           url: "/events",
-          tag: `event-reminder-${ev.id}`,
+          tag: `event-reminder-${refId}`,
         },
         emptyStatus: null,
         subs,
@@ -632,10 +637,9 @@ function formatAmount(amount: number): string {
 // (`resolveActivityOccurrences` in _shared/agenda.ts; Deno can't import
 // frontend utils) and then match against each recipient's local clock.
 //
-// Idempotency key extends the event_reminder pattern with the date and
-// person - `<schedule_id>:<YYYY-MM-DD>:<person_id>` - so the same rule firing
-// in different weeks logs independently and each participant claims their own
-// slot.
+// Idempotency key `<schedule_id>:<YYYY-MM-DD>:<person_id>`, so the same rule
+// firing in different weeks logs independently and each participant claims
+// their own slot.
 
 function planActivityReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const aidx = idx.activities;
