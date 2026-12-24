@@ -567,6 +567,7 @@ describe("search", () => {
         event_id: "e1",
         title: "Roditeljski sastanak",
         date: "2026-12-23",
+        weekday: "Wednesday",
         participants: ["Luka"],
         link: "https://app.example/family/calendar?day=2026-12-23",
       },
@@ -574,9 +575,43 @@ describe("search", () => {
         event_id: "e2",
         title: "Sastanak kod direktora",
         date: "2026-12-28",
+        weekday: "Monday",
         participants: [],
         cancelled: true,
         link: "https://app.example/family/events",
+      },
+    ]);
+  });
+
+  it("gives the day of the week of an event's first and last day", () => {
+    const answer = searchAnswer({
+      appUrl: APP,
+      callerId: "nikola",
+      query: "skijanje",
+      members,
+      events: [
+        {
+          id: "e1",
+          name: "Skijanje",
+          date: "2027-02-05",
+          end_date: "2027-02-09",
+          canceled_at: null,
+          event_participants: [],
+        },
+      ],
+      activities: [],
+      lists: [],
+      tasks: [],
+      payments: [],
+      birthdays: [],
+      external: [],
+    });
+    expect(answer.events).toMatchObject([
+      {
+        date: "2027-02-05",
+        weekday: "Friday",
+        last_day: "2027-02-09",
+        last_weekday: "Tuesday",
       },
     ]);
   });
@@ -1119,7 +1154,13 @@ describe("descriptions, notes and reminders", () => {
       birthdays: [{ description: "Kuma" }],
     });
     expect(answer.google_events).toEqual([
-      { title: "Zubar", date: "2026-12-21", source: "google", read_only: true },
+      {
+        title: "Zubar",
+        date: "2026-12-21",
+        weekday: "Monday",
+        source: "google",
+        read_only: true,
+      },
     ]);
   });
 });

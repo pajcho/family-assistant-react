@@ -721,7 +721,10 @@ export function searchAnswer(input: SearchInput) {
       title: e.name,
       ...details(e),
       date: e.date,
-      ...(eventLastDay(e) !== e.date ? { last_day: eventLastDay(e) } : {}),
+      weekday: weekdayOf(e.date),
+      ...(eventLastDay(e) !== e.date
+        ? { last_day: eventLastDay(e), last_weekday: weekdayOf(eventLastDay(e)) }
+        : {}),
       participants: namesOf(
         e.event_participants.map((p) => p.person_id),
         names,
@@ -771,7 +774,13 @@ export function searchAnswer(input: SearchInput) {
     })),
     google_events: input.external
       .filter((x) => externalVisibleTo(x, input.callerId))
-      .map((x) => ({ title: x.title, date: x.local_date, source: "google", read_only: true })),
+      .map((x) => ({
+        title: x.title,
+        date: x.local_date,
+        weekday: weekdayOf(x.local_date),
+        source: "google",
+        read_only: true,
+      })),
   };
 }
 
