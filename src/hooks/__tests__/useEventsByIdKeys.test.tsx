@@ -18,12 +18,12 @@ import type { ReactNode } from "react";
  */
 
 type EventRow = { id: string; name: string; date: string };
-type SingleResult = { data: EventRow | null; error: null };
+type SingleResult = { data: EventRow | null; error: { message: string } | null };
 type ListResult = { data: EventRow[]; error: null };
 
 const mocks = vi.hoisted(() => {
   const row: EventRow = { id: "evt-1", name: "Sonja frizer", date: "2026-05-14" };
-  const single = vi.fn<() => Promise<SingleResult>>(() =>
+  const maybeSingle = vi.fn<() => Promise<SingleResult>>(() =>
     Promise.resolve({ data: row, error: null }),
   );
   const inFilter = vi.fn<() => Promise<ListResult>>(() =>
@@ -31,9 +31,10 @@ const mocks = vi.hoisted(() => {
   );
   return {
     row,
+    maybeSingle,
     from: vi.fn<
-      () => { select: () => { eq: () => { single: typeof single }; in: typeof inFilter } }
-    >(() => ({ select: () => ({ eq: () => ({ single }), in: inFilter }) })),
+      () => { select: () => { eq: () => { maybeSingle: typeof maybeSingle }; in: typeof inFilter } }
+    >(() => ({ select: () => ({ eq: () => ({ maybeSingle }), in: inFilter }) })),
   };
 });
 
@@ -48,6 +49,7 @@ vi.mock("@/hooks/useProfile", () => ({
 }));
 
 import { useEventById, useEventsByIds } from "@/hooks/useEvents";
+import { usePaymentById } from "@/hooks/usePayments";
 
 let client: QueryClient;
 
@@ -86,5 +88,22 @@ describe("event by-id query keys", () => {
 
     const matching = client.getQueryCache().findAll({ queryKey: ["events", "fam-1"] });
     expect(matching).toHaveLength(2);
+  });
+
+  // The sheets and forms that use these hooks take `null` for a deleted row.
+  it.each([
+    ["event", useEventById],
+    ["bill", usePaymentById],
+  ])("keeps a loaded %s when a reload fails, and drops a deleted one", async (_, useById) => {
+    const { result } = renderHook(() => useById(EVENT.id), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(EVENT));
+
+    mocks.maybeSingle.mockResolvedValueOnce({ data: null, error: { message: "Failed to fetch" } });
+    void client.invalidateQueries();
+    await waitFor(() => expect(result.current).toMatchObject({ isError: true, data: EVENT }));
+
+    mocks.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+    void client.invalidateQueries();
+    await waitFor(() => expect(result.current.data).toBeNull());
   });
 });
