@@ -20,8 +20,9 @@ import { useEventById, useUpdateEvent } from "@/hooks/useEvents";
 import { useFamilyMembers } from "@/hooks/useFamilyMembers";
 import { useProfile } from "@/hooks/useProfile";
 import { useSchoolShiftAnchors } from "@/hooks/useSchoolShifts";
-import { hasPaymentHistory, usePaymentById, useUpdatePayment } from "@/hooks/usePayments";
+import { hasPaymentHistory, useUpdatePayment } from "@/hooks/usePayments";
 import { usePaymentParticipants } from "@/hooks/usePaymentParticipants";
+import type { Payment } from "@/types/database";
 
 /**
  * In-place edit dialog for an entity referenced from somewhere else - a
@@ -32,21 +33,25 @@ import { usePaymentParticipants } from "@/hooks/usePaymentParticipants";
  * Renders nothing until `target` is set, so the data hooks below only fire
  * once actually opened (the inner component mounts lazily).
  */
-export type EditableEntityRef = {
-  kind: "activity" | "event" | "birthday" | "payment";
-  id: string;
-};
+export type EditableEntityRef =
+  | { kind: "activity" | "event" | "birthday"; id: string }
+  // The bill as its sheet shows it, so that the form is about the same instalment.
+  | { kind: "payment"; payment: Payment };
 
 export type LinkedEntityEditorProps = {
   target: EditableEntityRef | null;
   onClose: () => void;
+  /** The bill as the form saved it, for the sheet that opened the form. */
+  onPaymentSaved?: (payment: Payment) => void;
 };
 
-export function LinkedEntityEditor({ target, onClose }: LinkedEntityEditorProps) {
+export function LinkedEntityEditor({ target, onClose, onPaymentSaved }: LinkedEntityEditorProps) {
   if (!target) return null;
   if (target.kind === "activity") return <ActivityLinkEditor id={target.id} onClose={onClose} />;
   if (target.kind === "event") return <EventLinkEditor id={target.id} onClose={onClose} />;
-  if (target.kind === "payment") return <PaymentEditor id={target.id} onClose={onClose} />;
+  if (target.kind === "payment") {
+    return <PaymentEditor payment={target.payment} onClose={onClose} onSaved={onPaymentSaved} />;
+  }
   return <BirthdayLinkEditor id={target.id} onClose={onClose} />;
 }
 
@@ -166,14 +171,19 @@ function EventLinkEditor({ id, onClose }: EditorProps) {
   );
 }
 
-/** Mirrors the /payments page edit wiring (by-id fetch + hasHistory check). */
-function PaymentEditor({ id, onClose }: EditorProps) {
+type PaymentEditorProps = {
+  payment: Payment;
+  onClose: () => void;
+  onSaved: LinkedEntityEditorProps["onPaymentSaved"];
+};
+
+/** Mirrors the /payments page edit wiring (hasHistory check). */
+function PaymentEditor({ payment, onClose, onSaved }: PaymentEditorProps) {
+  const { id } = payment;
   const [formError, setFormError] = useState<string | null>(null);
   const [hasHistory, setHasHistory] = useState(false);
   const { byPayment } = usePaymentParticipants();
   const updatePayment = useUpdatePayment();
-
-  const payment = usePaymentById(id).data ?? null;
 
   // Recurrence radios lock once real history exists (same as /payments).
   useEffect(() => {
@@ -189,18 +199,18 @@ function PaymentEditor({ id, onClose }: EditorProps) {
   }, [id]);
 
   const handleSubmit = async (payload: PaymentFormPayload) => {
-    if (!payment) return;
     setFormError(null);
     try {
-      await updatePayment.mutateAsync({ payment, payload });
+      const saved = await updatePayment.mutateAsync({ payment, payload });
+      // With the date from the form. A bill that was paid on another phone meanwhile
+      // already has the next one, and nobody here has seen that.
+      onSaved?.({ ...saved, due_date: payload.due_date });
       onClose();
     } catch (err) {
       const fallback = "Greška pri izmeni plaćanja";
       setFormError(err instanceof Error && err.message ? err.message : fallback);
     }
   };
-
-  if (!payment) return null;
 
   return (
     <PaymentFormDialog

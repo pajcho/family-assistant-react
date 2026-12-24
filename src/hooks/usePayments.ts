@@ -250,14 +250,13 @@ export function usePaymentsList(filters: PaymentListFilters = {}) {
 /**
  * One payment, fetched by id.
  *
- * For surfaces that hold a payment REFERENCE rather than a list row - a global
- * search hit, a "Povezano sa" chip - where no warm `usePaymentsList` cache is
- * guaranteed to contain it (`hidePaid` alone forks that cache in two). Also for
- * `LinkedMoneyViewer`, whose list row may be older than the bill.
+ * For a global search hit, which holds a payment REFERENCE rather than a list
+ * row: no warm `usePaymentsList` cache is guaranteed to contain it (`hidePaid`
+ * alone forks that cache in two).
  *
  * Keyed under the `["payments", familyId]` prefix on purpose: `invalidateAll`
- * and the realtime broadcast both invalidate that prefix, so an edit made from
- * the detail sheet is reflected the moment it lands.
+ * and the realtime broadcast both invalidate that prefix, so a changed bill is
+ * loaded again the next time it is opened.
  */
 export function usePaymentById(id: string | null | undefined) {
   const { familyId } = useProfile();
