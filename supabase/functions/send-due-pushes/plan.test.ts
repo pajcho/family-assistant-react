@@ -884,6 +884,34 @@ describe("payment reminders", () => {
     expect(bodyFor(1, "2026-07-30")).toBe("Dospeva sutra: 12.500 RSD.");
   });
 
+  it("opens a page that has the bill, also when the payments page lists it in another month", () => {
+    const urlOf = (bill: Partial<PaymentRow>, paymentChanges: PaymentChangeRow[] = []) =>
+      planDispatch(
+        input({
+          now: at("2026-07-29T06:00:00Z"),
+          profiles: [profile(PARENT)],
+          subs: [sub(PARENT)],
+          payments: [{ ...payment, ...bill }],
+          paymentChanges,
+        }),
+      )[0]?.push?.url;
+
+    expect(urlOf({})).toBe("/payments");
+    expect(urlOf({ due_date: "2026-08-01", remind_days_before: 3 })).toBe(
+      "/calendar?day=2026-08-01",
+    );
+    // Moved from June: the page still lists it there.
+    const june = { ...payment, due_date: "2026-06-30" };
+    const moved: PaymentChangeRow = {
+      payment_id: payment.id,
+      occurrence_date: june.due_date,
+      action: "reschedule",
+      override_date: "2026-07-31",
+      payments: june,
+    };
+    expect(urlOf(june, [moved])).toBe("/calendar?day=2026-07-31");
+  });
+
   it("never claims a slot for a member without a push subscription", () => {
     const claims = planDispatch(
       input({

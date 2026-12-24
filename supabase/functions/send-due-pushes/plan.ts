@@ -276,7 +276,7 @@ interface Index {
   /** Keyed on every day an event covers, not just its start - see buildIndex. */
   eventsByFamilyDate: Map<string, EventRow[]>;
   /** Unpaid bills with the date they are really due on - see duePayments(). */
-  duePayments: PaymentRow[];
+  duePayments: DuePayment[];
   paymentsByFamilyDate: Map<string, PaymentRow[]>;
   birthdaysByFamily: Map<string, BirthdayRow[]>;
   externalByFamilyDate: Map<string, ExternalEventRow[]>;
@@ -308,19 +308,29 @@ function pushInto<T>(map: Map<string, T[]>, key: string, value: T): void {
   else map.set(key, [value]);
 }
 
+/** A bill on the date it is really due on, after a move. */
+interface DuePayment extends PaymentRow {
+  /** The month whose list the payments page has it in: a move does not change it. */
+  listedIn: string;
+}
+
 /**
  * The unpaid bills as the agenda shows them: a moved instalment on its new
  * date, a cancelled one not at all.
  */
-function duePayments({ payments, paymentChanges }: DispatchInput): PaymentRow[] {
+function duePayments({ payments, paymentChanges }: DispatchInput): DuePayment[] {
   const changesByKey = paymentOverridesByKey(paymentChanges);
   const byId = new Map<string, PaymentRow>();
   for (const p of [...paymentChanges.map((c) => c.payments), ...payments]) byId.set(p.id, p);
 
-  const due: PaymentRow[] = [];
+  const due: DuePayment[] = [];
   for (const p of byId.values()) {
     if (changesByKey.get(paymentOverrideKey(p.id, p.due_date))?.action === "cancel") continue;
-    due.push({ ...p, due_date: effectivePaymentDueDate(p.id, p.due_date, changesByKey) });
+    due.push({
+      ...p,
+      due_date: effectivePaymentDueDate(p.id, p.due_date, changesByKey),
+      listedIn: p.due_date.slice(0, 7),
+    });
   }
   return due;
 }
@@ -643,7 +653,10 @@ function planPaymentReminders(input: DispatchInput, idx: Index): PlannedClaim[] 
         push: {
           title: pay.name,
           body: paymentReminderBody(pay),
-          url: "/payments",
+          // The payments page opens on this month, and a bill it lists in another
+          // one would not be there. The calendar has it on its day.
+          url:
+            pay.listedIn === fireDate.slice(0, 7) ? "/payments" : `/calendar?day=${pay.due_date}`,
           tag: `payment-reminder-${refId}`,
         },
         emptyStatus: null,
