@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
+import { toast } from "sonner";
 
 import { BrandScreen } from "@/components/common/BrandScreen";
 import { KidAuthMessage, KidAuthScreen } from "@/components/kid/KidAuthScreen";
@@ -55,11 +56,21 @@ export function OutageGate({ children }: { children: ReactNode }) {
     // only in memory: the reload would lose it. The check waits for the next page.
     if (isKidLink) return;
     let isCurrent = true;
+    let hasTyped = false;
+    const onInput = () => {
+      hasTyped = true;
+    };
+    window.addEventListener("input", onInput);
     void findOutage().then((found) => {
-      if (isCurrent) setOutage(found);
+      if (!isCurrent || !found) return;
+      // On a Wi-Fi without internet the answer takes 22 s, long enough to type
+      // an expense. The screen would throw it away, so then a toast has to do.
+      if (hasTyped) toast.error(COPY[found].title);
+      else setOutage(found);
     });
     return () => {
       isCurrent = false;
+      window.removeEventListener("input", onInput);
     };
   }, [isKidLink]);
 

@@ -11,9 +11,12 @@ const h = vi.hoisted(() => ({
   pathname: "/calendar",
   findOutage: vi.fn<() => Promise<Outage | null>>(),
   reload: vi.fn<() => void>(),
+  toastError: vi.fn<(message: string) => void>(),
 }));
 
 vi.mock("@/lib/outage", () => ({ findOutage: h.findOutage }));
+
+vi.mock("sonner", () => ({ toast: { error: h.toastError } }));
 
 vi.mock("@tanstack/react-router", () => ({
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
@@ -30,6 +33,7 @@ async function open() {
   const app = () => (
     <OutageGate>
       <p>the app</p>
+      <input />
     </OutageGate>
   );
   const { rerender } = render(app());
@@ -110,6 +114,15 @@ describe("OutageGate", () => {
     await goTo("/kid/link");
     await answer("internet");
     expect(screen.getByText("the app")).toBeInTheDocument();
+  });
+
+  it("does not throw away what somebody has typed, and says it in a toast", async () => {
+    const answer = holdAnswer();
+    await open();
+    fireEvent.input(screen.getByRole("textbox"), { target: { value: "1234" } });
+    await answer("internet");
+    expect(screen.getByRole("textbox")).toHaveValue("1234");
+    expect(h.toastError).toHaveBeenCalledWith(NO_INTERNET);
   });
 
   it("asks after 3, 5 and 10 seconds, then every 30, until the backend answers", async () => {
