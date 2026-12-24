@@ -99,6 +99,13 @@ describe("change_event", () => {
     );
   });
 
+  it("only says that a long text changed when the part it quotes did not", () => {
+    const notes = "Poneti svesku. ".repeat(20).trim();
+    expect(done({ new_note: `${notes} I olovku.` }, { notes })).toContain(
+      "): napomena je izmenjena.",
+    );
+  });
+
   it("says when a reminder goes out and to whom", () => {
     expect(done({ remind_minutes_before: 15 })).toBe(
       'Izmenjen događaj „Roditeljski sastanak" (četvrtak 24. decembra, 18:00-19:00): podsetnik u 17:45. Podsetnik važi za sve članove kojima su obaveštenja uključena.',
@@ -125,10 +132,15 @@ describe("change_event", () => {
   it("adds only members who are not there yet, and names everybody after", () => {
     const both = { add_participants: ["luca", "Jelena", LUCA.id] };
     expect(change(both, {}, [JELENA]).added).toEqual([LUCA]);
-    expect(done(both, {}, [JELENA])).toContain("): učesnici su sada: Jelena, Luca.");
-    // Nobody chosen meant the whole family, so the member hears that this ends.
+    expect(done(both, {}, [JELENA])).toContain(
+      "): učesnici su sada: Jelena, Luca. Učesnici se skidaju samo u aplikaciji.",
+    );
+    // Nobody chosen meant the whole family, so the member hears when this ends.
     expect(done({ add_participants: ["Luca"] })).toContain(
-      "): učesnici su sada: Luca (pre je bio za celu porodicu).",
+      "): učesnici su sada: Luca (pre je bio za celu porodicu). ",
+    );
+    expect(done({ add_participants: ["Nikola", "Jelena", "Luca"] })).toContain(
+      "): učesnici su sada: Nikola, Jelena, Luca. ",
     );
     expect(done({ add_participants: ["Luca"], new_note: "Poklon" }, {}, [LUCA])).toContain(
       '): napomena je sada „Poklon"; učesnici su i dalje: Luca.',

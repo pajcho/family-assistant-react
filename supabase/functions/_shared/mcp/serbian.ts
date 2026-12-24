@@ -156,13 +156,17 @@ export function quoted(text: string | null): string | null {
   return `„${letters.slice(0, QUOTE_LENGTH).join("").trimEnd()}..."`;
 }
 
-/** "kategorija je bila Hrana, sada je Kuća", with either half left out when empty. */
+/**
+ * "kategorija je bila Hrana, sada je Kuća", with either half left out when
+ * empty. Two long texts cut to the same start only say that it changed.
+ */
 export function wasNow(
   what: string,
   was: string | null,
   now: string | null,
   gender: "bio" | "bila",
 ): string {
+  if (was && was === now) return `${what} je ${gender === "bio" ? "izmenjen" : "izmenjena"}`;
   if (was && now) return `${what} je ${gender} ${was}, sada je ${now}`;
   if (now) return `${what} je sada ${now}`;
   return `${what} je ${gender === "bio" ? "sklonjen" : "sklonjena"} (${gender} je ${was})`;

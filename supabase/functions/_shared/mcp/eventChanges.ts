@@ -54,7 +54,9 @@ export interface PlannedEventChange {
   patch: Partial<EventPatch>;
   /** The members to add, without those who are on the event already. */
   added: Named[];
-  /** What changed, as `done` lists it. The members come last, in `changeEventResult`. */
+  /** It was for the whole family, and now is only for some of it. */
+  narrowed: boolean;
+  /** What changed, as `done` lists it. The members who are added come last, in `changeEventResult`. */
   said: string[];
   /** The sentences after that list. */
   ending: string;
@@ -138,7 +140,9 @@ export function planChangeEvent(
     said.push(`učesnici su i dalje: ${srNames(ctx.participants)}`);
   }
   const still = event.canceled_at ? " Događaj je i dalje otkazan." : "";
-  return { patch, added, said, ending: `${audience}${still}` };
+  const narrowed =
+    ctx.participants.length === 0 && added.length > 0 && added.length < members.length;
+  return { patch, added, narrowed, said, ending: `${audience}${still}` };
 }
 
 function srNames(people: Named[]): string {
@@ -170,19 +174,22 @@ export function changeEventResult(input: {
   appUrl: string;
 }) {
   const { event, participants } = input.ctx;
-  const { added, ending } = input.change;
+  const { added, narrowed, ending } = input.change;
   const said = [...input.change.said];
   if (added.length > 0 && input.participantsSaved) {
-    const before = participants.length === 0 ? " (pre je bio za celu porodicu)" : "";
+    const before = narrowed ? " (pre je bio za celu porodicu)" : "";
     said.push(`učesnici su sada: ${srNames([...participants, ...added])}${before}`);
   }
-  const unsaved =
-    added.length > 0 && !input.participantsSaved
-      ? ` Učesnici (${srNames(added)}) nisu sačuvani: dodaj ih u aplikaciji.`
-      : "";
+  // Taking a member off deletes a row, which only the app does.
+  let after = "";
+  if (added.length > 0) {
+    after = input.participantsSaved
+      ? " Učesnici se skidaju samo u aplikaciji."
+      : ` Učesnici (${srNames(added)}) nisu sačuvani: dodaj ih u aplikaciji.`;
+  }
   const links = appLinks(input.appUrl);
   return {
-    done: `${sentence(`Izmenjen događaj „${event.name}" (${eventWhen(event, input.today)}): ${said.join("; ")}`)}${unsaved}${ending}`,
+    done: `${sentence(`Izmenjen događaj „${event.name}" (${eventWhen(event, input.today)}): ${said.join("; ")}`)}${after}${ending}`,
     // The Kalendar leaves a cancelled event out, the events list shows it.
     fix_in_app: event.canceled_at ? links.events : links.day(event.date),
     event_id: event.id,
