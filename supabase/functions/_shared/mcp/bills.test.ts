@@ -58,12 +58,16 @@ const INTERNET: BillRow = {
   remaining_occurrences: null,
   is_variable_amount: false,
   is_paid: false,
+  paid_date: null,
   is_paused: false,
   remind_days_before: null,
   category_id: HOME.id,
 };
 const ONE_TIME = { is_recurring: false, recurrence_period: "one-time" };
 const LAST_ONE = { recurrence_period: "limited", remaining_occurrences: 1 };
+const PAID = { is_paid: true, paid_date: "2026-12-20T10:00:00Z" };
+/** What `skip_bill` leaves of a bill whose last instalment it skipped. */
+const ENDED = { ...LAST_ONE, remaining_occurrences: 0, is_paid: true };
 const RATE = 117.1752;
 
 const moved = (override_date: string, reason: string | null = null): BillOverrideRow => ({
@@ -305,7 +309,7 @@ describe("change_payment", () => {
   });
 
   it("leaves the amount, the reminder and the pause of a paid bill alone", () => {
-    const paid = { ...ONE_TIME, is_paid: true };
+    const paid = { ...ONE_TIME, ...PAID };
     for (const args of [{ new_amount: 1 }, { remind_days_before: 1 }, { paused: true }]) {
       expect(() => change(args, paid)).toThrow(
         'Plaćanje „Internet" je već plaćeno, pa se iznos, podsetnik i pauza više ne menjaju. Pogrešan iznos se ispravlja u aplikaciji: uplata se poništi, pa se plati ponovo.',
@@ -313,6 +317,9 @@ describe("change_payment", () => {
     }
     expect(change({ new_category: "Deca" }, paid).done).toContain(
       "Kategorija je promenjena i na troškovima iz ranijih uplata, ako ih ima.",
+    );
+    expect(() => change({ new_amount: 1 }, ENDED)).toThrow(
+      'Plaćanje „Internet" je završeno, jer je poslednja rata preskočena, pa se iznos, podsetnik i pauza više ne menjaju. Preskočena rata se vraća u aplikaciji.',
     );
   });
 
@@ -429,7 +436,7 @@ describe("move_payment", () => {
     expect(() => move({ due_date: "2027-01-28" })).toThrow(
       'Plaćanje „Internet" sa rokom u četvrtak 28. januara 2027. još nije na redu.',
     );
-    expect(() => move({}, { is_paid: true })).toThrow("je već plaćeno");
+    expect(() => move({}, PAID)).toThrow("je već plaćeno");
     expect(() => move({}, { is_paused: true })).toThrow("Prvo se nastavi, pa se onda pomeri.");
     expect(() => move({}, ONE_TIME, [CANCELLED])).toThrow(
       "je otkazano. Prvo se vrati u aplikaciji, pa se onda pomeri.",
@@ -466,6 +473,10 @@ describe("skip_payment", () => {
     expect(late.done).toContain("rok utorak 5. januara 2027.");
     expect(skip({}, LAST_ONE).params.p_next_due_date).toBeNull();
     expect(skip({}, LAST_ONE).done).toContain("To je bila poslednja rata.");
+    // The same call again, after a timeout.
+    expect(() => skip({}, ENDED)).toThrow(
+      'Plaćanje „Internet" je završeno, jer je poslednja rata preskočena. Ništa nije promenjeno.',
+    );
   });
 
   it("cancels a one-time bill where it stands", () => {
@@ -496,7 +507,7 @@ describe("skip_payment", () => {
 });
 
 describe("list_payment_history", () => {
-  const PAID: BillHistoryRow = {
+  const ENTRY: BillHistoryRow = {
     payment_id: "p1",
     name: "Internet",
     amount: 3000,
@@ -514,9 +525,9 @@ describe("list_payment_history", () => {
     billHistoryAnswer({ appUrl: APP, from: "2026-01-01", to: "2026-12-31", rows });
 
   it("shows what was paid with its day, what was skipped with its reason, and sums the paid", () => {
-    const skipped = { ...PAID, status: "canceled" as const, note: "Raspust", paid_date: null };
-    const inEur = { ...PAID, currency: "EUR", original_amount: 30, exchange_rate: 117 };
-    expect(answer([skipped, PAID, { ...inEur, name: null, amount: 3510 }])).toEqual({
+    const skipped = { ...ENTRY, status: "canceled" as const, note: "Raspust", paid_date: null };
+    const inEur = { ...ENTRY, currency: "EUR", original_amount: 30, exchange_rate: 117 };
+    expect(answer([skipped, ENTRY, { ...inEur, name: null, amount: 3510 }])).toEqual({
       from: "2026-01-01",
       to: "2026-12-31",
       total_paid_rsd: 6510,
@@ -555,7 +566,7 @@ describe("list_payment_history", () => {
   });
 
   it("cuts a long list and says so, but still sums all of it", () => {
-    const long = answer(Array.from({ length: HISTORY_ROW_LIMIT + 1 }, () => PAID));
+    const long = answer(Array.from({ length: HISTORY_ROW_LIMIT + 1 }, () => ENTRY));
     expect(long.history).toHaveLength(HISTORY_ROW_LIMIT);
     expect(long).toMatchObject({ truncated: true, paid_count: HISTORY_ROW_LIMIT + 1 });
   });
