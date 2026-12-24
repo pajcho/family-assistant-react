@@ -66,9 +66,21 @@ _Avoid_: turn, rotation
 A bill the family has to pay, once or again and again, with a due date. Marking it paid records the payment and makes the expense by itself. Serbian "plaćanje".
 _Avoid_: subscription; "račun", which means a receipt
 
+**Instalment**:
+One due date of a payment that repeats. It is paid, moved or skipped on its own, while the others stay. Serbian "rata".
+_Avoid_: occurrence, instance
+
 **Expense**:
 Money already spent, typed in by a member or made by a paid payment or a receipt.
 _Avoid_: transaction, cost
+
+**Income**:
+Money that came to the family, counted in one month's budget: a regular income that a member confirmed, or one that came once. Serbian "prihod".
+_Avoid_: earnings; salary, as the general word
+
+**Regular income**:
+What the family expects to come every month, such as a salary, with its usual amount and day. It counts in a month once a member confirms that it came. Serbian "redovni prihod".
+_Avoid_: recurring income
 
 **Receipt**:
 A Serbian fiscal receipt, saved from the link in its QR code as an expense with every item on it. Serbian "račun" or "fiskalni račun".
