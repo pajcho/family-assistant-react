@@ -108,7 +108,7 @@ describe("create_list", () => {
     prepareCreateList({ name, forFamily, lists, callerId: NIKOLA.id });
 
   it("is the member's own unless they said it is for the family", () => {
-    expect(prepare("  Selidba ")).toEqual({ name: "Selidba", scope: "personal" });
+    expect(prepare("  Selidba\n2027 ")).toEqual({ name: "Selidba 2027", scope: "personal" });
     const family = prepare("Selidba", true);
     expect(family).toEqual({ name: "Selidba", scope: "family" });
     expect(createListResult({ list: family, listId: "l9", appUrl: APP })).toEqual({
@@ -293,7 +293,7 @@ describe("reopen_task", () => {
 describe("change_task", () => {
   it("writes only what changes and says the old and the new", () => {
     const ctx = context({ task: task({ due_time: "17:00:00", list_id: KITCHEN }) });
-    const change = planChangeTask(ctx, { new_title: "Zvati Peru", new_date: "2026-12-23" }, NOW);
+    const change = planChangeTask(ctx, { new_title: "Zvati\nPeru", new_date: "2026-12-23" }, NOW);
     expect(change.patch).toEqual({ name: "Zvati Peru", due_date: "2026-12-23" });
     expect(changeTaskResult({ task: ctx.task, change, appUrl: APP })).toEqual({
       done: 'Izmenjen zadatak „Zvati majstora": novi naziv je „Zvati Peru"; rok je bio utorak 22. decembra u 17:00, sada je sreda 23. decembra u 17:00.',

@@ -305,7 +305,7 @@ describe("add_tasks", () => {
     const tasks = prepareTasks({
       items: [
         { title: "Bojler", description: " Curi.\n- model Tiki ", due_date: "2026-12-21" },
-        { title: "Filter", description: " " },
+        { title: "Filter\nza vodu", description: " " },
         { title: "Krečenje", description: "š".repeat(201) },
       ],
       list: SHOPPING,
@@ -320,7 +320,7 @@ describe("add_tasks", () => {
     ]);
     const said = { list: SHOPPING, tasks, assigneesSaved: true, callerId: NIKOLA.id };
     expect(tasksResult({ ...said, today: TODAY, appUrl: APP }).done).toContain(
-      `Bojler (rok: ponedeljak 21. decembra), opis „Curi. - model Tiki"; Filter; Krečenje, opis „${"š".repeat(200)}...".`,
+      `Bojler (rok: ponedeljak 21. decembra), opis „Curi. - model Tiki"; Filter za vodu; Krečenje, opis „${"š".repeat(200)}...".`,
     );
   });
 
@@ -631,10 +631,12 @@ describe("add_tasks", () => {
 
 const RESTAURANTS = { id: "c1", name: "Restorani i dostava" };
 
-it("saves the note of an event or an expense on one line, as its field in the app does", () => {
+it("saves a title and the note of an event or an expense on one line, as their fields in the app do", () => {
   const note = "Poneti:\n- knjižicu\n- vodu\n";
   const line = "Poneti: - knjižicu - vodu";
-  expect(prepareEvent({ title: "Zubar", date: TODAY, note }, []).event.notes).toBe(line);
+  const title = "Zubar\nza Vuka";
+  const { event } = prepareEvent({ title, date: TODAY, note }, []);
+  expect(event).toMatchObject({ name: "Zubar za Vuka", notes: line });
   const ctx = { categories: [RESTAURANTS], members: MEMBERS, today: TODAY };
   const expense = { amount: 100, spent_on: TODAY, category: RESTAURANTS.id, note };
   expect(prepareAddExpense(expense, ctx).note).toBe(line);

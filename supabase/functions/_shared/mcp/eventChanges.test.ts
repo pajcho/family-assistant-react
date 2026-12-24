@@ -63,9 +63,9 @@ function done(
 describe("change_event", () => {
   it("writes only what differs, trimmed and on one line as the app's form has it", () => {
     const args = {
-      new_title: " Sastanak u školi ",
+      new_title: " Sastanak\nu školi ",
       new_note: " Poneti\nsvesku ",
-      new_description: " Druga učionica ",
+      new_description: " Druga\nučionica ",
       remind_minutes_before: 15,
     };
     expect(change(args).patch).toEqual({

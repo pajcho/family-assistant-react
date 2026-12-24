@@ -79,7 +79,7 @@ export function planChangeEvent(
   if (clash)
     throw new ToolError("remove names something this call also sets. Pass one of the two.");
 
-  const name = args.new_title === undefined ? event.name : cleanText(args.new_title);
+  const name = args.new_title === undefined ? event.name : oneLine(args.new_title);
   if (!name) throw new ToolError("new_title is empty.");
   const before: EventPatch = {
     name: event.name,

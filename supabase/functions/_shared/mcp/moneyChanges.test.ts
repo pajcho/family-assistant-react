@@ -89,7 +89,7 @@ describe("change_expense", () => {
         new_date: "2026-12-18",
         new_category: "kuca",
         new_person: "Luca",
-        new_note: " Pica za rođendan ",
+        new_note: " Pica\nza rođendan ",
       }),
     ).toMatchObject({
       patch: {

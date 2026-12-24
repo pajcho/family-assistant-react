@@ -40,7 +40,7 @@ import {
   taskReminder,
 } from "./schedule.ts";
 import { PUSHED, quoted, sentence, srDate, srList, wasNow } from "./serbian.ts";
-import { assertId, changedText, cleanText, MAX_TASK_ITEMS } from "./writes.ts";
+import { assertId, changedText, cleanText, MAX_TASK_ITEMS, oneLine } from "./writes.ts";
 
 // ──── create_list ────
 
@@ -67,7 +67,7 @@ export function prepareCreateList(input: {
   lists: ListRow[];
   callerId: string;
 }): NewList {
-  const name = cleanText(input.name);
+  const name = oneLine(input.name);
   if (!name) throw new ToolError("name is empty.");
   const taken = input.lists.find(
     (l) => (l.scope === "family" || l.owner_id === input.callerId) && sameName(l.name, name),
@@ -483,7 +483,7 @@ export function planChangeTask(
       `"${task.name}" repeats. To move one repeat, use move_task_repeat. Its first date and how it repeats are changed in the app only.`,
     );
   }
-  const name = args.new_title === undefined ? task.name : cleanText(args.new_title);
+  const name = args.new_title === undefined ? task.name : oneLine(args.new_title);
   if (!name) throw new ToolError("new_title is empty.");
   const oldDescription = cleanText(task.description);
   const description = remove.has("description")
