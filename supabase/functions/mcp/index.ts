@@ -418,7 +418,7 @@ function buildServer(deps: Deps): McpServer {
       list: z.string().optional().describe(w.add_tasks.args.list),
       items: z
         .array(
-          z.object({
+          z.strictObject({
             title: z.string(),
             description: z.string().optional().describe(w.add_tasks.args["items.description"]),
             due_date: z.string().optional().describe(w.add_tasks.args["items.due_date"]),
@@ -435,7 +435,7 @@ function buildServer(deps: Deps): McpServer {
               .optional()
               .describe(w.add_tasks.args["items.remind_days_before"]),
             repeat: z
-              .object({
+              .strictObject({
                 unit: z.enum(["day", "week", "month"]),
                 every: z.number().int().optional().describe(w.add_tasks.args["items.repeat.every"]),
                 weekdays: z

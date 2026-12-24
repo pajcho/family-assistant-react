@@ -75,7 +75,7 @@ export function registerTaskTools(server: McpServer, deps: Deps): void {
     z.object({
       tasks: z
         .array(
-          z.object({
+          z.strictObject({
             task_id: z.string().describe(w.complete_tasks.args["tasks.task_id"]),
             repeat_date: z.string().optional().describe(w.complete_tasks.args["tasks.repeat_date"]),
           }),
