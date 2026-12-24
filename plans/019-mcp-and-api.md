@@ -883,7 +883,7 @@ The server:
 
 - Name `family-assistant`, title "Porodični asistent", and the `instructions`
   in 6.6.
-- 27 tools (6.6, 7.3, 7.5 and 7.6), each with its Serbian `title` (approval cards
+- 36 tools (6.6, 7.3, 7.5, 7.6 and 7.7), each with its Serbian `title` (approval cards
   show it), the settled description and arguments, a zod input schema, the
   annotations below, and `_meta: { securitySchemes: [{ type: 'oauth2', scopes: [] }] }`
   (OpenAI's other half of the "Update access" trigger; unknown top-level keys
@@ -1583,7 +1583,10 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
 
 - `list_payments` says a bill's category and whom it is for, and `moved_from`,
   the usual date of an instalment that was moved. `search` marks a one-time bill
-  that was cancelled.
+  that was cancelled, and with `ended` a repeating one whose last instalment was
+  skipped, which nobody paid.
+- `move_event`, `cancel_event`, `move_termin` and `cancel_termin` got the new text
+  of `reason` too, because Haiku made up reasons (11.8).
 - `mark_payment_paid`: when the member paid several bills, the AI app lists them
   all and asks once, before it marks the first one. Until now Haiku paid two at
   once and asked only about the third (11.6, 11.7).
@@ -1594,7 +1597,9 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
 
 - `add_payment` refuses a second unpaid bill with the same name and says which
   one is there, so a call repeated after a timeout, or more about a bill the
-  family has already, does not add another. A cancelled one does not count.
+  family has already, does not add another. A cancelled one does not count. Two
+  calls at the very same moment can still both add: the app allows two bills of one
+  name, so the database has no rule against it. The same holds for `add_income`.
 - The choices are the payment form's, and a test fails when the two drift apart:
   every 1 to 4 weeks, every 1, 2, 3 or 6 months, counted instalments only every
   month, a reminder that morning or 1, 3 or 7 days before. The form has no yearly
@@ -1604,12 +1609,18 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
   that day is still ahead, as in the form.
 - A new amount holds for the next instalments too, and `done` says so. When only
   one is different, its amount goes into `mark_payment_paid`.
+- A value that a bill or an income has already is not a change, so it is never the
+  reason to refuse the rest of the call: AI apps send it along.
+- `list_payment_history` finds an instalment that was moved by both its dates, the
+  usual one (`moved_from`) and the one it was paid on. A rent for November that was
+  moved to 2 December and paid then is in both months.
 - `move_payment` and `skip_payment` name the due date that `list_payments` shows,
   so a call repeated after a timeout changes nothing. A later instalment has to
   wait for its turn, as in the app, and the member hears which one comes first,
   now from `mark_payment_paid` too. An instalment moves at most to the day before
   the next one. Back to its own day is refused, because the app deletes the row
-  for that.
+  for that. When the new day is so close that the bill's reminder can no longer go
+  out, `done` says that too.
 - Only a repeating bill pauses. One that is resumed after its day has passed goes
   to the same day of the current month, as `useSetPaymentPaused` does it.
 - `confirm_income` refuses an income that is confirmed for that month already,
@@ -1617,13 +1628,20 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
   day the income came, where the form offers the usual one for the member to
   check. No income is dated ahead, and a corrected one keeps the month it counts
   in.
-- `add_income` with the name of that member's regular income that still waits is
-  sent to `confirm_income`. Incomes are in dinars only, as in the app: for another
+- `add_income` with the name of a regular income that still waits is sent to
+  `confirm_income`. When two members have one of that name, the AI app has to ask
+  whose it is. Incomes are in dinars only, as in the app: for another
   currency the AI app asks how much it was.
 - No tool takes a date after 2099. Days and instalments are walked by comparing
   dates as text, and past the year 9999 such a walk never ends.
 - The name and description of a bill and the name of an income are saved on one
   line, as a title is (7.6).
+- Four things differ from the app's forms on purpose. `add_income` counts in the
+  month of its date, where the form can put it in another. `change_payment` leaves
+  the amount and the reminder of a paid bill alone, since what was paid is in its
+  history and in the expense. `move_payment` moves an instalment that was moved
+  already, where the app first takes the old move back. EUR and USD always work,
+  as in `add_expense`, where the form offers the currencies the family has on.
 
 **A new bill pushes to the family,** as one added in the app does, to the members
 who have "Novo plaćanje" on. The owner decided so on 2026-12-24. The rest of these
@@ -1637,7 +1655,9 @@ activity, and the regular incomes themselves.
 **Who moved or cancelled a bill.** The bill's window says it the way a termin's
 does (7.2): "Pomereno: Milan · preko povezane aplikacije · pre 2 minuta", for a
 change made in the app too, without the mark. A one-time bill that is moved gets a
-new due date of its own, so its change history says it instead.
+new due date of its own, and skipping an instalment puts a repeating bill on its
+next one, so the bill's change history says who did those, with the mark. The
+skipped instalment itself names nobody, whoever skipped it.
 
 **A bill reminds on the day it is really due.** `send-due-pushes` read only the
 bills, so an instalment moved to another day still reminded on the old one, and a
@@ -1645,7 +1665,9 @@ cancelled one-time bill reminded too, whoever moved or cancelled it. The morning
 and evening overviews went wrong the same way. All of them now go by the moved and
 cancelled instalments as well (`duePayments` in `send-due-pushes/plan.ts`). The
 date and the offset are part of the reminder's key, as for events (7.6), so a bill
-that is moved after its reminder went out reminds again.
+that is moved after its reminder went out reminds again. Plaćanja opens on the
+current month, and has a bill in the month of its own date. The reminder of one that
+is in another month there opens its day in the Kalendar instead.
 
 **A bill moved to an earlier day shows on that day.** The agenda, the week's
 calendar, the month's projection and `get_agenda` walked a bill's own dates up to
@@ -1685,7 +1707,7 @@ where the mark shows. Whom a bill is for is outside it too, and has no mark.
 | Load on the Nano instance                                               | Capped date ranges and rows; one userinfo call per request (about 200 ms); the release watch reads CPU and disk IO                                                                                                                           |
 | `supabase config push` overwrites prod auth settings                    | Never run it (6.1)                                                                                                                                                                                                                           |
 | The header secret leaks                                                 | The write set becomes as open as dropped policies, and reads fall back to plain RLS (the deny list still holds), until the owner rotates the secret in Vault and the `mcp` env                                                               |
-| A bill is paid twice when an AI app repeats a call                      | The call names the due date it pays; `pay_bill()` locks the bill and looks again (7.5). Moving and skipping name it too, and a second bill or income of the same name is refused (7.7)                                                       |
+| A bill is paid twice when an AI app repeats a call                      | The call names the due date it pays; `pay_bill()` locks the bill and looks again (7.5). Moving and skipping name it too; a second unpaid bill of the same name, and the same income on the same day, are refused (7.7)                       |
 | `add_receipt` is used to reach another address                          | One exact host, checked again after every redirect; size, time and call limits (7.5)                                                                                                                                                         |
 | An app connected before a release gets its tools with no new question   | Consent covers the app, not single tools. The README and the consent text name everything; the family switch and "Ukloni pristup" still cut it off                                                                                           |
 | An MCP 403 and the legacy keys watch hide each other                    | No MCP prod step inside the legacy keys Phase 5 window (9.6)                                                                                                                                                                                 |
