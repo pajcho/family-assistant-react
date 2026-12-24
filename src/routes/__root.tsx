@@ -5,6 +5,7 @@ import { queryClient } from "@/lib/queryClient";
 import { AuthProvider } from "@/hooks/useAuth";
 import { ThemeProvider } from "@/hooks/useTheme";
 import { usePwaUpdate } from "@/hooks/usePwaUpdate";
+import { OutageGate } from "@/components/common/OutageGate";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -26,8 +27,12 @@ function RootLayout() {
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
-          <Outlet />
-          <Toaster richColors position="top-center" />
+          {/* The toasts are inside the gate too: when it closes, the screens it
+              replaces still report their failed queries. */}
+          <OutageGate>
+            <Outlet />
+            <Toaster richColors position="top-center" />
+          </OutageGate>
         </AuthProvider>
       </QueryClientProvider>
     </ThemeProvider>
