@@ -2175,11 +2175,14 @@ What the round changed:
   left 12 in the description. `new_description` now takes a correction of what
   the description says, not only the word "opis".
 - "Račun iz Lidla je bio 900, a ne 1000": Haiku sent the member to the app to
-  change the amount, which the app does not do either. `change_expense` says so.
+  change the amount, which the app does not do either. Told so, it said both in
+  one answer, in 9 of 12 runs. `change_expense` and its refusal now name the one
+  way there is, to delete the expense in the app and add it by hand: 6 of 6 after
+  it.
 - "Račun iz Maxija od subote prebaci u Izlaske", with one more from Maxi on
   Wednesday: Haiku read it as since Saturday, and in 3 of 8 runs moved both. It is
   the only time a record nobody meant was changed. `change_expense` now says which
-  one that is and never to change them all: 11 of 11 after it.
+  one that is and never to change them all: 23 of 23 after it.
 - "Kupila sam kafu, jaja i čokoladu", with no chocolate on the list: in 2 of 8
   runs Haiku added it only to mark it. `complete_tasks` now forbids that: 10 of
   10 after it.
@@ -2201,6 +2204,8 @@ Worth keeping in mind for the next round:
 
 - "Look there first" works where "never add a second one" does not. It costs one
   read.
+- For something no tool does, name the one way that works. A ban alone left Haiku
+  sending the member to a place where it cannot be done.
 - One run per sentence hides a mistake that comes up once in four: the last six
   above showed only when the sentences ran again. Run a sentence that writes at
   least four times on Haiku.
