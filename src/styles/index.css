@@ -286,6 +286,13 @@
     display: none;
   }
 
+  /* Slim scrollbar in the theme's own grey, for a scroller INSIDE a card or a
+     popup. The browser's default one is a wide white band in the dark theme. */
+  .scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 45%, transparent) transparent;
+  }
+
   /* Horizontal scrollers whose content runs past the edge (filter chip rows).
      The row is exactly as wide as the page column, so a chip leaving the view
      would otherwise be sliced mid-word at the edge; the ramps make it thin out

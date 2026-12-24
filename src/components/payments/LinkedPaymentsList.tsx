@@ -77,11 +77,30 @@ function MoneyRow({
       type="button"
       onClick={onSelect}
       aria-label={selectLabel}
-      className="-mx-1.5 flex w-full items-center justify-between gap-3 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="-mx-1.5 flex w-full items-center justify-between gap-3 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
     >
       {body}
       <ChevronRightIcon className="-ml-1.5 size-4 shrink-0 text-muted-foreground" />
     </button>
+  );
+}
+
+/**
+ * The rows of one box. On desktop they scroll on their own: something paid
+ * every week collects dozens of rows, and the popup would grow to the full
+ * height of the screen with them. The height cuts the last visible row in half
+ * on purpose, so it shows that there is more even where the scrollbar is hidden.
+ * On a phone the whole sheet already scrolls, and a second scroller inside it
+ * would only catch the finger.
+ *
+ * `contain-inline-size` keeps a long title from making the popup wider than
+ * its frame: the title is cut to the width there is.
+ */
+function MoneyRows({ children }: { children: ReactNode }) {
+  return (
+    <ul className="scrollbar-slim space-y-2 contain-inline-size sm:-mx-1.5 sm:max-h-64 sm:overflow-y-auto sm:px-1.5">
+      {children}
+    </ul>
   );
 }
 
@@ -109,7 +128,7 @@ export function LinkedPaymentsList({
       <p className="text-[11.5px] font-bold tracking-[0.08em] text-muted-foreground uppercase">
         Plaćanja
       </p>
-      <ul className="space-y-2">
+      <MoneyRows>
         {payments.map((payment) => (
           <li key={payment.id}>
             <MoneyRow
@@ -134,7 +153,7 @@ export function LinkedPaymentsList({
             />
           </li>
         ))}
-      </ul>
+      </MoneyRows>
       {children}
     </div>
   );
@@ -171,7 +190,7 @@ export function LinkedExpensesList({
       <p className="text-[11.5px] font-bold tracking-[0.08em] text-muted-foreground uppercase">
         Troškovi
       </p>
-      <ul className="space-y-2">
+      <MoneyRows>
         {expenses.map((expense) => (
           <li key={expense.id}>
             <MoneyRow
@@ -194,7 +213,7 @@ export function LinkedExpensesList({
             />
           </li>
         ))}
-      </ul>
+      </MoneyRows>
     </div>
   );
 }
