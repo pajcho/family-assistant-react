@@ -194,7 +194,7 @@ export const WRITE_TOOL_TEXTS = {
   complete_tasks: {
     title: "Završi zadatke",
     description:
-      'Mark tasks or shopping items as done. "Kupio sam mleko" means this: look the item up with list_tasks and mark it, without asking what it cost. Pass every one the member named in one call, without asking again. A repeating task needs repeat_date, the repeat that was done: its next or a late one from list_tasks, or one from get_agenda. A repeat whose day has not come yet: only when the member says it was done in advance, otherwise ask which day they mean. When the same name is on two lists, ask which one. When each person ticks their own (each_does_own), this ticks only the asking member\'s part. Write only what the member asked for in this chat.',
+      'Mark tasks or shopping items as done. "Kupio sam mleko" means this: look the item up with list_tasks and mark it, without asking what it cost. Pass every one the member named in one call, without asking again. What is on no list: say so, never add it just to mark it. A repeating task needs repeat_date, the repeat that was done: its next or a late one from list_tasks, or one from get_agenda. A repeat whose day has not come yet: only when the member says it was done in advance, otherwise ask which day they mean. When the same name is on two lists, ask which one. When each person ticks their own (each_does_own), this ticks only the asking member\'s part. Write only what the member asked for in this chat.',
     args: {
       tasks: "1 to 50 tasks.",
       "tasks.task_id": "From list_tasks, get_agenda or search.",
@@ -271,7 +271,7 @@ export const WRITE_TOOL_TEXTS = {
   change_expense: {
     title: "Izmeni trošak",
     description:
-      "Change an expense's amount, currency, date, category, person or note. What is not given stays. One from a fiscal receipt keeps the receipt's amount and date, in the app too: only its category, person and note change. One made by a paid bill is changed in the app only, unless that bill was deleted. Find it with list_expenses; if several fit what the member said, ask which one, naming the date and amount. Write only what the member asked for in this chat.",
+      "Change an expense's amount, currency, date, category, person or note. What is not given stays. One from a fiscal receipt keeps the receipt's amount and date, in the app too: only its category, person and note change. One made by a paid bill is changed in the app only, unless that bill was deleted. Find it with list_expenses: \"račun od subote\" is the one dated that Saturday. If several fit what the member said, ask which one, naming the date and amount; never change them all unless the member says all. Write only what the member asked for in this chat.",
     args: {
       expense_id: "From list_expenses, or from the answer that added it.",
       new_amount: "In new_currency, or in the currency it has.",
