@@ -7,6 +7,7 @@
 // an AI app's `get_agenda`, `list_payments` and `get_budget_month` with them,
 // and pays a bill by them (`mark_payment_paid`). Those numbers and dates have
 // to match the Budget page and the agenda for the same month.
+// `send-due-pushes` takes the date of a moved instalment from here.
 // The two copies cannot import each other (different runtimes, no bundler on
 // the edge), so `money.parity.test.ts` compares their output over a generated
 // corpus.
@@ -96,6 +97,15 @@ function walkOccurrenceDates(payment: PaymentSeries, to: string): string[] {
  */
 export function nextDueDateAfterPaying(payment: PaymentSeries): string | null {
   return occurrencesLeft(payment) > 1 ? stepOccurrence(payment, payment.due_date) : null;
+}
+
+/**
+ * Where a paused bill's `due_date` goes when it is resumed after that date has
+ * passed: the same day of the current month, or its last one. Mirrors
+ * `dueDateInCurrentMonth` in src/utils/date.ts.
+ */
+export function dueDateInMonthOf(today: string, dueDate: string): string {
+  return addMonthAnchored(today, dayOfMonth(dueDate), 0);
 }
 
 /**

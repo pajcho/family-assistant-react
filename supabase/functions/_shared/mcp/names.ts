@@ -32,6 +32,12 @@ export function foldLoose(text: string): string {
   return fold(text).replace(/dj/g, "d");
 }
 
+/** Whether two names are the same to a member: case and diacritics ignored. */
+export function sameName(a: string, b: string): boolean {
+  // A name of emoji alone folds to nothing.
+  return fold(a) && fold(b) ? foldLoose(a) === foldLoose(b) : a.trim() === b.trim();
+}
+
 /**
  * Finds the one item `value` names. `what` is the singular noun the error
  * uses ("member", "activity", "list", "category").

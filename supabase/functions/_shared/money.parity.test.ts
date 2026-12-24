@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   computeMonthlyCycle as cycleServer,
   convertToRsd as convertServer,
+  dueDateInMonthOf,
   expandPaymentOccurrences as expandServer,
   isPaymentOverdue as overdueServer,
   monthBounds as boundsServer,
@@ -12,6 +13,7 @@ import {
 } from "./money.ts";
 import { computeMonthlyCycle as cycleClient, monthRange as boundsClient } from "@/utils/budget";
 import { convertToRsd as convertClient } from "@/utils/currency";
+import { dueDateInCurrentMonth } from "@/utils/date";
 import {
   expandPaymentOccurrences as expandClient,
   isPaymentOverdue as overdueClient,
@@ -174,6 +176,22 @@ describe("payment walk parity (_shared/money.ts vs src/utils/payment.ts)", () =>
     }
     expect(moved).toBeGreaterThan(100);
     expect(closed).toBeGreaterThan(100);
+  });
+
+  describe("resuming a paused bill", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("puts it on the same day of the current month", () => {
+      vi.useFakeTimers();
+      for (const today of ["2026-12-24", "2027-02-03", "2028-02-29"]) {
+        vi.setSystemTime(new Date(`${today}T12:00:00`));
+        for (const due of ["2026-01-31", "2026-08-30", "2026-10-29", "2026-11-05"]) {
+          expect(dueDateInMonthOf(today, due)).toBe(dueDateInCurrentMonth(due));
+        }
+      }
+    });
   });
 
   it("puts month bounds on the same days, leap years included", () => {

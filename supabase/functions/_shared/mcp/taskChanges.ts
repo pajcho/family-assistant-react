@@ -24,7 +24,7 @@ import {
   taskOccurrenceKey,
 } from "../expandTask.ts";
 import { assertDate, assertTime, hhmm, type Today } from "./dates.ts";
-import { fold, foldLoose, type Named } from "./names.ts";
+import { type Named, sameName } from "./names.ts";
 import { appLinks, type ListRow, type TaskRow } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import {
@@ -47,12 +47,6 @@ import { assertId, changedText, cleanText, MAX_TASK_ITEMS, oneLine } from "./wri
 export interface NewList {
   name: string;
   scope: "family" | "personal";
-}
-
-/** Whether two list names are the same to a member: case and diacritics ignored. */
-function sameName(a: string, b: string): boolean {
-  // A name of emoji alone folds to nothing.
-  return fold(a) && fold(b) ? foldLoose(a) === foldLoose(b) : a.trim() === b.trim();
 }
 
 /**

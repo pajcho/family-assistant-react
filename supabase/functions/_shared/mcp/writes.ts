@@ -118,7 +118,8 @@ export function namedMembers(members: MemberRow[]): Named[] {
   return members.map((m) => ({ id: m.id, name: memberName(m) }));
 }
 
-function uniqueById<T extends Named>(items: T[]): T[] {
+/** Each member once, when a call names one twice. */
+export function uniqueById<T extends Named>(items: T[]): T[] {
   const seen = new Set<string>();
   return items.filter((item) => {
     if (seen.has(item.id)) return false;
