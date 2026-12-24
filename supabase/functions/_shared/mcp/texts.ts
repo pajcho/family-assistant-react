@@ -93,7 +93,7 @@ export const READ_TOOL_TEXTS = {
   list_payment_history: {
     title: "Istorija plaćanja",
     description:
-      'Bills that were paid or skipped, by due date between two dates, newest first: the amount and the day it was marked paid, or why it was skipped, with the RSD total of what was paid. Use it for "koliko smo platili struju zimus" and "da li je plaćena kirija za novembar". What still waits is in list_payments.',
+      'Bills that were paid or skipped, by due date between two dates, newest first: the amount and the day it was marked paid, or why it was skipped, with the RSD total of what was paid. moved_from is the usual date of one that was moved, and it counts too. Use it for "koliko smo platili struju zimus" and "da li je plaćena kirija za novembar". What still waits is in list_payments.',
     args: {
       from: "First due date, YYYY-MM-DD.",
       to: "Last due date, YYYY-MM-DD, at most a year after from.",
