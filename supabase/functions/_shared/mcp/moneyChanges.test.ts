@@ -163,7 +163,7 @@ describe("change_expense", () => {
       { new_date: "2026-12-18", new_category: "Kuća" },
     ] satisfies ChangeExpenseArgs[]) {
       expect(() => change(fromReceipt, args)).toThrow(
-        'Trošak „Lidl" (subota 19. decembra, 3200 RSD) je sa fiskalnog računa: iznos i datum uzima od njega. Ovde mogu da se promene samo kategorija, osoba i napomena. Ništa nije promenjeno.',
+        'Trošak „Lidl" (subota 19. decembra, 3200 RSD) je sa fiskalnog računa: iznos i datum uzima od njega. Mogu da se promene samo kategorija, osoba i napomena. Ništa nije promenjeno.',
       );
     }
   });
