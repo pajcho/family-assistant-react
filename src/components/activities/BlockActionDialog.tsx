@@ -19,6 +19,7 @@ import { PickerRowPair } from "@/components/common/PickerRow";
 import { SheetStackHeader, SheetStackViews, useSheetStack } from "@/components/common/SheetStack";
 import { TimeField } from "@/components/common/TimeField";
 import { DetailActionList, DetailActionRow } from "@/components/common/DetailSheet";
+import { OccurrenceChangeCaption } from "@/components/common/OccurrenceChangeCaption";
 import {
   LinkedMoneyChooser,
   LinkedMoneyFlow,
@@ -29,15 +30,13 @@ import { LinkedMoneyViewer, type LinkedMoneyTarget } from "@/components/payments
 import { ActivityMoneySection } from "@/components/activities/ActivityMoneySection";
 import type { Activity, Profile } from "@/types/database";
 import { fallbackColorForProfile, type ResolvedActivityBlock } from "@/utils/activity";
-import { terminChangeCaption } from "@/utils/connectedAppMark";
-import { formatDateTime, formatRelative, srLocale } from "@/utils/date";
+import { srLocale } from "@/utils/date";
 import { getDisplayName } from "@/utils/identity";
 import {
   useActivityOverrides,
   useDeleteActivityOverride,
   useUpsertActivityOverride,
 } from "@/hooks/useActivityOverrides";
-import { useFamilyMembers } from "@/hooks/useFamilyMembers";
 
 /**
  * Per-occurrence action menu opened by clicking a block in WeekGrid.
@@ -460,35 +459,14 @@ function OverrideBanner({
 }
 
 /**
- * Who changed this termin, and when: "Otkazano: Nikola · preko povezane
- * aplikacije · pre 2 sata" (plan 019, 7.2). The override row comes from the
- * family's overrides query, which every screen that opens this dialog has
- * already loaded, so this costs no request. Renders nothing until it is there.
+ * Who changed this termin, and when. The override row comes from the family's
+ * overrides query, which every screen that opens this dialog has already
+ * loaded, so this costs no request. Renders nothing until it is there.
  */
 function TerminChangeCaption({ overrideId }: { overrideId: string }) {
   const { data: overrides } = useActivityOverrides();
-  const { byId } = useFamilyMembers();
   const row = overrides?.find((o) => o.id === overrideId);
-  if (!row) return null;
-
-  const editor = row.updated_by_id ? byId.get(row.updated_by_id) : undefined;
-  const author = editor
-    ? getDisplayName({ firstName: editor.first_name, lastName: editor.last_name, email: null }) ||
-      null
-    : null;
-
-  return (
-    <p className="-mt-2.5 mb-4 px-0.5 text-xs text-muted-foreground">
-      <span title={formatDateTime(row.updated_at)}>
-        {terminChangeCaption({
-          action: row.action,
-          author,
-          viaConnectedApp: !!row.via_client_id,
-          when: formatRelative(row.updated_at),
-        })}
-      </span>
-    </p>
-  );
+  return row ? <OccurrenceChangeCaption row={row} className="-mt-2.5 mb-4" /> : null;
 }
 
 interface CancelFormProps {

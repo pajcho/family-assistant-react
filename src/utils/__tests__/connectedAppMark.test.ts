@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { terminChangeCaption } from "@/utils/connectedAppMark";
+import { occurrenceChangeCaption } from "@/utils/connectedAppMark";
 
-describe("terminChangeCaption", () => {
+describe("occurrenceChangeCaption", () => {
   it("names the member and the connected app for a cancel made through one", () => {
     expect(
-      terminChangeCaption({
+      occurrenceChangeCaption({
         action: "cancel",
         author: "Nikola",
         viaConnectedApp: true,
@@ -16,7 +16,7 @@ describe("terminChangeCaption", () => {
 
   it("names only the member for a move made in the app", () => {
     expect(
-      terminChangeCaption({
+      occurrenceChangeCaption({
         action: "reschedule",
         author: "Marija",
         viaConnectedApp: false,
@@ -27,7 +27,7 @@ describe("terminChangeCaption", () => {
 
   it("drops the name when the author is unknown", () => {
     expect(
-      terminChangeCaption({
+      occurrenceChangeCaption({
         action: "cancel",
         author: null,
         viaConnectedApp: false,
