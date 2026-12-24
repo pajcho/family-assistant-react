@@ -21,7 +21,7 @@ import {
 import { eventWhen, quoted, sentence, wasNow } from "./serbian.ts";
 import { changedText, cleanText, type StoredEvent } from "./writes.ts";
 
-export const REMOVABLE = ["description", "note", "reminder"] as const;
+export const EVENT_REMOVABLE = ["description", "note", "reminder"] as const;
 
 export interface ChangeEventArgs {
   new_title?: string;
@@ -29,7 +29,7 @@ export interface ChangeEventArgs {
   new_note?: string;
   remind_minutes_before?: number;
   add_participants?: string[];
-  remove?: (typeof REMOVABLE)[number][];
+  remove?: (typeof EVENT_REMOVABLE)[number][];
 }
 
 /** The `events` columns change_event can touch. */
@@ -41,8 +41,10 @@ export interface EventPatch {
 }
 
 /** An event with everything change_event can touch. */
+export interface EventDetails extends StoredEvent, EventPatch {}
+
 export interface EventContext {
-  event: StoredEvent & EventPatch;
+  event: EventDetails;
   /** Who it is for. Nobody chosen means the whole family, as in the app. */
   participants: Named[];
 }

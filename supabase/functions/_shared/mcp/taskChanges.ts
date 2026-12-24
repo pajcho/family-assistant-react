@@ -425,7 +425,7 @@ function dueText(date: string, time: string | null, today: string): string {
 
 // ──── change_task ────
 
-export const REMOVABLE = ["description", "date", "time", "reminder"] as const;
+export const TASK_REMOVABLE = ["description", "date", "time", "reminder"] as const;
 
 export interface ChangeTaskArgs {
   new_title?: string;
@@ -434,7 +434,7 @@ export interface ChangeTaskArgs {
   new_time?: string;
   remind_minutes_before?: number;
   remind_days_before?: number;
-  remove?: (typeof REMOVABLE)[number][];
+  remove?: (typeof TASK_REMOVABLE)[number][];
 }
 
 /** The `tasks` columns change_task can touch. */

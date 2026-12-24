@@ -60,9 +60,9 @@ import { assertMonth, assertRange, belgradeToday } from "../_shared/mcp/dates.ts
 import {
   type ChangeEventArgs,
   changeEventResult,
-  type EventContext,
+  EVENT_REMOVABLE,
+  type EventDetails,
   planChangeEvent,
-  REMOVABLE,
 } from "../_shared/mcp/eventChanges.ts";
 import { resolveByName, titlePattern } from "../_shared/mcp/names.ts";
 import {
@@ -524,7 +524,7 @@ function buildServer(deps: Deps): McpServer {
         .array(z.string())
         .optional()
         .describe(w.change_event.args.add_participants),
-      remove: z.array(z.enum(REMOVABLE)).optional().describe(w.change_event.args.remove),
+      remove: z.array(z.enum(EVENT_REMOVABLE)).optional().describe(w.change_event.args.remove),
     }),
     (family, args) => changeEvent(deps, family, args.event_id, args),
   );
@@ -1121,11 +1121,7 @@ const EVENT_COLUMNS =
   "id, name, description, notes, date, end_date, start_time, end_time, remind_minutes_before, canceled_at";
 
 /** The family's event `eventId` names. A mirrored Google event is not one. */
-async function loadEvent(
-  db: Db,
-  familyId: string,
-  eventId: string,
-): Promise<EventContext["event"]> {
+async function loadEvent(db: Db, familyId: string, eventId: string): Promise<EventDetails> {
   const id = assertEventId(eventId);
   const found = row(
     await db
@@ -1136,7 +1132,7 @@ async function loadEvent(
       .maybeSingle(),
   );
   if (!found) throw noSuchEvent(eventId);
-  return found as EventContext["event"];
+  return found as EventDetails;
 }
 
 /** `useUpdateEvent` with the columns the event dialog sends. */

@@ -28,9 +28,9 @@ import {
   planReopenTask,
   planSkipRepeat,
   prepareCreateList,
-  REMOVABLE,
   reopenTaskResult,
   skipRepeatResult,
+  TASK_REMOVABLE,
   type TaskContext,
 } from "../_shared/mcp/taskChanges.ts";
 import { WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
@@ -115,7 +115,7 @@ export function registerTaskTools(server: McpServer, deps: Deps): void {
         .int()
         .optional()
         .describe(w.change_task.args.remind_days_before),
-      remove: z.array(z.enum(REMOVABLE)).optional().describe(w.change_task.args.remove),
+      remove: z.array(z.enum(TASK_REMOVABLE)).optional().describe(w.change_task.args.remove),
     }),
     (family, args) => changeTask(deps, family, args.task_id, args),
   );

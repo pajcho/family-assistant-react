@@ -5,6 +5,7 @@ import {
   type ChangeEventArgs,
   changeEventResult,
   type EventContext,
+  type EventDetails,
   planChangeEvent,
 } from "./eventChanges.ts";
 
@@ -22,7 +23,7 @@ const JELENA = { id: "22222222-2222-4222-8222-222222222222", name: "Jelena" };
 const LUCA = { id: "33333333-3333-4333-8333-333333333333", name: "Luca" };
 const MEMBERS = [NIKOLA, JELENA, LUCA];
 
-const EVENT: EventContext["event"] = {
+const EVENT: EventDetails = {
   id: "c0a17be8-77fe-40b4-8bdd-766122718db8",
   name: "Roditeljski sastanak",
   description: null,
@@ -37,7 +38,7 @@ const EVENT: EventContext["event"] = {
 
 function change(
   args: ChangeEventArgs,
-  over: Partial<EventContext["event"]> = {},
+  over: Partial<EventDetails> = {},
   participants: EventContext["participants"] = [],
 ) {
   return planChangeEvent({ event: { ...EVENT, ...over }, participants }, args, MEMBERS, NOW);
@@ -46,7 +47,7 @@ function change(
 /** The whole `done` sentence of a change. */
 function done(
   args: ChangeEventArgs,
-  over: Partial<EventContext["event"]> = {},
+  over: Partial<EventDetails> = {},
   participants: EventContext["participants"] = [],
   participantsSaved = true,
 ) {
