@@ -1550,8 +1550,10 @@ date, the start time and the offset are part of the key now
 Google event were remembered by their day, so one moved to another time of the
 same day sent nothing either. Their keys hold the start time and the offset too
 (`planActivityOccurrence`, `planExternalReminders`), as the owner asked after the
-review. One repeat of a task moved to another day still does not remind again:
-its key holds the date the series gives it, which is older and on purpose.
+review, and then for one repeat of a task that is moved to another day. That key
+held the date the series gives the repeat, so after its first push it sent nothing
+on the new day. It holds the day the repeat shows on now (`planTaskReminders`), so
+two repeats of a task on the same day remind once: both pushes would say the same.
 
 **Not marked in the history.** Members of an event are outside the change history
 for every member (`event_participants` has no audit trigger), so one an AI app
@@ -1771,7 +1773,8 @@ Go-live:
   between needs a reconnect (Disconnect, then Connect in ChatGPT; `/mcp` in
   Claude Code).
 - **The event reminders:** redeploy `send-due-pushes` from `0fd3e76`.
-  The same for a termin's or a Google event's, when release 4 broke them.
+  The same for a termin's, a Google event's or a task's, when release 4 broke
+  them.
 - **The digest or termin reminders:** redeploy `send-due-pushes` as it was
   before PR 2 (`main` before the merge, then the commit before PR 2's squash
   commit) with the `git archive` recipe in 9.2. AI apps are not touched.
