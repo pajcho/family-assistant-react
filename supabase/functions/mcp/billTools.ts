@@ -252,7 +252,12 @@ async function loadBill(
   return { bill, overrides: rows(overrides) as BillOverrideRow[] };
 }
 
-/** Changes a bill, unless somebody paid it or moved it on since the read. */
+/**
+ * Changes a bill, unless somebody paid it or moved it on since the read. Its own
+ * id is not a change: an update without columns is skipped, and the bill has to
+ * show who edited it last even when only its members changed, as in
+ * `useUpdatePayment`.
+ */
 async function updateBill(
   db: Db,
   familyId: string,
@@ -261,7 +266,7 @@ async function updateBill(
 ): Promise<void> {
   const updated = await db
     .from("payments")
-    .update(patch)
+    .update({ id: bill.id, ...patch })
     .eq("family_id", familyId)
     .eq("id", bill.id)
     .eq("is_paid", bill.is_paid)
@@ -371,7 +376,7 @@ async function changePayment(
   const change = planChangeBill(ctx, args, asked, rate);
 
   const patched = Object.keys(change.patch).length > 0;
-  if (patched) await updateBill(db, familyId, bill, change.patch);
+  await updateBill(db, familyId, bill, change.patch);
   let peopleSaved = true;
   if (change.added.length > 0) {
     const insert = addPeople(db, familyId, bill.id, change.added);
