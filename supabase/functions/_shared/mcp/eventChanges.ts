@@ -8,7 +8,7 @@
 // Pure: no Supabase client and no Deno globals, so vitest runs it as is.
 
 import { hhmm, type Today } from "./dates.ts";
-import { type Named, resolveByName } from "./names.ts";
+import { membersToAdd, type Named, nameList } from "./names.ts";
 import { appLinks } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import {
@@ -19,7 +19,7 @@ import {
   reminderMoment,
 } from "./schedule.ts";
 import { eventWhen, quoted, sentence, wasNow } from "./serbian.ts";
-import { changedText, cleanText, oneLine, type StoredEvent } from "./writes.ts";
+import { changedText, cleanText, oneLine, removeClash, type StoredEvent } from "./writes.ts";
 
 export const EVENT_REMOVABLE = ["description", "note", "reminder"] as const;
 
@@ -76,8 +76,7 @@ export function planChangeEvent(
     (remove.has("description") && args.new_description !== undefined) ||
     (remove.has("note") && args.new_note !== undefined) ||
     (remove.has("reminder") && minutes !== undefined);
-  if (clash)
-    throw new ToolError("remove names something this call also sets. Pass one of the two.");
+  if (clash) throw removeClash();
 
   const name = args.new_title === undefined ? event.name : oneLine(args.new_title);
   if (!name) throw new ToolError("new_title is empty.");
@@ -103,11 +102,7 @@ export function planChangeEvent(
     Object.entries(after).filter(([column, value]) => before[column as keyof EventPatch] !== value),
   );
 
-  const added: Named[] = [];
-  for (const value of args.add_participants ?? []) {
-    const person = resolveByName(members, value, "member");
-    if ([...ctx.participants, ...added].every((p) => p.id !== person.id)) added.push(person);
-  }
+  const { added, narrowed } = membersToAdd(args.add_participants, ctx.participants, members);
 
   const said: string[] = [];
   if (patch.name !== undefined) said.push(`novi naziv je „${name}"`);
@@ -137,16 +132,10 @@ export function planChangeEvent(
   }
   // Someone asked for who is there already: said, so nobody reads it as added.
   if (args.add_participants?.length && added.length === 0) {
-    said.push(`učesnici su i dalje: ${srNames(ctx.participants)}`);
+    said.push(`učesnici su i dalje: ${nameList(ctx.participants)}`);
   }
   const still = event.canceled_at ? " Događaj je i dalje otkazan." : "";
-  const narrowed =
-    ctx.participants.length === 0 && added.length > 0 && added.length < members.length;
   return { patch, added, narrowed, said, ending: `${audience}${still}` };
-}
-
-function srNames(people: Named[]): string {
-  return people.map((p) => p.name).join(", ");
 }
 
 /** A reminder counts from the start, and the push job skips a cancelled event. */
@@ -178,14 +167,14 @@ export function changeEventResult(input: {
   const said = [...input.change.said];
   if (added.length > 0 && input.participantsSaved) {
     const before = narrowed ? " (pre je bio za celu porodicu)" : "";
-    said.push(`učesnici su sada: ${srNames([...participants, ...added])}${before}`);
+    said.push(`učesnici su sada: ${nameList([...participants, ...added])}${before}`);
   }
   // Taking a member off deletes a row, which only the app does.
   let after = "";
   if (added.length > 0) {
     after = input.participantsSaved
       ? " Učesnici se skidaju samo u aplikaciji."
-      : ` Učesnici (${srNames(added)}) nisu sačuvani: dodaj ih u aplikaciji.`;
+      : ` Učesnici (${nameList(added)}) nisu sačuvani: dodaj ih u aplikaciji.`;
   }
   const links = appLinks(input.appUrl);
   return {

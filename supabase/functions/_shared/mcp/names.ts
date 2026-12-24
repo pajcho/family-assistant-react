@@ -67,6 +67,32 @@ export function resolveByName<T extends Named>(items: T[], value: string, what: 
   throw new ToolError(`No ${what} called "${value}". ${capitalize(plural)}: ${choices}.`);
 }
 
+/** "Ana, Vuk": names as a Serbian answer lists them. */
+export function nameList(people: Named[]): string {
+  return people.map((person) => person.name).join(", ");
+}
+
+/**
+ * The members a call adds to an event or a bill, without those who are on it
+ * already. Nobody chosen means the whole family, as in the app, so adding only
+ * some of its members narrows it.
+ */
+export function membersToAdd(
+  values: string[] | undefined,
+  already: Named[],
+  members: Named[],
+): { added: Named[]; narrowed: boolean } {
+  const added: Named[] = [];
+  for (const value of values ?? []) {
+    const person = resolveByName(members, value, "member");
+    if ([...already, ...added].every((p) => p.id !== person.id)) added.push(person);
+  }
+  return {
+    added,
+    narrowed: already.length === 0 && added.length > 0 && added.length < members.length,
+  };
+}
+
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

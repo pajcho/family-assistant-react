@@ -32,10 +32,12 @@ import {
   assertId,
   assertSpentOn,
   changedText,
-  type ExpenseCurrency,
+  type Currency,
   type MoneyColumns,
   moneyColumns,
+  moneyPatch,
   oneLine,
+  removeClash,
   srMoney,
 } from "./writes.ts";
 
@@ -58,7 +60,7 @@ export const EXPENSE_REMOVABLE = ["person", "note"] as const;
 
 export interface ChangeExpenseArgs {
   new_amount?: number;
-  new_currency?: ExpenseCurrency;
+  new_currency?: Currency;
   new_date?: string;
   new_category?: string;
   new_person?: string;
@@ -104,7 +106,7 @@ export function rateDay(date: string, today: string): string {
  */
 export function newMoney(
   saved: MoneyColumns,
-  args: { new_amount?: number; new_currency?: ExpenseCurrency },
+  args: { new_amount?: number; new_currency?: Currency },
   date: string,
   today: string,
 ): NewMoney | null {
@@ -160,7 +162,7 @@ export function prepareChangeExpense(
     (remove.has("person") && args.new_person) ||
     (remove.has("note") && args.new_note !== undefined)
   ) {
-    throw new ToolError("remove names something this call also sets. Pass one of the two.");
+    throw removeClash();
   }
   // An extra (a tip next to a receipt) takes the rest from what it belongs to.
   if (
@@ -220,9 +222,7 @@ export function planChangeExpense(
       money.currency === "RSD" ? null : (rate ?? expense.exchange_rate),
     );
   const patch: ExpensePatch = {
-    // These four describe one amount, so they go together: two members who
-    // correct it at once never leave one's amount with the other's rate.
-    ...(columns && Object.entries(columns).some(differs) ? columns : {}),
+    ...moneyPatch(expense, columns),
     ...Object.fromEntries(Object.entries(rest).filter(differs)),
   };
   if (Object.keys(patch).length === 0) throw new MemberRefusal("Trošak je već takav.");

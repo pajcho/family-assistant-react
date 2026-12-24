@@ -40,7 +40,14 @@ import {
   taskReminder,
 } from "./schedule.ts";
 import { PUSHED, quoted, sentence, srDate, srList, wasNow } from "./serbian.ts";
-import { assertId, changedText, cleanText, MAX_TASK_ITEMS, oneLine } from "./writes.ts";
+import {
+  assertId,
+  changedText,
+  cleanText,
+  MAX_TASK_ITEMS,
+  oneLine,
+  removeClash,
+} from "./writes.ts";
 
 // ──── create_list ────
 
@@ -468,8 +475,7 @@ export function planChangeTask(
     (remove.has("time") && args.new_time) ||
     (remove.has("reminder") && remindGiven) ||
     (remove.has("description") && args.new_description !== undefined);
-  if (clash)
-    throw new ToolError("remove names something this call also sets. Pass one of the two.");
+  if (clash) throw removeClash();
 
   const repeats = isRecurringTask(task);
   if (repeats && (args.new_date || remove.has("date"))) {

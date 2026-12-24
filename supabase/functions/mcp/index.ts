@@ -108,6 +108,7 @@ import {
   assertEventId,
   cancelEventResult,
   cancelTerminResult,
+  CURRENCIES,
   expenseColumns,
   findTermin,
   type MoveEventArgs,
@@ -464,7 +465,7 @@ function buildServer(deps: Deps): McpServer {
     "add",
     z.object({
       amount: z.number().describe(w.add_expense.args.amount),
-      currency: z.enum(["RSD", "EUR", "USD"]).optional().describe(w.add_expense.args.currency),
+      currency: z.enum(CURRENCIES).optional().describe(w.add_expense.args.currency),
       spent_on: z.string().optional().describe(w.add_expense.args.spent_on),
       category: z.string().describe(w.add_expense.args.category),
       person: z.string().optional().describe(w.add_expense.args.person),

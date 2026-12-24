@@ -39,7 +39,7 @@ import {
   timeOf,
   type Today,
 } from "./dates.ts";
-import { type Named, resolveByName } from "./names.ts";
+import { type Named, nameList, resolveByName } from "./names.ts";
 import { appLinks, type ListRow, type MemberRow, memberName } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import {
@@ -111,6 +111,11 @@ export function changedText(
   if (!text)
     throw new ToolError(`new_${field} is empty. To take it off, pass remove: ["${field}"].`);
   return text === clean(now) ? now : text;
+}
+
+/** The refusal of a call that sets a field and takes it off with `remove` at once. */
+export function removeClash(): ToolError {
+  return new ToolError("remove names something this call also sets. Pass one of the two.");
 }
 
 /** Members as names resolve them: the app's display name. */
@@ -260,7 +265,7 @@ export function addEventResult(input: {
   appUrl: string;
 }) {
   const { event, today, reminder } = input;
-  const names = input.participants.map((p) => p.name).join(", ");
+  const names = nameList(input.participants);
   const who =
     input.participants.length === 0
       ? ""
@@ -510,11 +515,14 @@ export function addTasksResult(input: {
 
 // ──── add_expense ────
 
-export type ExpenseCurrency = "RSD" | "EUR" | "USD";
+/** What an expense or a bill can be in. An income is always in RSD. */
+export const CURRENCIES = ["RSD", "EUR", "USD"] as const;
+
+export type Currency = (typeof CURRENCIES)[number];
 
 export interface AddExpenseArgs {
   amount: number;
-  currency?: ExpenseCurrency;
+  currency?: Currency;
   spent_on?: string;
   category: string;
   person?: string;
@@ -524,7 +532,7 @@ export interface AddExpenseArgs {
 export interface PlannedExpense {
   /** In `currency`, rounded to 2 decimals. */
   amount: number;
-  currency: ExpenseCurrency;
+  currency: Currency;
   spentOn: string;
   category: Named;
   person: Named | null;
@@ -593,6 +601,20 @@ export function moneyColumns(amount: number, currency: string, rate: number | nu
     original_amount: foreign ? amount : null,
     exchange_rate: foreign ? rate : null,
   };
+}
+
+/**
+ * What a change writes of an amount: all four columns, or none when it stays
+ * the same. They describe one amount, so two members who correct it at once
+ * never leave one's amount with the other's rate.
+ */
+export function moneyPatch(
+  before: MoneyColumns,
+  after: MoneyColumns | null,
+): Partial<MoneyColumns> {
+  if (!after) return {};
+  const columns = Object.keys(after) as (keyof MoneyColumns)[];
+  return columns.some((column) => after[column] !== before[column]) ? after : {};
 }
 
 /** "3200 RSD", or "50 EUR (5858,76 RSD po kursu 117,1752)". */

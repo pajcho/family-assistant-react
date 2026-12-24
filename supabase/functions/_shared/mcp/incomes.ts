@@ -15,10 +15,10 @@
 import { addMonthAnchored, type BudgetIncome } from "../money.ts";
 import { assertDate, assertMonth, belgradeToday } from "./dates.ts";
 import { type Named, resolveByName, sameName } from "./names.ts";
-import { appLinks, type MemberRow } from "./reads.ts";
+import { appLinks, type MemberRow, namesById } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import { sentence, srDate, srMonth, srOnDate, wasNow } from "./serbian.ts";
-import { assertAmount, assertId, moneyColumns, namedMembers, oneLine, srMoney } from "./writes.ts";
+import { assertAmount, assertId, moneyColumns, oneLine, removeClash, srMoney } from "./writes.ts";
 
 /** An `incomes` row: an income the family expects every month. */
 export interface RegularIncome extends BudgetIncome {
@@ -87,7 +87,7 @@ export function incomesAnswer(input: {
   entries: IncomeEntry[];
 }) {
   const { month, entries } = input;
-  const names = new Map(namedMembers(input.members).map((m) => [m.id, m.name]));
+  const names = namesById(input.members);
   const person = (id: string | null) => (id ? (names.get(id) ?? null) : null);
   const expected = waitingIncomes(input.incomes, entries);
   return {
@@ -307,7 +307,7 @@ export function planChangeIncome(
   const { new_name, new_amount, new_received_on, new_person } = args;
   const offPerson = args.remove?.includes("person") === true;
   if (offPerson && new_person !== undefined) {
-    throw new ToolError("remove names something this call also sets. Pass one of the two.");
+    throw removeClash();
   }
   if (entry.income_id && (new_name !== undefined || new_person !== undefined || offPerson)) {
     throw new MemberRefusal(

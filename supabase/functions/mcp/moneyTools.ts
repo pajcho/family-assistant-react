@@ -51,7 +51,7 @@ import {
 } from "../_shared/mcp/receiptItems.ts";
 import { MemberRefusal, ToolError } from "../_shared/mcp/results.ts";
 import { READ_TOOL_TEXTS, WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
-import { namedMembers, oneLine } from "../_shared/mcp/writes.ts";
+import { CURRENCIES, namedMembers, oneLine } from "../_shared/mcp/writes.ts";
 import type { PaymentOverrideRow } from "../_shared/money.ts";
 import { loadReceipt, ReceiptFetchError, validateReceiptUrl } from "../_shared/receipt/fetch.ts";
 import { ReceiptParseError } from "../_shared/receipt/parse.ts";
@@ -96,10 +96,7 @@ export function registerMoneyTools(server: McpServer, deps: Deps): void {
     z.object({
       expense_id: z.string().describe(w.change_expense.args.expense_id),
       new_amount: z.number().optional().describe(w.change_expense.args.new_amount),
-      new_currency: z
-        .enum(["RSD", "EUR", "USD"])
-        .optional()
-        .describe(w.change_expense.args.new_currency),
+      new_currency: z.enum(CURRENCIES).optional().describe(w.change_expense.args.new_currency),
       new_date: z.string().optional().describe(w.change_expense.args.new_date),
       new_category: z.string().optional().describe(w.change_expense.args.new_category),
       new_person: z.string().optional().describe(w.change_expense.args.new_person),

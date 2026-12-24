@@ -179,7 +179,7 @@ export function memberName(member: Pick<MemberRow, "first_name" | "last_name">):
   return last || "?";
 }
 
-function namesById(members: MemberRow[]): Map<string, string> {
+export function namesById(members: MemberRow[]): Map<string, string> {
   return new Map(members.map((m) => [m.id, memberName(m)]));
 }
 

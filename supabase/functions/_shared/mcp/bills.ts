@@ -29,7 +29,7 @@ import {
 import { assertDate, belgradeToday, type Today } from "./dates.ts";
 import { billMoney, billMovedOn, isOneTime, rateDay, waitingDueDate } from "./moneyChanges.ts";
 import type { NewMoney, StoredBill } from "./moneyChanges.ts";
-import { type Named, resolveByName, sameName } from "./names.ts";
+import { membersToAdd, type Named, nameList, resolveByName, sameName } from "./names.ts";
 import { appLinks, money } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import {
@@ -49,9 +49,11 @@ import {
   assertAmount,
   changedText,
   cleanText,
-  type ExpenseCurrency,
+  type Currency,
   type MoneyColumns,
+  moneyPatch,
   oneLine,
+  removeClash,
   srMoney,
   uniqueById,
 } from "./writes.ts";
@@ -69,10 +71,6 @@ export interface BillOverrideRow extends PaymentOverrideRow {
 
 /** What `useUpsertPaymentOverride` writes besides the bill and the family. */
 export type BillOverride = Omit<BillOverrideRow, "payment_id">;
-
-function names(people: Named[]): string {
-  return people.map((p) => p.name).join(", ");
-}
 
 // ──── A bill's reminder ────
 
@@ -129,7 +127,7 @@ export interface BillRepeatArgs {
 export interface AddBillArgs {
   name: string;
   amount: number;
-  currency?: ExpenseCurrency;
+  currency?: Currency;
   amount_changes?: boolean;
   due_date: string;
   repeat?: BillRepeatArgs;
@@ -152,7 +150,7 @@ export interface PlannedBill {
   description: string | null;
   /** In `currency`. */
   amount: number;
-  currency: ExpenseCurrency;
+  currency: Currency;
   /** The day whose rate a foreign amount gets, null for RSD. */
   rateDate: string | null;
   isVariable: boolean;
@@ -313,13 +311,13 @@ export function addBillResult(input: {
     `${planned.isVariable ? "okvirno " : ""}${srMoney(input.money)}`,
     ...(repeat.is_recurring ? [srBillRepeat(repeat), `prvi rok ${due}`] : [`rok ${due}`]),
     planned.category ? `kategorija ${planned.category.name}` : "bez kategorije",
-    ...(people.length > 0 && peopleSaved ? [`za koga: ${names(people)}`] : []),
+    ...(people.length > 0 && peopleSaved ? [`za koga: ${nameList(people)}`] : []),
     ...(planned.description ? [`opis ${quoted(planned.description)}`] : []),
     ...(reminder ? [reminder] : []),
   ];
   const unsaved =
     people.length > 0 && !peopleSaved
-      ? ` Za koga je (${names(people)}) nije sačuvano: dodaj to u aplikaciji.`
+      ? ` Za koga je (${nameList(people)}) nije sačuvano: dodaj to u aplikaciji.`
       : "";
   const past = planned.dueDate < today ? " Pažnja: rok je u prošlosti." : "";
   const audience = reminder ? reminderAudience([{ personal: false }]) : "";
@@ -338,7 +336,7 @@ export interface ChangeBillArgs {
   new_name?: string;
   new_description?: string;
   new_amount?: number;
-  new_currency?: ExpenseCurrency;
+  new_currency?: Currency;
   new_category?: string;
   remind_days_before?: number;
   add_for_members?: string[];
@@ -427,8 +425,7 @@ export function planChangeBill(
     (remove.has("description") && args.new_description !== undefined) ||
     (remove.has("category") && args.new_category !== undefined) ||
     (remove.has("reminder") && days !== undefined);
-  if (clash)
-    throw new ToolError("remove names something this call also sets. Pass one of the two.");
+  if (clash) throw removeClash();
   const name = args.new_name === undefined ? bill.name : oneLine(args.new_name);
   if (!name) throw new ToolError("new_name is empty.");
   if (days !== undefined && cancelled) {
@@ -462,15 +459,10 @@ export function planChangeBill(
     asked && billMoney(asked, asked.currency === "RSD" ? null : (rate ?? bill.exchange_rate));
   const patch: BillPatch = {
     ...Object.fromEntries(Object.entries(after).filter(differs)),
-    // These four describe one amount, so they go together, as in `useUpdatePayment`.
-    ...(columns && Object.entries(columns).some(differs) ? columns : {}),
+    ...moneyPatch(bill, columns),
   };
 
-  const added: Named[] = [];
-  for (const value of args.add_for_members ?? []) {
-    const person = resolveByName(ctx.members, value, "member");
-    if ([...ctx.people, ...added].every((p) => p.id !== person.id)) added.push(person);
-  }
+  const { added, narrowed } = membersToAdd(args.add_for_members, ctx.people, ctx.members);
 
   const said: string[] = [];
   let ending = "";
@@ -517,10 +509,9 @@ export function planChangeBill(
   }
   // Someone asked for who is there already: said, so nobody reads it as added.
   if (args.add_for_members?.length && added.length === 0) {
-    said.push(`za koga je i dalje: ${names(ctx.people)}`);
+    said.push(`za koga je i dalje: ${nameList(ctx.people)}`);
   }
   if (cancelled) ending += " Plaćanje je i dalje otkazano.";
-  const narrowed = ctx.people.length === 0 && added.length > 0 && added.length < ctx.members.length;
   return { patch, added, narrowed, said, ending };
 }
 
@@ -536,14 +527,14 @@ export function changeBillResult(input: {
   const said = [...input.change.said];
   if (added.length > 0 && input.peopleSaved) {
     const before = narrowed ? " (pre je bilo za celu porodicu)" : "";
-    said.push(`za koga je sada: ${names([...people, ...added])}${before}`);
+    said.push(`za koga je sada: ${nameList([...people, ...added])}${before}`);
   }
   // Taking a member off deletes a row, which only the app does.
   let after = "";
   if (added.length > 0) {
     after = input.peopleSaved
       ? " Član se skida samo u aplikaciji."
-      : ` Za koga je (${names(added)}) nije sačuvano: dodaj to u aplikaciji.`;
+      : ` Za koga je (${nameList(added)}) nije sačuvano: dodaj to u aplikaciji.`;
   }
   return {
     done: `${sentence(`Izmenjeno plaćanje „${bill.name}": ${said.join("; ")}`)}${after}${ending}`,
