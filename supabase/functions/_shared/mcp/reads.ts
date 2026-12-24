@@ -2,7 +2,8 @@
 //
 // What the read tools answer (plan 019, 6.6), built from rows the shell
 // (functions/mcp/index.ts) has already fetched with the member's own token. The
-// two newer reads have their own files: receiptItems.ts and schoolDays.ts.
+// newer reads are in files of their own: receiptItems.ts, schoolDays.ts,
+// bills.ts (`list_payment_history`) and incomes.ts (`list_incomes`).
 // Each answer mirrors an app screen, so an AI app and the app never disagree:
 // `get_agenda` is `useAgenda`, `list_expenses` and `get_budget_month` are the
 // Money and Budget pages, `search` is the global search. Two answers hold more

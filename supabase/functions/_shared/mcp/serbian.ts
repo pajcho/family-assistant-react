@@ -61,8 +61,8 @@ const MONTH_NAMES = [
 ];
 
 /**
- * Said when a write pushes to every other member: a new event, a new family
- * list, or a family task with a due date and no assignee.
+ * Said when a write pushes to every other member: a new event, a new bill, a new
+ * family list, or a family task with a due date and no assignee.
  */
 export const PUSHED = " Ostali članovi dobijaju obaveštenje.";
 
