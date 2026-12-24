@@ -1516,8 +1516,9 @@ owner knows about: it needs a migration.
 **A changed event reminder goes out again.** 7.5 fixed this for tasks.
 `send-due-pushes` remembered a sent event reminder by the event alone, so an
 event that was moved, or got another reminder, after its first push sent
-nothing, in the app too. The date, the start time and the offset are part of the
-key now (`planEventReminders` in `send-due-pushes/plan.ts`).
+nothing until the push log dropped that row, after 7 days, in the app too. The
+date, the start time and the offset are part of the key now
+(`planEventReminders` in `send-due-pushes/plan.ts`).
 
 **Not marked in the history.** Members of an event are outside the change history
 for every member (`event_participants` has no audit trigger), so one an AI app
@@ -2149,8 +2150,8 @@ Haiku, which showed what the last four points below are about. The sentences wit
 their expected calls and results are in `research/25-the-small-gaps.md` next to
 the map.
 
-Opus did what was expected in all of them. With the final texts Haiku does not
-every time in three:
+Opus did what was expected in all of them. Haiku still does not every time in
+five:
 
 - "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 5 runs did
   not look and added a second one.
@@ -2158,6 +2159,11 @@ every time in three:
   it Ana's alone, and said so.
 - "Za Avalu se nalazimo ispred škole, zapiši": 3 of 4 runs take Avala for a
   person and ask who that is. Nothing is written.
+- "Platio sam sve što kasni", with three late bills: it pays the two with a fixed
+  amount at once and asks only about the third, as in 11.6. It ran once, and the
+  text of `mark_payment_paid` is release 3's.
+- "Imam pregled u petak u podne": 6 of 8 runs added it for the whole family, not
+  for the member who said it.
 
 What the round changed:
 
