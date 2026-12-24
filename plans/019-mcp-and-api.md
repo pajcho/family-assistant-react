@@ -1491,6 +1491,8 @@ task. A scan of every tool against the app's forms found more gaps of that size
 - `add_event` tells the AI app to look at that day first, and `add_tasks` at the
   list, so more about something that is there becomes a change and not a second
   event or item (11.7).
+- `search` lets the last vowel of a longer word differ, and other words stand in
+  between: "Avala" finds "Izlet na Avalu". The app's own search does not.
 
 **Rules, on top of 7.5's.**
 
@@ -2142,22 +2144,33 @@ After a change to a text, run the sentences it touches again on both models.
 Done as in 11.6: first 36 sentences, 28 for what 7.6 adds and 8 older ones whose
 tools changed. Opus 5.6 did what was expected in all 36, Haiku 5.5 in 33. After
 the text fixes below, the sentences they touch ran again on both models, with 16
-new ones and the rest of release 3's. One was still not as expected: "Za Avalu
-se nalazimo ispred škole" makes Haiku take Avala for a person and ask who that
-is. The sentences with their expected calls and results are in
-`research/25-the-small-gaps.md` next to the map.
+new ones and the rest of release 3's. Then 47 of them ran four more times on
+Haiku, which showed what the last four points below are about. The sentences with
+their expected calls and results are in `research/25-the-small-gaps.md` next to
+the map.
+
+Opus did what was expected in all of them. With the final texts Haiku does not
+every time in three:
+
+- "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 5 runs did
+  not look and added a second one.
+- "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of 8 runs made
+  it Ana's alone, and said so.
+- "Za Avalu se nalazimo ispred škole, zapiši": 3 of 4 runs take Avala for a
+  person and ask who that is. Nothing is written.
 
 What the round changed:
 
 - "Zubar u subotu je kod doktorke Ilić, upiši to", with the dentist already in
   the calendar: Haiku added a second event, which also notifies the family. A
   line in `add_event` about telling more did not help, an order to look at that
-  day first did, 4 times out of 4. A second dentist on the same day is still
+  day first did, in all 17 runs since. A second dentist on the same day is still
   added.
 - "Kafa na spisku za kupovinu, piši da treba mlevena": Haiku added a second
   coffee, and with a line about telling more only 5 of 9 runs of sentences like it
-  came out right. `add_tasks` now says to look at the list first, and all 9 did.
-  "Dodaj kafu" now also hears that it is on the list already.
+  came out right. `add_tasks` now says to look at the list first, and all 27 runs
+  since came out right. "Dodaj kafu" now also hears that it is on the list
+  already.
 - "Roditeljski večeras je u učionici 14, a ne 12": Haiku put 14 in the note and
   left 12 in the description. `new_description` now takes a correction of what
   the description says, not only the word "opis".
@@ -2166,18 +2179,33 @@ What the round changed:
 - "Račun iz Maxija od subote prebaci u Izlaske", with one more from Maxi on
   Wednesday: Haiku read it as since Saturday, and in 3 of 8 runs moved both. It is
   the only time a record nobody meant was changed. `change_expense` now says which
-  one that is and never to change them all: 7 of 7 after it.
+  one that is and never to change them all: 11 of 11 after it.
 - "Kupila sam kafu, jaja i čokoladu", with no chocolate on the list: in 2 of 8
-  runs Haiku added it only to mark it. `complete_tasks` now forbids that: 6 of 6
-  after it.
+  runs Haiku added it only to mark it. `complete_tasks` now forbids that: 10 of
+  10 after it.
+- "Imam pregled u petak u podne", which is not in the calendar: told to look at
+  the day first, Haiku asked in 2 of 4 runs whether to add it. `add_event` now
+  says to add it without asking: 8 of 8 after it.
+- "Dodaj Anu na izlet na Avalu": Haiku made it Ana's alone in 3 of 4 runs. In the
+  fourth it said there is no such outing, because `search` did not find "Avalu"
+  by "Avala". `change_event` now says that everybody is on it already, and
+  `search` finds it.
+- "Roditeljski večeras je u učionici 14, a ne 12" again: 1 of 4 runs still left
+  the 12 in the description. `new_note` now leaves to the description what it
+  says already: 4 of 4 after it.
+- An outing whose day the member did not say: 1 of 4 runs added it for today.
+  `add_event` now says never to guess the day, and "Ana ide kod Marka na
+  rođendan, upiši" is answered with a question 4 times out of 4.
 
 Worth keeping in mind for the next round:
 
 - "Look there first" works where "never add a second one" does not. It costs one
   read.
-- One run per sentence hides a mistake that comes up once in four: the last two
-  above showed only when the sentences ran again. Run a sentence that writes a few
-  times on Haiku.
+- One run per sentence hides a mistake that comes up once in four: the last six
+  above showed only when the sentences ran again. Run a sentence that writes at
+  least four times on Haiku.
+- A new order in a text can break an older sentence: "look at that day first"
+  made Haiku ask about a new event. Run the older ones again too.
 - "Podseti nas sat vremena pre zubara": 60 minutes is not a choice for an event.
   Both models say so and offer 30 minutes, or a task with a reminder.
 
