@@ -631,6 +631,7 @@ describe("search", () => {
               occurrence_date: "2026-12-22",
               action: "reschedule",
               override_date: "2026-12-28",
+              reason: null,
             },
           ],
         },
