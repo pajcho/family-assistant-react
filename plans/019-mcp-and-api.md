@@ -2193,8 +2193,7 @@ seven:
 - "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of the last 34
   runs made it Ana's alone, and said so.
 - "Ana u nedelju ide na izlet na Avalu, upiši", the same outing: 13 of the last 22
-  runs wrote "Ide Ana." or the like in its note, and said so. None added a second
-  event.
+  runs wrote "Ide Ana." or the like in its note. None added a second event.
 - "Za Avalu se nalazimo ispred škole, zapiši": 18 of the last 20 runs did not look
   for the event. Most took Avala for a person, 17 asked, and one made a private
   task "Ana - ispred škole" and said so. It is the likeness to Ana: "Za Mirjanu
@@ -2204,8 +2203,9 @@ seven:
   20 runs also ticked an item nobody named, saw it, put it back and said so.
 - "Za slavu kod Mirjane ne nosimo vino nego rakiju, ispravi": 1 of the last 11 runs
   put the correction in the note and left the wine in the description.
-- "Platio sam sve što kasni", with three late bills: all 11 runs paid the two with a
-  fixed amount at once and asked only about the third, as in 11.6. The text of
+- "Platio sam sve što kasni", with three late bills: all 5 runs whose chats were read
+  paid the two with a fixed amount at once and asked only about the third, as in
+  11.6. The 6 later runs ended with the same three payments. The text of
   `mark_payment_paid` is release 3's.
 
 What the round changed:
