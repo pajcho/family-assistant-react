@@ -78,6 +78,9 @@ describe("change_event", () => {
       description: "Druga učionica",
       remind_minutes_before: 15,
     });
+    // A note saved with line breaks, before release 4, and sent back as it is.
+    const note = "Poneti:\n- svesku";
+    expect(() => change({ new_note: note }, { notes: note })).toThrow("je već takav");
   });
 
   it("says which event it was, what changed and what a text was before", () => {

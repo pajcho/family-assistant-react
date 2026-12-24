@@ -96,8 +96,9 @@ export function oneLine(value: string | null | undefined): string | null {
 
 /**
  * A text that a change may replace: what the call gives, else what is there
- * now. Taking it off is a word of its own (`remove`), so an empty one is an
- * error, not a way to lose it.
+ * now. One that differs only in what `clean` evens out is the same text. Taking
+ * it off is a word of its own (`remove`), so an empty one is an error, not a way
+ * to lose it.
  */
 export function changedText(
   field: string,
@@ -109,7 +110,7 @@ export function changedText(
   const text = clean(given);
   if (!text)
     throw new ToolError(`new_${field} is empty. To take it off, pass remove: ["${field}"].`);
-  return text;
+  return text === clean(now) ? now : text;
 }
 
 /** Members as names resolve them: the app's display name. */
