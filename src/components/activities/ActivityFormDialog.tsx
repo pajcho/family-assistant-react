@@ -73,34 +73,26 @@ export function ActivityFormDialog({
   const fallbackPersonId = defaultPersonId ?? people[0]?.id ?? "";
   const stack = useSheetStack<View>(open, onOpenChange, { kind: "form" });
   const seedName = activity ? undefined : initialName;
-  const [form, setForm] = useState<ActivityFormState>(() => ({
+  const seed: ActivityFormState = {
     ...initialActivityFormState(activity, existingRules, existingPersonIds, fallbackPersonId),
     ...(seedName ? { name: seedName } : null),
-  }));
+  };
+  const [form, setForm] = useState(seed);
   const { reset: resetStack } = stack;
 
-  // Reseed on every open, and while open whenever the edited activity (or
-  // its async-loaded rules / participants) changes - same semantics the form
-  // had when it owned the state. Adjusted during render against the inputs it
-  // was last seeded from (compared by identity, like effect deps), so the
-  // stale form never paints. `resetStack` is this component's own state setter
-  // (via `useSheetStack`), so it is safe here.
-  const seedInputs = [
-    open,
-    activity,
-    initialName,
-    existingRules,
-    existingPersonIds,
-    fallbackPersonId,
-  ] as const;
-  const [seededFrom, setSeededFrom] = useState(seedInputs);
-  if (seedInputs.some((input, i) => !Object.is(input, seededFrom[i]))) {
-    setSeededFrom(seedInputs);
-    if (open) {
-      setForm({
-        ...initialActivityFormState(activity, existingRules, existingPersonIds, fallbackPersonId),
-        ...(activity ? null : initialName ? { name: initialName } : null),
-      });
+  // Reseed on every open, and while open when the seed changes, because its rules
+  // and participants can load after the form opened. Compared serialized, because
+  // callers pass fresh arrays. Once a save started, the open form is not reseeded any
+  // more: when a save stops halfway the lists reload, and the form holds what still has
+  // to be saved. Adjusted during render, so the stale form never paints. `resetStack`
+  // is this component's own state setter (via `useSheetStack`), so it is safe here.
+  const seedKey = open ? JSON.stringify(seed) : null;
+  const [seededFor, setSeededFor] = useState(seedKey);
+  if (seedKey !== seededFor) {
+    setSeededFor(seedKey);
+    const isOpening = seededFor === null;
+    if (open && (isOpening || !(saving || error))) {
+      setForm(seed);
       resetStack();
     }
   }
