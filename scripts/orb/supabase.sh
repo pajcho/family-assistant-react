@@ -64,8 +64,6 @@ printf '%s\n' "$functions_env_hash" >"$applied_hash_file"
 
 # Database side of the functions. Triggers and pg_cron send X-Cron-Secret
 # from the vault entry cron_secret, so it must match the functions' secret.
-# The gcal-sync job from the migrations calls the production URL; point this
-# database's copy at its own functions instead.
 project_id="$(sed -nE 's/^project_id = "(.*)"/\1/p' supabase/config.toml)"
 docker exec -i "supabase_db_$project_id" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
 	-v cron_secret="$(env_get CRON_SECRET)" >/dev/null <<'SQL'
@@ -74,10 +72,6 @@ SELECT CASE
   THEN (SELECT vault.update_secret(id, :'cron_secret') FROM vault.secrets WHERE name = 'cron_secret')::text
   ELSE vault.create_secret(:'cron_secret', 'cron_secret', 'Local orb secret for pg_cron and triggers')::text
 END;
-SELECT cron.alter_job(jobid, command := replace(command,
-  '''https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/gcal-sync''',
-  'edge_functions_base_url() || ''/gcal-sync'''))
-FROM cron.job WHERE jobname = 'gcal-sync-every-15-min' AND command LIKE '%supabase.co%';
 SQL
 
 # The browser reaches Supabase through the dev server's /supabase proxy
