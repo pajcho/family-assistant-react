@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   DAILY_INTERVAL_OPTIONS,
@@ -9,7 +9,11 @@ import {
   taskDraftToCreateInput,
   WEEKLY_INTERVAL_OPTIONS,
 } from "@/components/tasks/taskDraft";
-import { EVENT_REMINDER_OPTIONS } from "@/components/ui/reminder-select";
+import {
+  MONTHLY_INTERVAL_OPTIONS as BILL_MONTHLY_OPTIONS,
+  WEEKLY_INTERVAL_OPTIONS as BILL_WEEKLY_OPTIONS,
+} from "@/components/payments/PaymentForm";
+import { EVENT_REMINDER_OPTIONS, PAYMENT_REMINDER_OPTIONS } from "@/components/ui/reminder-select";
 import { eventLocalFireTime } from "../../send-due-pushes/plan.ts";
 import type { TaskOccurrenceRecord } from "../expandTask.ts";
 import type { Today } from "./dates.ts";
@@ -22,6 +26,8 @@ import {
   newSeries,
   NO_REMINDER,
   NO_REPEAT,
+  PAYMENT_REMIND_DAYS,
+  PAYMENT_REPEAT_EVERY,
   REPEAT_EVERY,
   reminderAudience,
   reminderMinute,
@@ -34,6 +40,9 @@ import {
   taskReminder,
   taskRepeatColumns,
 } from "./schedule.ts";
+
+// The payment form reads the exchange rate, and this module needs the app's env.
+vi.mock("@/lib/supabase", () => ({ supabase: {} }));
 
 // Sunday 2026-12-20, 10:00.
 const NOW: Today = {
@@ -57,6 +66,11 @@ describe("the choices", () => {
       day: values(DAILY_INTERVAL_OPTIONS),
       week: values(WEEKLY_INTERVAL_OPTIONS),
       month: values(MONTHLY_INTERVAL_OPTIONS),
+    });
+    expect(PAYMENT_REMIND_DAYS).toEqual(values(PAYMENT_REMINDER_OPTIONS));
+    expect(PAYMENT_REPEAT_EVERY).toEqual({
+      week: values(BILL_WEEKLY_OPTIONS),
+      month: values(BILL_MONTHLY_OPTIONS),
     });
   });
 });
