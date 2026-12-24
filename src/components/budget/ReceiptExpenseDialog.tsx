@@ -227,6 +227,9 @@ export function ReceiptExpenseDialog({
   const [splitError, setSplitError] = useState<string | null>(null);
   // The extra open in the "extra" sub-view: null while adding a new one.
   const [editingExtra, setEditingExtra] = useState<Expense | null>(null);
+  // Made at the first try to save a new extra and kept, so that saving again after an
+  // error sends the same id.
+  const [newExtraId, setNewExtraId] = useState<string | null>(null);
   const [extraDraft, setExtraDraft] = useState<ExpenseExtraDraft>(NEW_EXTRA_DRAFT);
   const [extraError, setExtraError] = useState<string | null>(null);
   const [merchantDraft, setMerchantDraft] = useState("");
@@ -395,6 +398,7 @@ export function ReceiptExpenseDialog({
 
   const openExtra = (target: Expense | null) => {
     setEditingExtra(target);
+    setNewExtraId(null);
     setExtraDraft(
       target ? { amount: String(target.amount), note: target.note ?? "" } : NEW_EXTRA_DRAFT,
     );
@@ -404,6 +408,9 @@ export function ReceiptExpenseDialog({
 
   const handleSaveExtra = async () => {
     if (!expense || extraAmount == null) return;
+    // A saved extra is still there while its sheet slides away, and a second tap must
+    // not save it again.
+    if (stack.view !== "extra") return;
     setExtraError(null);
     const note = extraDraft.note.trim() || null;
     try {
@@ -413,8 +420,11 @@ export function ReceiptExpenseDialog({
           payload: { amount: extraAmount, note },
         });
       } else {
+        const id = newExtraId ?? crypto.randomUUID();
+        setNewExtraId(id);
         // Date, category, person and link come from this receipt (DB trigger).
         await createExpense.mutateAsync({
+          id,
           amount: extraAmount,
           spent_on: expense.spent_on,
           note,
