@@ -68,6 +68,7 @@ import {
   eventWhen,
   lowerFirst,
   PUSHED,
+  quoted,
   sentence,
   srAmount,
   srDate,
@@ -83,6 +84,23 @@ import {
 export function cleanText(value: string | null | undefined): string | null {
   const text = value?.trim();
   return text ? text : null;
+}
+
+/**
+ * A text that a change may replace: what the call gives, else what is there
+ * now. Taking it off is a word of its own (`remove`), so an empty one is an
+ * error, not a way to lose it.
+ */
+export function changedText(
+  field: string,
+  given: string | undefined,
+  now: string | null,
+): string | null {
+  if (given === undefined) return now;
+  const text = cleanText(given);
+  if (!text)
+    throw new ToolError(`new_${field} is empty. To take it off, pass remove: ["${field}"].`);
+  return text;
 }
 
 /** Members as names resolve them: the app's display name. */
@@ -255,6 +273,7 @@ export const MAX_TASK_ITEMS = 50;
 
 export interface TaskItemArgs {
   title: string;
+  description?: string;
   due_date?: string;
   due_time?: string;
   assignees?: string[];
@@ -275,7 +294,7 @@ export interface NewTask extends RepeatColumns, ReminderColumns {
   list_id: string | null;
   name: string;
   sort_order: number;
-  description: null;
+  description: string | null;
   due_date: string | null;
   due_time: string | null;
   completion_mode: TaskCompletionMode;
@@ -379,7 +398,7 @@ export function prepareAddTasks(input: {
         list_id: list?.id ?? null,
         name,
         sort_order: input.maxSortOrder + index + 1,
-        description: null,
+        description: cleanText(item.description),
         due_date: dueDate,
         due_time: dueTime,
         ...repeat,
@@ -421,7 +440,8 @@ export function addTasksResult(input: {
       assigneesSaved && task.assignees.length > 0
         ? ` [${task.assignees.map((a) => a.name).join(", ")}${own}]`
         : "";
-    return `${task.row.name}${plannedWhen(task, today)}${who}`;
+    const more = task.row.description ? `, opis ${quoted(task.row.description)}` : "";
+    return `${task.row.name}${plannedWhen(task, today)}${who}${more}`;
   };
 
   const where = list ? `u listu „${list.name}"` : "u Inbox";

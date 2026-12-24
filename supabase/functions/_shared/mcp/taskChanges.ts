@@ -39,8 +39,8 @@ import {
   repeatReminderText,
   taskReminder,
 } from "./schedule.ts";
-import { PUSHED, sentence, srDate, srList } from "./serbian.ts";
-import { assertId, cleanText, MAX_TASK_ITEMS } from "./writes.ts";
+import { PUSHED, quoted, sentence, srDate, srList, wasNow } from "./serbian.ts";
+import { assertId, changedText, cleanText, MAX_TASK_ITEMS } from "./writes.ts";
 
 // ──── create_list ────
 
@@ -425,10 +425,11 @@ function dueText(date: string, time: string | null, today: string): string {
 
 // ──── change_task ────
 
-export const REMOVABLE = ["date", "time", "reminder"] as const;
+export const REMOVABLE = ["description", "date", "time", "reminder"] as const;
 
 export interface ChangeTaskArgs {
   new_title?: string;
+  new_description?: string;
   new_date?: string;
   new_time?: string;
   remind_minutes_before?: number;
@@ -439,6 +440,7 @@ export interface ChangeTaskArgs {
 /** The `tasks` columns change_task can touch. */
 export interface TaskPatch extends ReminderColumns {
   name: string;
+  description: string | null;
   due_date: string | null;
   due_time: string | null;
 }
@@ -470,7 +472,8 @@ export function planChangeTask(
   const clash =
     (remove.has("date") && (args.new_date || args.new_time || remindGiven)) ||
     (remove.has("time") && args.new_time) ||
-    (remove.has("reminder") && remindGiven);
+    (remove.has("reminder") && remindGiven) ||
+    (remove.has("description") && args.new_description !== undefined);
   if (clash)
     throw new ToolError("remove names something this call also sets. Pass one of the two.");
 
@@ -482,6 +485,10 @@ export function planChangeTask(
   }
   const name = args.new_title === undefined ? task.name : cleanText(args.new_title);
   if (!name) throw new ToolError("new_title is empty.");
+  const oldDescription = cleanText(task.description);
+  const description = remove.has("description")
+    ? null
+    : changedText("description", args.new_description, oldDescription);
 
   const oldTime = hhmm(task.due_time);
   const date = remove.has("date")
@@ -509,12 +516,13 @@ export function planChangeTask(
 
   const before: TaskPatch = {
     name: task.name,
+    description: oldDescription,
     due_date: task.due_date,
     due_time: oldTime,
     remind_minutes_before: task.remind_minutes_before,
     remind_days_before: task.remind_days_before,
   };
-  const after: TaskPatch = { name, due_date: date, due_time: time, ...reminder };
+  const after: TaskPatch = { name, description, due_date: date, due_time: time, ...reminder };
   const patch: Partial<TaskPatch> = Object.fromEntries(
     Object.entries(after).filter(([column, value]) => before[column as keyof TaskPatch] !== value),
   );
@@ -524,6 +532,9 @@ export function planChangeTask(
 
   const said: string[] = [];
   if (patch.name !== undefined) said.push(`novi naziv je „${name}"`);
+  if (patch.description !== undefined) {
+    said.push(wasNow("opis", quoted(oldDescription), quoted(description), "bio"));
+  }
   if (repeats && patch.due_time !== undefined) {
     said.push(
       time

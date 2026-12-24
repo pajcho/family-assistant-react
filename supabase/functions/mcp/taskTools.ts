@@ -102,6 +102,7 @@ export function registerTaskTools(server: McpServer, deps: Deps): void {
     z.object({
       task_id: z.string().describe(w.change_task.args.task_id),
       new_title: z.string().optional().describe(w.change_task.args.new_title),
+      new_description: z.string().optional().describe(w.change_task.args.new_description),
       new_date: z.string().optional().describe(w.change_task.args.new_date),
       new_time: z.string().optional().describe(w.change_task.args.new_time),
       remind_minutes_before: z

@@ -301,6 +301,29 @@ describe("add_tasks", () => {
     });
   });
 
+  it("saves a description and says it, cut when it is long", () => {
+    const tasks = prepareTasks({
+      items: [
+        { title: "Bojler", description: " Curi.\n- model Tiki ", due_date: "2026-12-21" },
+        { title: "Filter", description: " " },
+        { title: "Krečenje", description: "š".repeat(201) },
+      ],
+      list: SHOPPING,
+      callerId: NIKOLA.id,
+      members: MEMBERS,
+      maxSortOrder: 0,
+    });
+    expect(tasks.map((t) => t.row.description)).toEqual([
+      "Curi.\n- model Tiki",
+      null,
+      "š".repeat(201),
+    ]);
+    const said = { list: SHOPPING, tasks, assigneesSaved: true, callerId: NIKOLA.id };
+    expect(tasksResult({ ...said, today: TODAY, appUrl: APP }).done).toContain(
+      `Bojler (rok: ponedeljak 21. decembra), opis „Curi. - model Tiki"; Filter; Krečenje, opis „${"š".repeat(200)}...".`,
+    );
+  });
+
   it("keeps a task with no list private to its author, as the app does", () => {
     const tasks = prepareTasks({
       items: [{ title: "Platiti račun za struju", due_date: "2026-12-21" }],

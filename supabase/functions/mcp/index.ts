@@ -413,6 +413,7 @@ function buildServer(deps: Deps): McpServer {
         .array(
           z.object({
             title: z.string(),
+            description: z.string().optional().describe(w.add_tasks.args["items.description"]),
             due_date: z.string().optional().describe(w.add_tasks.args["items.due_date"]),
             due_time: z.string().optional().describe(w.add_tasks.args["items.due_time"]),
             assignees: z.array(z.string()).optional().describe(w.add_tasks.args["items.assignees"]),

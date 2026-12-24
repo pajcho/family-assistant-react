@@ -302,6 +302,32 @@ describe("change_task", () => {
     });
   });
 
+  it("changes the description, and says the old one and the new one", () => {
+    const said = (description: string | null, args: Parameters<typeof planChangeTask>[1]) => {
+      const ctx = context({ task: task({ description }) });
+      const { patch, said } = planChangeTask(ctx, args, NOW);
+      return { patch, said };
+    };
+    expect(said(null, { new_description: " Bojler curi.\n- model: Tiki " })).toEqual({
+      patch: { description: "Bojler curi.\n- model: Tiki" },
+      said: ['opis je sada „Bojler curi. - model: Tiki"'],
+    });
+    expect(said("Bojler curi", { new_description: "Bojler curi, model Tiki" })).toEqual({
+      patch: { description: "Bojler curi, model Tiki" },
+      said: ['opis je bio „Bojler curi", sada je „Bojler curi, model Tiki"'],
+    });
+    expect(said("Bojler curi", { remove: ["description"] })).toEqual({
+      patch: { description: null },
+      said: ['opis je sklonjen (bio je „Bojler curi")'],
+    });
+    // An empty text never takes the old one off by accident.
+    expect(() => said("Bojler curi", { new_description: " " })).toThrow(
+      'new_description is empty. To take it off, pass remove: ["description"].',
+    );
+    expect(() => said("Bojler curi", { new_description: "Bojler curi" })).toThrow("je već takav");
+    expect(() => said(null, { remove: ["description"] })).toThrow("je već takav");
+  });
+
   it("leaves the row the app's form leaves after the same edit", () => {
     const stored = task({ due_time: "17:00:00", remind_minutes_before: 30 });
     const cases = [
@@ -381,11 +407,20 @@ describe("change_task", () => {
     );
   });
 
-  it("on a repeating task changes the title, the time and the reminder, for every repeat", () => {
+  it("on a repeating task changes the title, description, time and reminder, for every repeat", () => {
     const ctx = context({ task: trash({ due_time: "19:00:00" }) });
-    const change = planChangeTask(ctx, { new_time: "20:00", remind_minutes_before: 15 }, NOW);
-    expect(change.patch).toEqual({ due_time: "20:00", remind_minutes_before: 15 });
+    const change = planChangeTask(
+      ctx,
+      { new_description: "Plava kanta", new_time: "20:00", remind_minutes_before: 15 },
+      NOW,
+    );
+    expect(change.patch).toEqual({
+      description: "Plava kanta",
+      due_time: "20:00",
+      remind_minutes_before: 15,
+    });
     expect(change.said).toEqual([
+      'opis je sada „Plava kanta"',
       "sva ponavljanja su bila u 19:00, sada su u 20:00",
       "podsetnik 15 minuta ranije, prvi u ponedeljak 21. decembra u 19:45",
     ]);
@@ -405,9 +440,14 @@ describe("change_task", () => {
     const ctx = context({ task: task({ due_time: "17:00:00" }) });
     expect(() => planChangeTask(ctx, {}, NOW)).toThrow('Zadatak „Zvati majstora" je već takav.');
     expect(() => planChangeTask(ctx, { new_time: "17:00" }, NOW)).toThrow("je već takav");
-    expect(() => planChangeTask(ctx, { remove: ["time"], new_time: "18:00" }, NOW)).toThrow(
-      "remove names something this call also sets",
-    );
+    for (const clash of [
+      { remove: ["time"], new_time: "18:00" },
+      { remove: ["description"], new_description: "Bojler" },
+    ] satisfies Parameters<typeof planChangeTask>[1][]) {
+      expect(() => planChangeTask(ctx, clash, NOW)).toThrow(
+        "remove names something this call also sets",
+      );
+    }
     expect(() => planChangeTask(ctx, { new_title: " " }, NOW)).toThrow("new_title is empty.");
     expect(() =>
       planChangeTask(context({ task: task({ due_date: null }) }), { new_time: "18:00" }, NOW),

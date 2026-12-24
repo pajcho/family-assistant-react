@@ -24,7 +24,7 @@ import { assertDate } from "./dates.ts";
 import { type Named, resolveByName } from "./names.ts";
 import { appLinks } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
-import { sentence, srAmount, srCount, srDate, srDay, srOnDate } from "./serbian.ts";
+import { quoted, sentence, srAmount, srCount, srDate, srDay, srOnDate, wasNow } from "./serbian.ts";
 import {
   assertAmount,
   assertId,
@@ -206,12 +206,6 @@ export function planChangeExpense(
   return patch;
 }
 
-/** "kategorija je bila Hrana, sada je Kuća", with either half left out when empty. */
-function wasNow(what: string, was: string | null, now: string | null, gender: "bio" | "bila") {
-  if (was && now) return `${what} je ${gender} ${was}, sada je ${now}`;
-  return now ? `${what} je sada ${now}` : `${what} je sklonjena (${gender} je ${was})`;
-}
-
 /** Names the old and the new value of everything, so the member can ask for the old one back. */
 export function changeExpenseResult(input: {
   expense: StoredExpense;
@@ -225,7 +219,6 @@ export function changeExpenseResult(input: {
   const after = { ...expense, ...patch };
   const nameOf = (items: Named[], id: string | null) =>
     items.find((item) => item.id === id)?.name ?? null;
-  const quoted = (text: string | null) => (text ? `„${text}"` : null);
 
   const said: string[] = [];
   if (srMoney(after) !== srMoney(expense)) {

@@ -131,6 +131,10 @@ const BY_NAME = "by name as get_family shows it (diacritics optional), or by id.
 
 const WHY = "Why, in the member's words.";
 
+/** A description or a note is replaced, so an AI app that adds to one sends the old text too. */
+const WHOLE_TEXT =
+  "The whole new text, which replaces the old one: to add to it, send the old text with the addition.";
+
 /**
  * The fields of an array argument are keyed `<argument>.<field>`. An argument
  * whose name says it all has no description.
@@ -158,6 +162,8 @@ export const WRITE_TOOL_TEXTS = {
     args: {
       list: `An existing list: ${BY_NAME} Leave out for no list.`,
       items: "1 to 50 items.",
+      "items.description":
+        "More about the task than its title, only if the member says it. A quantity goes in the title.",
       "items.due_date": "YYYY-MM-DD",
       "items.due_time": "HH:MM, needs due_date",
       "items.assignees": `Members who should do it: ${BY_NAME}`,
@@ -204,17 +210,19 @@ export const WRITE_TOOL_TEXTS = {
   change_task: {
     title: "Izmeni zadatak",
     description:
-      "Change a task's title, date, time or reminder. What is not given stays. For a repeating task only the title, time and reminder can change, for all its repeats: move one repeat with move_task_repeat. How it repeats, who does it and deleting are changed in the app only. A task cannot move to another list, in the app either. Write only what the member asked for in this chat.",
+      "Change a task's title, description, date, time or reminder. What is not given stays. For a repeating task only the title, description, time and reminder can change, for all its repeats: move one repeat with move_task_repeat. How it repeats, who does it and deleting are changed in the app only. A task cannot move to another list, in the app either. Write only what the member asked for in this chat.",
     args: {
       task_id: "From list_tasks, get_agenda or search.",
       new_title: "The whole new title.",
+      new_description: WHOLE_TEXT,
       new_date: "YYYY-MM-DD",
       new_time: "HH:MM, needs a date.",
       remind_minutes_before:
         "For a task with a time: 0 (at that time), 15, 30, 60 or 120. Only if the member asks to be reminded.",
       remind_days_before:
         "For a task with only a date: 0 (that morning), 1, 3, 7 or 14. Only if the member asks to be reminded.",
-      remove: 'What to take off: "date" (with it the time and the reminder), "time" or "reminder".',
+      remove:
+        'What to take off: "description", "date" (with it the time and the reminder), "time" or "reminder".',
     },
   },
   move_task_repeat: {
