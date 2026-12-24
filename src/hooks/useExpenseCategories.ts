@@ -47,6 +47,8 @@ export interface UseExpenseCategoriesResult {
   categories: ExpenseCategory[];
   byId: Map<string, ExpenseCategory>;
   isLoading: boolean;
+  /** An empty `categories` can also mean that it has not loaded yet, or that loading failed. */
+  isSuccess: boolean;
 }
 
 export function useExpenseCategories(): UseExpenseCategoriesResult {
@@ -64,7 +66,7 @@ export function useExpenseCategories(): UseExpenseCategoriesResult {
     return m;
   }, [categories]);
 
-  return { categories, byId, isLoading: query.isLoading };
+  return { categories, byId, isLoading: query.isLoading, isSuccess: query.isSuccess };
 }
 
 /**

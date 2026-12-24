@@ -17,7 +17,7 @@ type Row = Record<string, unknown>;
 const db = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   /** What the reads of a table find. The forms only need an answer, so most find nothing. */
-  reads: {} as Record<string, Row[]>,
+  reads: {} as Record<string, Row[] | Promise<Row[]>>,
   writes: 0,
   /** The write that goes wrong. */
   cut: null as { write: number; outcome: string } | null,
@@ -32,8 +32,8 @@ vi.mock("@/lib/supabase", () => ({
         {
           get: (_target, key) =>
             key === "then"
-              ? (resolve: (answer: unknown) => void) =>
-                  resolve({ data: db.reads[table] ?? [], error: null })
+              ? async (resolve: (answer: unknown) => void) =>
+                  resolve({ data: (await db.reads[table]) ?? [], error: null })
               : () => read,
         },
       );
@@ -335,7 +335,7 @@ it("keeps the place of a new category when the user saves again", async () => {
   expect(db.tables.expense_categories).toMatchObject([{ name: "2", sort_order: 5 }]);
 });
 
-it("adds the suggested categories once when the answer gets lost and the user taps again", async () => {
+function renderBudget() {
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
@@ -350,6 +350,11 @@ it("adds the suggested categories once when the answer gets lost and the user ta
       />
     </QueryClientProvider>,
   );
+  return client;
+}
+
+it("adds the suggested categories once when the answer gets lost and the user taps again", async () => {
+  const client = renderBudget();
   const addSuggested = async () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Ubaci predložene kategorije/ }));
     await waitFor(() => expect(client.isMutating()).toBe(0));
@@ -366,4 +371,25 @@ it("adds the suggested categories once when the answer gets lost and the user ta
     "Deca",
     "Ostalo",
   ]);
+});
+
+// Until then the list looks empty also in a family that has categories.
+it.each([
+  {
+    place: "prompt",
+    name: "Ubaci predloženi set",
+    expenses: [{ id: "e", amount: 900, spent_on: "2026-01-31" }],
+  },
+  { place: "first steps", name: /^Ubaci predložene kategorije/, expenses: [] },
+])("offers the suggested categories in the $place once the list is loaded", async (offer) => {
+  let load = (_categories: Row[]) => {};
+  db.reads.expenses = offer.expenses;
+  db.reads.expense_categories = new Promise((resolve) => (load = resolve));
+  renderBudget();
+  await waitFor(() => expect(screen.queryByText("Učitavanje…")).toBeNull());
+  const button = () => screen.queryByRole<HTMLButtonElement>("button", { name: offer.name });
+  expect(button()?.disabled ?? true).toBe(true);
+
+  load([]);
+  await waitFor(() => expect(button()).toBeEnabled());
 });

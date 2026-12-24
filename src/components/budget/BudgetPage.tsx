@@ -186,7 +186,7 @@ export function BudgetPage({
   const prevMonth = useMemo(() => shiftMonth(month, -1), [month]);
   const prevRange = useMemo(() => monthRange(prevMonth), [prevMonth]);
   const { expenses: prevExpenses } = useExpenses(prevRange);
-  const { categories, byId: categoriesById } = useExpenseCategories();
+  const { categories, byId: categoriesById, isSuccess: categoriesLoaded } = useExpenseCategories();
   const { incomes } = useIncomes();
   const { entries: incomeEntries } = useIncomeEntries(month);
   const paymentsQuery = usePaymentsList({ hidePaid: false });
@@ -417,7 +417,8 @@ export function BudgetPage({
 
   // One-tap suggested category set - offered while the family has none (in the
   // starter checklist and as a standalone prompt); gone after the first
-  // category exists, however it was created.
+  // category exists, however it was created. It waits for the list to load,
+  // because until then the list looks empty in every family.
   const createCategories = useCreateExpenseCategories();
   const seedingCategories = createCategories.isPending;
   // Made at the first tap and kept, so that every later tap sends the same ids: the button
@@ -781,7 +782,7 @@ export function BudgetPage({
               label={seedingCategories ? "Ubacujem kategorije…" : "Ubaci predložene kategorije"}
               description="Hrana, Računi, Prevoz, Deca, Ostalo - kasnije ih menjaš po želji."
               done={categories.length > 0}
-              busy={seedingCategories}
+              busy={seedingCategories || !categoriesLoaded}
               onClick={seedCategories}
             />
           </div>
@@ -793,7 +794,7 @@ export function BudgetPage({
 
       {/* Established family without categories (they are opt-in): the same
           one-tap set as a slim prompt. Disappears with the first category. */}
-      {isOverview && !isLoading && !isFirstUse && categories.length === 0 ? (
+      {isOverview && !isLoading && !isFirstUse && categoriesLoaded && categories.length === 0 ? (
         <MoneyCard className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-sm font-semibold">Još nemaš kategorije troškova</div>
