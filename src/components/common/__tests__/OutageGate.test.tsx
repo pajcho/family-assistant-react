@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Outage } from "@/lib/outage";
 
 /**
- * The gate in front of the whole app: closed only when the app cannot reach
- * its data at the moment it opens, and opened again by a reload once it can.
+ * The gate in front of the whole app: closed when the app opens and cannot
+ * reach its data, and opened again by a reload once it can.
  */
 const h = vi.hoisted(() => ({
   pathname: "/calendar",

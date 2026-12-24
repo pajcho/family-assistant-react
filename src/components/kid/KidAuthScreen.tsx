@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 
 /**
  * The gradient screen behind both pre-session routes (`/kid/login` and
- * `/kid/link`).
+ * `/kid/link`), and behind the screens shown instead of a kid page: access that
+ * ended, somebody else signed in, data out of reach.
  *
  * It is the whole page rather than a header, because before a child is signed
  * in there is nothing else to show - and because a full-bleed gradient with
@@ -102,8 +103,9 @@ function KidDecorations() {
 }
 
 /**
- * The error / status line under the keypad. Announced politely, so a wrong PIN
- * reaches a screen reader without stealing focus from the pad.
+ * The error / status line, under the keypad where there is one. Announced
+ * politely, so a wrong PIN reaches a screen reader without stealing focus from
+ * the pad.
  */
 export function KidAuthMessage({ children }: { children: ReactNode }) {
   return (

@@ -18,16 +18,16 @@ import { findKidDevice, readKidDevices } from "@/hooks/useKidLogin";
 import { useKidSession } from "@/hooks/useKidSession";
 import { useApplyKidTheme, useKidTheme } from "@/hooks/useKidTheme";
 import { useVisibilityRefetch } from "@/hooks/useVisibilityRefetch";
-import { DEFAULT_KID_THEME } from "@/types/kid";
+import { DEFAULT_KID_THEME, isKidLinkPath } from "@/types/kid";
 
 /**
  * Kid mode - the layout route for the whole kid shell.
  *
  * It is a SIBLING of the pathless `_app` layout, not a child of it, which is
- * the entire architectural point: it inherits ThemeProvider, QueryClient, Auth
- * and the Toaster from `__root`, and nothing else. No `AppSidebar`, no
- * `MobileBottomNav`, none of the grown-up app's chrome, and no way for the two
- * navigations to ever be on screen at once.
+ * the entire architectural point: it inherits ThemeProvider, QueryClient, Auth,
+ * the OutageGate and the Toaster from `__root`, and nothing else. No
+ * `AppSidebar`, no `MobileBottomNav`, none of the grown-up app's chrome, and no
+ * way for the two navigations to ever be on screen at once.
  *
  * Because they are siblings, exactly one of them is mounted at a time, so this
  * route can safely own `useFamilyChannel()` (the app's single realtime
@@ -45,12 +45,7 @@ export const Route = createFileRoute("/kid")({
 
 /** Routes that exist precisely because there is no session yet. */
 function isPreSessionRoute(pathname: string): boolean {
-  return pathname.startsWith("/kid/login") || pathname.startsWith("/kid/link");
-}
-
-/** The device-link route. Singled out because its token is single use. */
-function isLinkRoute(pathname: string): boolean {
-  return pathname.startsWith("/kid/link");
+  return pathname.startsWith("/kid/login") || isKidLinkPath(pathname);
 }
 
 /** The one kid route a grown-up may open - and a child may not. */
@@ -80,7 +75,7 @@ function KidLayoutInner() {
   const { revoked, dismiss: dismissRevoked } = useKidAccessCheck();
 
   const preSession = isPreSessionRoute(pathname);
-  const linkRoute = isLinkRoute(pathname);
+  const linkRoute = isKidLinkPath(pathname);
   const previewRoute = isPreviewRoute(pathname);
   const inKidShell = pathname === "/kid" || pathname.startsWith("/kid/");
 

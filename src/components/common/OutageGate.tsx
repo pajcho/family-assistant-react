@@ -7,7 +7,7 @@ import { KidAuthMessage, KidAuthScreen } from "@/components/kid/KidAuthScreen";
 import { Button } from "@/components/ui/button";
 import { findOutage } from "@/lib/outage";
 import type { Outage } from "@/lib/outage";
-import { isKidShellPath } from "@/types/kid";
+import { isKidLinkPath, isKidShellPath } from "@/types/kid";
 
 /** How often the outage screen asks again by itself. */
 const RECHECK_MS = 30_000;
@@ -38,13 +38,13 @@ const COPY: Record<
 
 /**
  * Shows the outage screen instead of the app when the app cannot reach its
- * data, so nobody is left looking at a skeleton. It asks once, as the app
- * opens, and the app renders in the meantime. A failure later on leaves the
- * app on screen, with everything already loaded or typed.
+ * data, so nobody is left looking at a skeleton. It asks as the app opens, and
+ * when a child's QR link is left. The app renders in the meantime. A failure
+ * later on leaves the app on screen, with everything already loaded or typed.
  */
 export function OutageGate({ children }: { children: ReactNode }) {
   const [outage, setOutage] = useState<Outage | null>(null);
-  const isKidLink = useRouterState({ select: (state) => state.location.pathname === "/kid/link" });
+  const isKidLink = useRouterState({ select: (state) => isKidLinkPath(state.location.pathname) });
 
   useEffect(() => {
     // The page of a child's QR link loads nothing, and keeps the one-time code
