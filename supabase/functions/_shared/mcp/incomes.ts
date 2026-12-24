@@ -18,7 +18,15 @@ import { type Named, resolveByName, sameName } from "./names.ts";
 import { appLinks, type MemberRow, namesById } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import { sentence, srDate, srMonth, srOnDate, wasNow } from "./serbian.ts";
-import { assertAmount, assertId, moneyColumns, oneLine, removeClash, srMoney } from "./writes.ts";
+import {
+  assertAmount,
+  assertId,
+  changedName,
+  moneyColumns,
+  oneLine,
+  removeClash,
+  srMoney,
+} from "./writes.ts";
 
 /** An `incomes` row: an income the family expects every month. */
 export interface RegularIncome extends BudgetIncome {
@@ -314,13 +322,12 @@ export function planChangeIncome(
   if (offPerson && new_person !== undefined) {
     throw removeClash();
   }
-  const name = new_name === undefined ? entry.name : oneLine(new_name);
-  if (!name) throw new ToolError("new_name is empty.");
   const after: Required<IncomePatch> = {
-    name,
+    name: changedName(new_name, entry.name),
     amount: new_amount === undefined ? entry.amount : incomeAmount(new_amount, "new_amount"),
     received_on:
-      new_received_on === undefined
+      // The app can save a day still ahead, and that one sent back is no change.
+      new_received_on === undefined || new_received_on === entry.received_on
         ? entry.received_on
         : incomeDay(new_received_on, "new_received_on", ctx.today),
     person_id: offPerson
