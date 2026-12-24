@@ -4,7 +4,8 @@
 // scanned receipts, a change to an expense, paying a bill and saving a fiscal
 // receipt. The rules and the answers are in _shared/mcp/moneyChanges.ts and
 // _shared/mcp/receiptItems.ts; this file loads the rows and sends the planned
-// writes. Deleting an expense and undoing a payment stay in the app.
+// writes. Deleting an expense and undoing a payment stay in the app. The other
+// bill tools and the income ones are in billTools.ts.
 
 import type { McpServer } from "npm:@modelcontextprotocol/server@2.6.0";
 import { z } from "npm:zod@4.6.7";
@@ -57,6 +58,7 @@ import { ReceiptParseError } from "../_shared/receipt/parse.ts";
 import {
   allPages,
   assertOneUpdated,
+  BILL_COLUMNS,
   DataError,
   type Db,
   type Deps,
@@ -221,9 +223,6 @@ async function changeExpense(
   );
   return changeExpenseResult({ expense, patch, categories, members, today: day, appUrl });
 }
-
-const BILL_COLUMNS =
-  "id, name, amount, currency, original_amount, exchange_rate, due_date, due_anchor_day, is_recurring, recurrence_period, recurrence_interval, remaining_occurrences, is_variable_amount, is_paid, is_paused, category_id";
 
 /** Like `useMarkPaymentPaid`, through the `pay_bill` database function. */
 async function markPaymentPaid(

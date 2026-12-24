@@ -8,15 +8,16 @@
 // policies give an AI token nothing (20261219220818_ai_token_guards.sql).
 //
 // This file is the I/O shell: the checks below, the first read and write tools
-// with change_event, and the server. taskTools.ts, moneyTools.ts and
-// schoolTools.ts next to it hold the rest of the tools, on what db.ts and
+// with change_event, and the server. taskTools.ts, moneyTools.ts, billTools.ts
+// and schoolTools.ts next to it hold the rest of the tools, on what db.ts and
 // register.ts share. What can be pure lives in _shared/mcp/ (the texts, the
 // refusals, names, dates, the read answers and the write rules) and in
 // _shared/agenda.ts, _shared/money.ts, _shared/school.ts and _shared/receipt/,
 // all tested by vitest. Writes go through the same client and header as reads;
-// two migrations (20261220134827_connected_app_writes.sql and
-// 20261223173542_connected_app_more_writes.sql) open exactly the tables and
-// operations they use, and no tool ever deletes.
+// three migrations (20261220134827_connected_app_writes.sql,
+// 20261223173542_connected_app_more_writes.sql and
+// 20261224184545_connected_app_bills_and_incomes.sql) open exactly the tables
+// and operations they use, and no tool ever deletes.
 //
 // Every request, in this order:
 //   1. withOAuthProtectedResource answers the resource metadata request and
@@ -76,6 +77,7 @@ import {
   searchAnswer,
   tasksAnswer,
   type TaskRow,
+  type UnpaidPaymentRow,
 } from "../_shared/mcp/reads.ts";
 import {
   BATCH_REFUSAL,
@@ -149,11 +151,12 @@ import {
   today,
 } from "./db.ts";
 import { readTool, writeTool } from "./register.ts";
+import { registerBillTools } from "./billTools.ts";
 import { registerMoneyTools } from "./moneyTools.ts";
 import { registerSchoolTools } from "./schoolTools.ts";
 import { registerTaskTools } from "./taskTools.ts";
 
-const SERVER_VERSION = "1.2.0";
+const SERVER_VERSION = "1.3.0";
 
 /** The header the "Connected apps" policies look for; its value never leaves this function. */
 const MCP_REQUEST_SECRET = Deno.env.get("MCP_REQUEST_SECRET") ?? "";
@@ -565,6 +568,7 @@ function buildServer(deps: Deps): McpServer {
 
   registerTaskTools(server, deps);
   registerMoneyTools(server, deps);
+  registerBillTools(server, deps);
   registerSchoolTools(server, deps);
 
   return server;
@@ -965,8 +969,14 @@ async function listExpenses({ db, appUrl }: Deps, familyId: string, from: string
 }
 
 async function listPayments({ db, appUrl }: Deps, familyId: string) {
-  const [payments, overrides] = await Promise.all([
-    db.from("payments").select(PAYMENT_COLUMNS).eq("family_id", familyId).eq("is_paid", false),
+  const [members, categories, payments, overrides] = await Promise.all([
+    loadMembers(db, familyId),
+    loadCategories(db, familyId),
+    db
+      .from("payments")
+      .select(`${PAYMENT_COLUMNS}, category_id, payment_participants(person_id)`)
+      .eq("family_id", familyId)
+      .eq("is_paid", false),
     db
       .from("payment_overrides")
       .select("payment_id, occurrence_date, action, override_date")
@@ -975,7 +985,9 @@ async function listPayments({ db, appUrl }: Deps, familyId: string) {
   return paymentsAnswer({
     now: new Date(),
     appUrl,
-    payments: rows(payments),
+    members,
+    categories,
+    payments: rows(payments) as UnpaidPaymentRow[],
     paymentOverrides: rows(overrides),
   });
 }

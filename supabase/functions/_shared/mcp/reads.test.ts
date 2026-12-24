@@ -10,7 +10,7 @@ import {
   type ExpenseRow,
   familyAnswer,
   paymentsAnswer,
-  type PaymentRow,
+  type UnpaidPaymentRow,
   searchAnswer,
   type SearchInput,
   tasksAnswer,
@@ -50,7 +50,7 @@ const horMonday = {
 };
 const horWednesday = { ...horMonday, id: "hor-wed", day_of_week: 2 };
 
-function payment(over: Partial<PaymentRow>): PaymentRow {
+function payment(over: Partial<UnpaidPaymentRow>): UnpaidPaymentRow {
   return {
     id: "p",
     name: "Struja",
@@ -65,6 +65,8 @@ function payment(over: Partial<PaymentRow>): PaymentRow {
     is_paid: false,
     is_paused: false,
     is_variable_amount: false,
+    category_id: null,
+    payment_participants: [],
     ...over,
   };
 }
@@ -631,6 +633,17 @@ describe("search", () => {
             },
           ],
         },
+        {
+          ...payment({ id: "p2", name: "Voda, stari stan" }),
+          payment_overrides: [
+            {
+              payment_id: "p2",
+              occurrence_date: "2026-12-22",
+              action: "cancel",
+              override_date: null,
+            },
+          ],
+        },
       ],
       birthdays: [],
       external: [],
@@ -640,8 +653,15 @@ describe("search", () => {
       { task_id: "t2", title: "Voda", list: "Inbox", repeats: true },
       { task_id: "t3", title: "Voda", list: "Kupovina", done: true },
     ]);
-    expect(answer.payments).toMatchObject([
-      { payment_id: "p1", name: "Voda", due_date: "2026-12-28" },
+    expect(answer.payments).toEqual([
+      { payment_id: "p1", name: "Voda", amount_rsd: 5000, due_date: "2026-12-28" },
+      {
+        payment_id: "p2",
+        name: "Voda, stari stan",
+        amount_rsd: 5000,
+        due_date: "2026-12-22",
+        cancelled: true,
+      },
     ]);
   });
 });
@@ -709,6 +729,7 @@ describe("get_family", () => {
       tasks_without_list: "https://app.example/family/tasks/inbox",
       expenses: "https://app.example/family/money?tab=expenses",
       payments: "https://app.example/family/money?tab=payments",
+      budget_and_incomes: "https://app.example/family/money?tab=overview",
     });
   });
 });
@@ -898,12 +919,16 @@ describe("list_payments", () => {
     const answer = paymentsAnswer({
       now: NOW,
       appUrl: APP,
+      members,
+      categories: [{ id: "home", name: "Kuća", monthly_limit: null }],
       payments: [
         payment({
           id: "late",
           name: "Internet",
           due_date: "2026-12-10",
           recurrence_period: "monthly",
+          category_id: "home",
+          payment_participants: [{ person_id: "luka" }, { person_id: "mia" }],
         }),
         payment({ id: "moved", name: "Vrtić", due_date: "2026-12-15" }),
         payment({ id: "cancelled", name: "Teretana", due_date: "2026-12-28" }),
@@ -929,6 +954,8 @@ describe("list_payments", () => {
         payment_id: "late",
         name: "Internet",
         amount_rsd: 5000,
+        category: "Kuća",
+        for: ["Luka", "Mia"],
         due_date: "2026-12-10",
         overdue: true,
         repeats: "monthly",
@@ -937,7 +964,9 @@ describe("list_payments", () => {
         payment_id: "moved",
         name: "Vrtić",
         amount_rsd: 5000,
+        category: null,
         due_date: "2026-12-29",
+        moved_from: "2026-12-15",
         overdue: false,
         repeats: "one-time",
       },
@@ -1028,6 +1057,8 @@ describe("descriptions, notes and reminders", () => {
     const { unpaid } = paymentsAnswer({
       now: NOW,
       appUrl: APP,
+      members,
+      categories: [],
       payments: bills,
       paymentOverrides: [],
     });

@@ -143,6 +143,12 @@ export interface PaymentParticipantRow {
   person_id: string;
 }
 
+/** An unpaid bill, with what only list_payments shows of it. */
+export interface UnpaidPaymentRow extends PaymentRow {
+  category_id: string | null;
+  payment_participants: { person_id: string }[];
+}
+
 export interface BirthdayRow extends DetailColumns {
   id: string;
   name: string;
@@ -223,7 +229,8 @@ function timeText(start: string | null | undefined, end: string | null | undefin
  * Links into the app (plan 019, section 4, "Links"): a day, a list, the Inbox,
  * "Završeno" (where a wrong tick is taken back), a money tab, the school page,
  * and the two pages that still show a cancelled item, which the Kalendar leaves
- * out: the events list and the Aktivnosti week of a date.
+ * out: the events list and the Aktivnosti week of a date. The incomes sheet has
+ * no address of its own: `budget` is the tab it opens from.
  */
 export function appLinks(appUrl: string) {
   const base = appUrl.replace(/\/+$/, "");
@@ -238,6 +245,7 @@ export function appLinks(appUrl: string) {
     finishedTasks: `${base}/tasks/done`,
     expenses: `${base}/money?tab=expenses`,
     payments: `${base}/money?tab=payments`,
+    budget: `${base}/money?tab=overview`,
   };
 }
 
@@ -281,7 +289,8 @@ export function taskRepeat(task: TaskSeries): string | null {
   return task.recurrence_until ? `${text}, until ${task.recurrence_until}` : text;
 }
 
-function money(row: {
+/** An amount in RSD, with the amount and currency it was typed in when that is another one. */
+export function money(row: {
   amount: number;
   currency: string | null;
   original_amount: number | null;
@@ -377,6 +386,7 @@ export function familyAnswer(input: FamilyInput) {
       tasks_without_list: links.inbox,
       expenses: links.expenses,
       payments: links.payments,
+      budget_and_incomes: links.budget,
     },
   };
 }
@@ -729,18 +739,19 @@ export function searchAnswer(input: SearchInput) {
         ...(isRecurringTask(t) ? { repeats: true } : t.due_date ? { due_date: t.due_date } : {}),
         ...(t.is_completed ? { done: true } : {}),
       })),
-    payments: input.payments.map((p) => ({
-      payment_id: p.id,
-      name: p.name,
-      ...details(p),
-      amount_rsd: p.amount,
-      due_date: effectivePaymentDueDate(
-        p.id,
-        p.due_date,
-        paymentOverridesByKey(p.payment_overrides),
-      ),
-      ...(p.is_paid ? { paid: true } : {}),
-    })),
+    payments: input.payments.map((p) => {
+      const overrides = paymentOverridesByKey(p.payment_overrides);
+      const cancelled = overrides.get(paymentOverrideKey(p.id, p.due_date))?.action === "cancel";
+      return {
+        payment_id: p.id,
+        name: p.name,
+        ...details(p),
+        amount_rsd: p.amount,
+        due_date: effectivePaymentDueDate(p.id, p.due_date, overrides),
+        // list_payments leaves both of these out.
+        ...(p.is_paid ? { paid: true } : cancelled ? { cancelled: true } : {}),
+      };
+    }),
     birthdays: input.birthdays.map((b) => ({
       name: b.name,
       ...details(b),
@@ -905,27 +916,35 @@ export function expensesAnswer(input: ExpensesInput) {
 export interface PaymentsInput {
   now: Date;
   appUrl: string;
-  payments: PaymentRow[];
+  members: MemberRow[];
+  categories: CategoryRow[];
+  payments: UnpaidPaymentRow[];
   paymentOverrides: PaymentOverrideRow[];
 }
 
-/** Unpaid payments, each at its live occurrence, soonest first. No history. */
+/** Unpaid payments, each at its live occurrence, soonest first. */
 export function paymentsAnswer(input: PaymentsInput) {
   const today = belgradeToday(input.now).date;
   const overrides = paymentOverridesByKey(input.paymentOverrides);
+  const names = namesById(input.members);
+  const categories = new Map(input.categories.map((c) => [c.id, c.name]));
   const unpaid = input.payments
     .filter((p) => !p.is_paid)
     // A cancelled live occurrence is not to be paid.
     .filter((p) => overrides.get(paymentOverrideKey(p.id, p.due_date))?.action !== "cancel")
     .map((p) => {
       const due = effectivePaymentDueDate(p.id, p.due_date, overrides);
+      const people = p.payment_participants.map((x) => x.person_id);
       return {
         payment_id: p.id,
         name: p.name,
         ...details(p),
         ...money(p),
         ...(p.is_variable_amount ? { amount_changes: true } : {}),
+        category: p.category_id ? (categories.get(p.category_id) ?? null) : null,
+        ...(people.length > 0 ? { for: namesOf(people, names) } : {}),
         due_date: due,
+        ...(due !== p.due_date ? { moved_from: p.due_date } : {}),
         overdue: isPaymentOverdue(p, overrides, today),
         repeats: paymentRepeat(p),
         ...(p.is_paused ? { paused: true } : {}),
