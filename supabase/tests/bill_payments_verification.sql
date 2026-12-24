@@ -1,7 +1,8 @@
--- Verification for paying, skipping and undoing a bill: pay_bill(), skip_bill()
--- and undo_bill_entry() (20261223203746_bills_in_one_call.sql), as the app calls
--- them. What a connected app may do with them is in
--- connected_apps_verification.sql, sections 5, 11 and 12.
+-- Verification for paying, skipping and undoing a bill, as the app does it:
+-- pay_bill() and undo_bill_entry() (20261223203746_bills_in_one_call.sql), and
+-- skip_bill() (20261224184545_connected_app_bills_and_incomes.sql). What a
+-- connected app may do with them is in connected_apps_verification.sql,
+-- sections 5, 11 and 12.
 --
 -- Run by hand against a LOCAL database, never against prod; CI has no Supabase
 -- instance, so none of this can live in vitest:

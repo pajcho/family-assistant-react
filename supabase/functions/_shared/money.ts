@@ -5,8 +5,8 @@
 // and src/utils/budget.ts (`computeMonthlyCycle`), plus the expense form's
 // currency conversion (`convertToRsd`, src/utils/currency.ts). `mcp` answers
 // an AI app's `get_agenda`, `list_payments` and `get_budget_month` with them,
-// and pays a bill by them (`mark_payment_paid`). Those numbers and dates have
-// to match the Budget page and the agenda for the same month.
+// and pays, moves, skips and resumes a bill by them. Those numbers and dates
+// have to match the Budget page and the agenda for the same month.
 // `send-due-pushes` takes the date of a moved instalment from here.
 // The two copies cannot import each other (different runtimes, no bundler on
 // the edge), so `money.parity.test.ts` compares their output over a generated

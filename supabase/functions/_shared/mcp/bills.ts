@@ -378,7 +378,10 @@ export interface PlannedBillChange {
   ending: string;
 }
 
-/** A paid bill keeps its amount: what was paid is in its history and in the expense. */
+/**
+ * A paid bill keeps its amount, because what was paid is in its history and in
+ * the expense. Its reminder and its pause stay as they are too: nothing waits.
+ */
 function assertChangesWhilePaid(bill: BillRow, args: ChangeBillArgs, asked: NewMoney | null) {
   if (!bill.is_paid) return;
   if (asked || args.remind_days_before !== undefined || args.paused !== undefined) {
