@@ -59,7 +59,22 @@ export function belgradeToday(now: Date): Today {
   };
 }
 
-/** Throws unless `value` is a real `YYYY-MM-DD` date. `field` names the argument. */
+/**
+ * The last year a tool takes. Days and repeats are walked by comparing dates as
+ * text, and past the year 9999 such a walk never ends.
+ */
+const LAST_YEAR = "2099";
+
+function assertYear(value: string, field: string): void {
+  if (value.slice(0, 4) > LAST_YEAR) {
+    throw new ToolError(`${field}: "${value}" is too far ahead. The last year is ${LAST_YEAR}.`);
+  }
+}
+
+/**
+ * Throws unless `value` is a real `YYYY-MM-DD` date, up to `LAST_YEAR`. `field`
+ * names the argument.
+ */
 export function assertDate(value: string, field: string): string {
   const d = new Date(`${value}T00:00:00Z`);
   if (
@@ -69,6 +84,7 @@ export function assertDate(value: string, field: string): string {
   ) {
     throw new ToolError(`${field}: "${value}" is not a date. Use YYYY-MM-DD.`);
   }
+  assertYear(value, field);
   return value;
 }
 
@@ -97,11 +113,12 @@ export function timeOf(minutes: number): string {
   return `${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}`;
 }
 
-/** Throws unless `value` is a `YYYY-MM` month. */
+/** Throws unless `value` is a `YYYY-MM` month, up to `LAST_YEAR`. */
 export function assertMonth(value: string, field: string): string {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
     throw new ToolError(`${field}: "${value}" is not a month. Use YYYY-MM.`);
   }
+  assertYear(value, field);
   return value;
 }
 
