@@ -255,7 +255,9 @@ describe.each(FORMS)("a new $label", ({ Form, table, people, writes, path = [] }
     db.cut = { write, outcome };
     fill("1", who("ana", "vid"));
     await save();
-    expect(reload).toHaveBeenCalledWith({ queryKey: [table, "fam-1"] });
+    // The people too. Only an activity reloads them later, once they are saved.
+    const reloaded = people && table !== "activities" ? [table, people] : [table];
+    for (const key of reloaded) expect(reload).toHaveBeenCalledWith({ queryKey: [key, "fam-1"] });
 
     db.cut = null;
     // Nobody any more, except on an activity: that one always has somebody.
