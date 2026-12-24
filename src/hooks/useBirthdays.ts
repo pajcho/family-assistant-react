@@ -31,7 +31,9 @@ export type CreateBirthdayInput = {
   birth_date: string;
 };
 
-export type UpdateBirthdayInput = Partial<Pick<Birthday, "name" | "description" | "birth_date">>;
+export type UpdateBirthdayInput = Partial<
+  Pick<Birthday, "id" | "name" | "description" | "birth_date">
+>;
 
 async function fetchBirthdays(familyId: string): Promise<Birthday[]> {
   const { data, error } = await supabase
@@ -99,9 +101,11 @@ export function useUpdateBirthday() {
 
   return useMutation({
     mutationFn: async (args: { id: string; payload: UpdateBirthdayInput }): Promise<Birthday> => {
+      // The form's payload has the id too. Writing it could give the row another one.
+      const { id: _id, ...columns } = args.payload;
       const { data, error } = await supabase
         .from("birthdays")
-        .update(args.payload)
+        .update(columns)
         .eq("id", args.id)
         .select()
         .single();

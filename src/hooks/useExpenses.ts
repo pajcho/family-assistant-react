@@ -63,6 +63,7 @@ export type CreateExpenseInput = {
 export type UpdateExpenseInput = Partial<
   Pick<
     Expense,
+    | "id"
     | "amount"
     | "spent_on"
     | "category_id"
@@ -233,9 +234,11 @@ export function useUpdateExpense() {
 
   return useMutation({
     mutationFn: async (args: { id: string; payload: UpdateExpenseInput }): Promise<Expense> => {
+      // The form's payload has the id too. Writing it could give the row another one.
+      const { id: _id, ...columns } = args.payload;
       const { data, error } = await supabase
         .from("expenses")
-        .update(args.payload)
+        .update(columns)
         .eq("id", args.id)
         .select()
         .single();

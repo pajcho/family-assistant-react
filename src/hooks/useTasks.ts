@@ -54,6 +54,7 @@ export type CreateListInput = {
 };
 
 export type UpdateListInput = {
+  id?: string;
   name?: string;
   scope?: ListScope;
   auto_delete_completed_after_hours?: number | null;
@@ -341,9 +342,11 @@ export function useUpdateList() {
 
   return useMutation({
     mutationFn: async (args: { id: string; payload: UpdateListInput }): Promise<List> => {
+      // The form's payload has the id too. Writing it could give the row another one.
+      const { id: _id, ...columns } = args.payload;
       const { data, error } = await supabase
         .from("lists")
-        .update(args.payload)
+        .update(columns)
         .eq("id", args.id)
         .select()
         .single();

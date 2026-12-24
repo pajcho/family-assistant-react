@@ -57,6 +57,7 @@ export type CreateEventInput = {
 export type UpdateEventInput = Partial<
   Pick<
     Event,
+    | "id"
     | "name"
     | "description"
     | "date"
@@ -288,7 +289,8 @@ export function useUpdateEvent() {
 
   return useMutation({
     mutationFn: async (args: { id: string; payload: UpdateEventInput }): Promise<Event> => {
-      const { personIds, ...columns } = args.payload;
+      // The form's payload has the id too. Writing it could give the row another one.
+      const { id: _id, personIds, ...columns } = args.payload;
       const { data, error } = await supabase
         .from("events")
         .update(columns)
