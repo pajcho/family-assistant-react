@@ -342,6 +342,16 @@ SELECT public.undo_bill_entry(pg_temp.newest(:'closed')), public.undo_bill_entry
 SELECT pg_temp.expect('a closed bill keeps the date it was given since', pg_temp.state(:'closed'), '4000 due 2027-03-15, open');
 SELECT pg_temp.expect('an open one goes back to the instalment that was paid', pg_temp.state(:'open'), '4000 due 2027-01-31, open');
 
+-- Two instalments moved to one day: the first is paid, and the second skipped,
+-- because paying it is refused.
+SELECT pg_temp.bill('weekly', '2027-01-04', moved_to => '2027-01-08') AS b \gset
+SELECT public.pay_bill(:'b', '2027-01-04', '2027-01-11', 4000) \g /dev/null
+SELECT pg_temp.a_day_passes(:'b'), pg_temp.move(:'b', '2027-01-11', '2027-01-08') \g /dev/null
+SELECT public.skip_bill(:'b', '2027-01-11', '2027-01-18') \g /dev/null
+SELECT public.undo_bill_entry(pg_temp.newest(:'b')) \g /dev/null
+SELECT pg_temp.expect('undoing a skip leaves the expense of a payment on the same day', pg_temp.state(:'b'),
+  '4000 due 2027-01-11, open; paid 4000 for 2027-01-08; expense 4000 on 2027-01-08');
+
 \echo ''
 \echo '=== 4. Undoing an entry of an older version of the app ==='
 

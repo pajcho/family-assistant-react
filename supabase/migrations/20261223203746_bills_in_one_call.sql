@@ -13,10 +13,11 @@
 --      Nothing changes for an AI app.
 --   3. skip_bill() skips one instalment.
 --   4. undo_bill_entry() takes back the bill's last payment or skip.
+--   5. Undoing a skip no longer takes the expense of a payment with it.
 --
--- Each one locks the bill first. The second of two calls made at the same
--- moment waits, finds the bill changed and answers 'changed'. They run with the
--- caller's rights, so RLS keeps them to the caller's family.
+-- Each of the three functions locks the bill first. The second of two calls
+-- made at the same moment waits, finds the bill changed and answers 'changed'.
+-- They run with the caller's rights, so RLS keeps them to the caller's family.
 --
 -- The caller still works out the next due date: the rules of a series live in
 -- TypeScript (nextPaymentOccurrenceDate in src/utils/payment.ts, and
@@ -298,3 +299,31 @@ GRANT EXECUTE ON FUNCTION public.undo_bill_entry(UUID) TO authenticated;
 
 COMMENT ON FUNCTION public.undo_bill_entry(UUID) IS
   'Deletes a bill''s newest payment_history entry, a payment or a skip, and puts the bill back as it was before it. Answers {"status": "undone", "bill": the bill as it is now}, or writes nothing and answers "changed" when that entry is gone or no longer the newest. Refuses connected apps.';
+
+-- ---------------------------------------------------------------------------
+-- 5. Undoing a skip leaves every expense
+-- ---------------------------------------------------------------------------
+-- The trigger finds an entry's expense by bill and day. A skip has none, so
+-- undoing one took the expense of a payment for the same day: of another
+-- instalment moved to it, or of this one when an older version of the app was cut
+-- off while paying it. As in 20261223173542, but only for a payment.
+CREATE OR REPLACE FUNCTION public.budget_expense_undo_payment()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  -- A history row that goes with its deleted bill leaves the expense: the
+  -- money was spent. Only an undo, where the bill still exists, removes it.
+  IF OLD.status = 'paid'
+     AND EXISTS (SELECT 1 FROM public.payments WHERE id = OLD.payment_id) THEN
+    DELETE FROM public.expenses
+    WHERE source = 'payment'
+      AND family_id = OLD.family_id
+      AND payment_id = OLD.payment_id
+      AND payment_due_date = OLD.due_date;
+  END IF;
+  RETURN OLD;
+END;
+$$;
