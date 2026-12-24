@@ -271,7 +271,7 @@ export const WRITE_TOOL_TEXTS = {
   change_expense: {
     title: "Izmeni trošak",
     description:
-      "Change an expense's amount, currency, date, category, person or note. What is not given stays. One from a fiscal receipt keeps the receipt's amount and date, in the app too: only its category, person and note change. One made by a paid bill is changed in the app only, unless that bill was deleted. Find it with list_expenses: \"račun od subote\" is the one dated that Saturday. If several fit what the member said, ask which one, naming the date and amount; never change them all unless the member says all. Write only what the member asked for in this chat.",
+      "Change an expense's amount, currency, date, category, person or note. What is not given stays. One from a fiscal receipt keeps the receipt's amount and date, in the app too: only its category, person and note change. For another amount or date the member first deletes it in the app; only after that add a new one with add_expense. One made by a paid bill is changed in the app only, unless that bill was deleted. Find it with list_expenses: \"račun od subote\" is the one dated that Saturday. If several fit what the member said, ask which one, naming the date and amount; never change them all unless the member says all. Write only what the member asked for in this chat.",
     args: {
       expense_id: "From list_expenses, or from the answer that added it.",
       new_amount: "In new_currency, or in the currency it has.",

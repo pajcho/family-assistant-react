@@ -112,7 +112,7 @@ export function prepareChangeExpense(
     (args.new_amount !== undefined || args.new_currency || args.new_date)
   ) {
     throw new MemberRefusal(
-      `Trošak ${name} je sa fiskalnog računa: iznos i datum uzima od njega. Mogu da se promene samo kategorija, osoba i napomena.`,
+      `Trošak ${name} je sa fiskalnog računa: iznos i datum uzima od njega. Mogu da se promene samo kategorija, osoba i napomena. Za drugi iznos ili datum obriši ga u aplikaciji, pa ga upiši ručno.`,
     );
   }
   if (expense.source === "payment" && expense.payment_id) {
