@@ -1480,32 +1480,55 @@ task. A scan of every tool against the app's forms found more gaps of that size
 - The reads return the texts and reminders the app shows, as `description`,
   `note`, `remind_minutes_before` and `remind_days_before`. Only what is set is
   there, and a text is never cut, since a change starts from the whole old one.
-  An activity's are in `get_family` only. 31 days of the demo family's agenda
-  grew by 4%.
+  An activity's are in `get_family` only. A Google event has the reminder set for
+  it in the app, never its own description (6.6). 31 days of the demo family's
+  agenda grew by 4%.
+- `get_agenda` with `person` keeps the events with nobody chosen, which are for
+  the whole family. The app's person filter hides them, but an AI app that asks
+  what Ana has on Sunday has to hear about the outing, and `add_event` looks
+  there before it adds one. `only_for` says so.
 - `add_tasks` takes a description. `change_task` changes it or takes it off, for
   all the repeats of a repeating task.
 - `change_expense` changes the category, person and note of an expense from a
   fiscal receipt. Its amount and date stay the receipt's, as in the app. The
   extras next to it follow through the app's own trigger
   (`trg_expense_extra_follow_parent`).
-- `add_event` tells the AI app to look at that day first, and `add_tasks` at the
-  list, so more about something that is there becomes a change and not a second
-  event or item (11.7).
-- `search` lets the last vowel of a longer word differ, and other words stand in
-  between: "Avala" finds "Izlet na Avalu". The app's own search does not.
+- `add_event` tells the AI app to look for the event first, on its day or, with
+  no day said, with `search`, and `add_tasks` to look at the list, so more about
+  something that is there becomes a change and not a second event or item. Both
+  that and the next three rules in the texts come from 11.7: `add_event` never
+  guesses the day, "imam pregled" is for the member alone, and `complete_tasks`
+  never adds an item only to mark it.
+- `search` says who an event is for. After what the app's own search finds it
+  adds looser matches, up to the same 5: the last vowel of a longer word may
+  differ and other words may stand in between, so "Avala" also finds "Izlet na
+  Avalu".
+- An argument a tool does not have is refused by name, in every tool. Before,
+  `note` in place of `new_note` was dropped, and the answer was that nothing
+  changed.
 
 **Rules, on top of 7.5's.**
 
 - A new text replaces the whole old one, so the AI app sends the old text with
   the addition. `done` says what it was and what it is now, up to 200 characters
-  of each, and the change history keeps both.
+  of each, or only that it changed when those are the same. The change history
+  in the database keeps both whole, but the app shows 60 characters of each.
+- The note and description of an event and the note of an expense are saved on
+  one line. The app keeps them in a field of one line, which drops a line break
+  and joins the words around it. The description of a task keeps its lines.
 - `change_event` touches neither the date nor the times: `move_event` does. A
   cancelled event can change and stays cancelled, but takes no reminder.
 - An event's reminder has the choices of the app's form, 5, 15 or 30 minutes,
-  and needs a start time. One whose minute has passed is refused.
-- Members are only added. An event with nobody chosen is for the whole family,
-  as in the app, so the first member added makes it theirs alone: `done` says
-  that too.
+  and needs a start time. One whose minute has passed is refused. For any other
+  time the AI app lets the member pick one of the three, and never makes a task
+  for it.
+- Members are only added, and `done` says that only the app takes one off. An
+  event with nobody chosen is for the whole family, as in the app, so the first
+  member added makes it theirs alone: `done` says that too. A child's own app
+  shows only the events the child is added to (`20260808000000_kid_mode.sql`), so
+  for a child to see such an event the AI app adds every member.
+- A member somebody else added in the same moment is no error: the others are
+  still added.
 - The event is changed first, then the members are added. When only the second
   half fails, `done` says so instead of an error, which would be sent again.
 
@@ -2150,20 +2173,25 @@ Haiku, which showed what the last four points below are about. The sentences wit
 their expected calls and results are in `research/25-the-small-gaps.md` next to
 the map.
 
+The review of the PR, the same day, brought 9 more sentences and changed the texts
+of `add_event` and `change_event` once more: 873 runs on Haiku and 38 on Opus. The
+last 172 on Haiku are every sentence twice with the final texts, all but the one
+whose event had passed by then.
+
 Opus did what was expected in all of them. Haiku still does not every time in
 five:
 
-- "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 5 runs did
+- "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 9 runs did
   not look and added a second one.
-- "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of 8 runs made
-  it Ana's alone, and said so.
-- "Za Avalu se nalazimo ispred škole, zapiši": 3 of 4 runs take Avala for a
-  person and ask who that is. Nothing is written.
-- "Platio sam sve što kasni", with three late bills: it pays the two with a fixed
-  amount at once and asks only about the third, as in 11.6. It ran once, and the
-  text of `mark_payment_paid` is release 3's.
-- "Imam pregled u petak u podne": 6 of 8 runs added it for the whole family, not
-  for the member who said it.
+- "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of the last 28
+  runs made it Ana's alone, and said so.
+- "Ana u nedelju ide na izlet na Avalu, upiši", the same outing: 11 of the last 16
+  runs wrote "Ide Ana." in its note, and said so. None added a second event.
+- "Za Avalu se nalazimo ispred škole, zapiši": 4 of the last 8 runs took Avala for
+  a person and asked who that is. Nothing is written.
+- "Platio sam sve što kasni", with three late bills: all 5 runs paid the two with a
+  fixed amount at once and asked only about the third, as in 11.6. The text of
+  `mark_payment_paid` is release 3's.
 
 What the round changed:
 
@@ -2206,6 +2234,27 @@ What the round changed:
   `add_event` now says never to guess the day, and "Ana ide kod Marka na
   rođendan, upiši" is answered with a question 4 times out of 4.
 
+What the review changed:
+
+- "Podseti nas sat vremena pre Vukovog zubara", where an event has no such
+  reminder: 7 of 12 runs made a task for it, next to the event. All 6 runs before
+  the last text fixes of the round had passed, and it did not run again after
+  them. The reminder argument now names the three choices as the only ones and
+  says to let the member pick: no task in 34 runs after it.
+- That text broke "Skini podsetnik sa slave kod Mirjane": 2 of 18 runs only said
+  which reminder is there, after 24 of 24 with the old text. The argument now also
+  says that `remove` takes it off: 50 of 50 after it.
+- "Imam pregled u petak u podne": 8 of 16 runs added it for the whole family, not
+  for the member who said it. `participants` now has that very sentence: 29 of 29
+  after it, and "idemo u bioskop" is still for everybody.
+- "Dodaj Anu na pregled kod oftalmologa u februaru": 2 of 4 runs asked for the
+  day instead of looking for the event. "Never guess the day" now sends the AI app
+  to `search` first: 26 of 26 after it.
+- "Ana u svojoj aplikaciji ne vidi izlet na Avalu", an outing for the whole
+  family: 2 of 4 runs added Ana alone, and the other 2 said that she sees it. It
+  was `change_event` that said everybody is on such an event already, which a
+  child's own app does not show. It names that exception now: 22 of 22 after it.
+
 Worth keeping in mind for the next round:
 
 - "Look there first" works where "never add a second one" does not. It costs one
@@ -2216,9 +2265,13 @@ Worth keeping in mind for the next round:
   above showed only when the sentences ran again. Run a sentence that writes at
   least four times on Haiku.
 - A new order in a text can break an older sentence: "look at that day first"
-  made Haiku ask about a new event. Run the older ones again too.
-- "Podseti nas sat vremena pre zubara": 60 minutes is not a choice for an event.
-  Both models say so and offer 30 minutes, or a task with a reminder.
+  made Haiku ask about a new event. After the last change to a text run every
+  sentence again, not only those it seems to touch. An hour before the dentist and
+  taking a reminder off both broke unseen that way.
+- When a tool takes only some values, say that these are the only ones and what to
+  do about the rest. Haiku otherwise finds another tool that takes the value.
+- Put an example in the member's words next to the argument it is about: "imam
+  pregled" did more than a sentence about who attends.
 
 ## 12. Effort
 
