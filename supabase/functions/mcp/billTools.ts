@@ -393,7 +393,7 @@ async function movePayment(
   const day = today();
   const move = planMoveBill(bill, overrides, args, day);
   if (move.patch) await updateBill(db, familyId, bill, move.patch);
-  if (move.override) await saveOverride(db, familyId, bill.id, move.override);
+  else await saveOverride(db, familyId, bill.id, move.override);
   return moveBillResult({ bill, move, reason: args.reason, today: day, appUrl });
 }
 

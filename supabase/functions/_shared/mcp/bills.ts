@@ -552,14 +552,14 @@ export interface MoveBillArgs {
   reason?: string;
 }
 
-export interface PlannedBillMove {
-  from: string;
-  to: string;
-  /** A one-time bill gets a new due date. */
-  patch: { due_date: string; due_anchor_day: number } | null;
-  /** One instalment of a repeating bill gets a move of its own; the others stay. */
-  override: BillOverride | null;
-}
+/**
+ * A one-time bill gets a new due date (`patch`). One instalment of a repeating
+ * bill gets a move of its own (`override`), and the others stay.
+ */
+export type PlannedBillMove = { from: string; to: string } & (
+  | { patch: { due_date: string; due_anchor_day: number }; override: null }
+  | { patch: null; override: BillOverride }
+);
 
 /** Checks move_payment and plans what the bill sheet's "Pomeri" writes. */
 export function planMoveBill(
