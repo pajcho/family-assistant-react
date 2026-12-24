@@ -80,8 +80,8 @@ export function titlePatterns(query: string): { exact: string; loose: string } {
   return { exact: `%${literal(query.trim())}%`, loose: `%${words.map(literal).join("%")}%` };
 }
 
-/** At most `limit` hits. The exact ones come first, so a loose one never pushes one out. */
-export function exactFirst<T extends { id: string }>(exact: T[], loose: T[], limit: number): T[] {
+/** The exact hits, then the loose ones that are not among them. */
+export function exactFirst<T extends { id: string }>(exact: T[], loose: T[]): T[] {
   const ids = new Set(exact.map((hit) => hit.id));
-  return [...exact, ...loose.filter((hit) => !ids.has(hit.id))].slice(0, limit);
+  return [...exact, ...loose.filter((hit) => !ids.has(hit.id))];
 }

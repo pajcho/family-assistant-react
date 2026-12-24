@@ -92,8 +92,7 @@ describe("titlePatterns", () => {
   });
 });
 
-it("never lets a loose hit push out an exact one, nor shows one twice", () => {
-  const [service, school, fair, trip] = ["servis", "škola", "sajam", "put"].map((id) => ({ id }));
-  expect(exactFirst([service], [school, fair, service, trip], 3)).toEqual([service, school, fair]);
-  expect(exactFirst([service, trip], [], 1)).toEqual([service]);
+it("puts the exact hits first and shows none twice", () => {
+  const [service, school, trip] = ["servis", "škola", "put"].map((id) => ({ id }));
+  expect(exactFirst([service], [school, service, trip])).toEqual([service, school, trip]);
 });

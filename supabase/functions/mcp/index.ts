@@ -759,7 +759,8 @@ async function getAgenda(
 
 /**
  * What useGlobalSearch does: `ilike` on titles, 5 hits per kind, no expenses.
- * Titles that only match loosely (`titlePatterns`) fill what is left of the 5.
+ * Then up to 5 more per kind whose title only matches loosely
+ * (`titlePatterns`), so neither kind of match hides the other.
  */
 async function search({ db, callerId, appUrl }: Deps, familyId: string, query: string) {
   const term = query.trim();
@@ -769,8 +770,9 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
   async function hits<T extends { id: string }>(
     find: (pattern: string) => PromiseLike<Result<T[]>>,
   ) {
+    if (loose === exact) return rows(await find(exact));
     const [first, more] = await Promise.all([find(exact), find(loose)]);
-    return exactFirst(rows(first), rows(more), PER_KIND);
+    return exactFirst(rows(first), rows(more));
   }
 
   const [members, events, activities, payments, birthdays, lists, tasks, external] =
