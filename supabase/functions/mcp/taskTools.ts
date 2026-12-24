@@ -10,6 +10,7 @@ import { z } from "npm:zod@4.6.7";
 
 import type { TaskOccurrenceRecord } from "../_shared/expandTask.ts";
 import { belgradeToday } from "../_shared/mcp/dates.ts";
+import type { TaskRow } from "../_shared/mcp/reads.ts";
 import {
   assertTaskId,
   type ChangeTaskArgs,
@@ -30,7 +31,6 @@ import {
   REMOVABLE,
   reopenTaskResult,
   skipRepeatResult,
-  type StoredTask,
   type TaskContext,
 } from "../_shared/mcp/taskChanges.ts";
 import { WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
@@ -186,11 +186,7 @@ async function loadTasks(
   ids: string[],
 ): Promise<Map<string, TaskContext>> {
   const [tasks, assigned, occurrences, members] = await Promise.all([
-    db
-      .from("tasks")
-      .select(`${TASK_COLUMNS}, remind_minutes_before, remind_days_before`)
-      .eq("family_id", familyId)
-      .in("id", ids),
+    db.from("tasks").select(TASK_COLUMNS).eq("family_id", familyId).in("id", ids),
     db
       .from("task_assignees")
       .select("task_id, person_id")
@@ -210,7 +206,7 @@ async function loadTasks(
   const named = namedMembers(members);
   const people = rows(assigned) as { task_id: string; person_id: string }[];
   return new Map(
-    (rows(tasks) as StoredTask[]).map((task): [string, TaskContext] => {
+    (rows(tasks) as TaskRow[]).map((task): [string, TaskContext] => {
       const assigneeIds = new Set(
         people.filter((a) => a.task_id === task.id).map((a) => a.person_id),
       );

@@ -545,7 +545,7 @@ const ACTIVITY_COLUMNS =
 const SCHEDULE_COLUMNS =
   "id, activity_id, day_of_week, start_time, end_time, week_pattern, recurrence_interval_weeks";
 const PAYMENT_COLUMNS =
-  "id, name, amount, currency, original_amount, is_variable_amount, due_date, due_anchor_day, recurrence_period, recurrence_interval, remaining_occurrences, is_paid, is_paused";
+  "id, name, description, amount, currency, original_amount, is_variable_amount, due_date, due_anchor_day, recurrence_period, recurrence_interval, remaining_occurrences, is_paid, is_paused, remind_days_before";
 
 // ──── The read tools ────
 
@@ -553,7 +553,11 @@ async function getFamily({ db, callerId, appUrl }: Deps, familyId: string) {
   const [members, activities, schedule, participants, lists, categories, family] =
     await Promise.all([
       loadMembers(db, familyId),
-      db.from("activities").select(ACTIVITY_COLUMNS).eq("family_id", familyId).order("name"),
+      db
+        .from("activities")
+        .select(`${ACTIVITY_COLUMNS}, description, notes`)
+        .eq("family_id", familyId)
+        .order("name"),
       db.from("activity_schedule").select(SCHEDULE_COLUMNS).eq("family_id", familyId),
       db.from("activity_participants").select("activity_id, person_id").eq("family_id", familyId),
       loadLists(db, familyId),
@@ -596,7 +600,7 @@ async function getAgenda(
     await db
       .from("events")
       .select(
-        "id, name, date, end_date, start_time, end_time, canceled_at, cancel_reason, reschedule_reason",
+        "id, name, description, notes, date, end_date, start_time, end_time, remind_minutes_before, canceled_at, cancel_reason, reschedule_reason",
       )
       .eq("family_id", familyId)
       .lte("date", to)
@@ -685,7 +689,11 @@ async function getAgenda(
       .select("payment_id, occurrence_date, action, override_date")
       .eq("family_id", familyId),
     db.from("payment_participants").select("payment_id, person_id").eq("family_id", familyId),
-    db.from("birthdays").select("id, name, birth_date").eq("family_id", familyId).order("name"),
+    db
+      .from("birthdays")
+      .select("id, name, description, birth_date")
+      .eq("family_id", familyId)
+      .order("name"),
   ]);
 
   return agendaAnswer({
@@ -727,14 +735,14 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
   const [events, activities, payments, birthdays, lists, tasks, external] = await Promise.all([
     db
       .from("events")
-      .select("id, name, date, end_date, canceled_at")
+      .select("id, name, description, notes, date, end_date, remind_minutes_before, canceled_at")
       .eq("family_id", familyId)
       .ilike("name", pattern)
       .order("date", { ascending: false })
       .limit(PER_KIND),
     db
       .from("activities")
-      .select("id, name")
+      .select("id, name, description, notes, remind_minutes_before")
       .eq("family_id", familyId)
       .ilike("name", pattern)
       .order("name")
@@ -742,7 +750,7 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
     db
       .from("payments")
       .select(
-        "id, name, amount, due_date, is_paid, payment_overrides(payment_id, occurrence_date, action, override_date)",
+        "id, name, description, amount, due_date, is_paid, remind_days_before, payment_overrides(payment_id, occurrence_date, action, override_date)",
       )
       .eq("family_id", familyId)
       .ilike("name", pattern)
@@ -750,21 +758,23 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
       .limit(PER_KIND),
     db
       .from("birthdays")
-      .select("name, birth_date")
+      .select("name, description, birth_date")
       .eq("family_id", familyId)
       .ilike("name", pattern)
       .order("name")
       .limit(PER_KIND),
     db
       .from("lists")
-      .select("id, name, scope, owner_id")
+      .select("id, name, description, scope, owner_id")
       .eq("family_id", familyId)
       .ilike("name", pattern)
       .order("updated_at", { ascending: false })
       .limit(PER_KIND),
     db
       .from("tasks")
-      .select("id, name, scope, owner_id, due_date, recurrence_period, is_completed, lists(name)")
+      .select(
+        "id, name, description, scope, owner_id, due_date, recurrence_period, is_completed, remind_minutes_before, remind_days_before, lists(name)",
+      )
       .eq("family_id", familyId)
       .ilike("name", pattern)
       .order("updated_at", { ascending: false })
@@ -791,11 +801,14 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
       return {
         id: t.id as string,
         name: t.name as string,
+        description: t.description as string | null,
         scope: t.scope as string,
         owner_id: t.owner_id as string | null,
         due_date: t.due_date as string | null,
         recurrence_period: t.recurrence_period as TaskRow["recurrence_period"],
         is_completed: t.is_completed as boolean,
+        remind_minutes_before: t.remind_minutes_before as number | null,
+        remind_days_before: t.remind_days_before as number | null,
         list_name: listName,
       };
     }),

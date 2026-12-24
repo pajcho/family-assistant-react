@@ -96,11 +96,9 @@ export function createListResult(input: { list: NewList; listId: string; appUrl:
 
 // ──── Tasks as the change tools read them ────
 
-export interface StoredTask extends TaskRow, ReminderColumns {}
-
 /** One task with what its changes depend on. */
 export interface TaskContext {
-  task: StoredTask;
+  task: TaskRow;
   /** Who it was given to. */
   assignees: Named[];
   /** This task's rows of `task_occurrences`. */
@@ -172,7 +170,7 @@ function findRepeat(ctx: TaskContext, value: string | undefined, today: string):
 }
 
 /** Throws unless the task repeats. */
-function assertRepeats(task: StoredTask): void {
+function assertRepeats(task: TaskRow): void {
   if (!isRecurringTask(task)) {
     throw new ToolError(
       `"${task.name}" does not repeat. Change its date with change_task, or finish it with complete_tasks.`,
@@ -250,7 +248,7 @@ function assertMayTick(ctx: TaskContext, callerId: string): string | null {
   );
 }
 
-function listLink(task: Pick<StoredTask, "list_id">, appUrl: string): string {
+function listLink(task: Pick<TaskRow, "list_id">, appUrl: string): string {
   const links = appLinks(appUrl);
   return task.list_id ? links.list(task.list_id) : links.inbox;
 }
@@ -410,7 +408,7 @@ export function planReopenTask(ctx: TaskContext, callerId: string) {
   return { is_completed: false, completed_at: null, completed_by_person_id: null };
 }
 
-export function reopenTaskResult(input: { task: StoredTask; today: string; appUrl: string }) {
+export function reopenTaskResult(input: { task: TaskRow; today: string; appUrl: string }) {
   const { task } = input;
   const due = task.due_date ? ` (rok: ${dueText(task.due_date, task.due_time, input.today)})` : "";
   return {
@@ -575,7 +573,7 @@ export function planChangeTask(
 }
 
 export function changeTaskResult(input: {
-  task: StoredTask;
+  task: TaskRow;
   change: PlannedTaskChange;
   appUrl: string;
 }) {

@@ -11,6 +11,7 @@ import {
   paymentsAnswer,
   type PaymentRow,
   searchAnswer,
+  type SearchInput,
   tasksAnswer,
   type TaskRow,
 } from "./reads.ts";
@@ -71,6 +72,7 @@ function task(over: Partial<TaskRow>): TaskRow {
   return {
     id: "t",
     name: "Task",
+    description: null,
     list_id: null,
     scope: "family",
     owner_id: "nikola",
@@ -83,6 +85,8 @@ function task(over: Partial<TaskRow>): TaskRow {
     recurrence_until: null,
     completion_mode: "shared",
     is_completed: false,
+    remind_minutes_before: null,
+    remind_days_before: null,
     ...over,
   };
 }
@@ -460,7 +464,15 @@ describe("search", () => {
   });
 
   it("gives tasks and payments their ids, and a repeating task no due date", () => {
-    const found = { scope: "family", owner_id: "luka", list_name: null, is_completed: false };
+    const found = {
+      scope: "family",
+      owner_id: "luka",
+      list_name: null,
+      is_completed: false,
+      description: null,
+      remind_minutes_before: null,
+      remind_days_before: null,
+    };
     const answer = searchAnswer({
       appUrl: APP,
       callerId: "nikola",
@@ -812,6 +824,135 @@ describe("list_payments", () => {
         overdue: false,
         repeats: "one-time",
       },
+    ]);
+  });
+});
+
+describe("descriptions, notes and reminders", () => {
+  const event = {
+    id: "e1",
+    name: "Zubar",
+    date: "2026-12-21",
+    end_date: null,
+    start_time: "10:00:00",
+    end_time: null,
+    canceled_at: null,
+    cancel_reason: null,
+    reschedule_reason: null,
+  };
+  const texts = { description: " Kontrola,\ndrugi sprat ", notes: "Poneti knjižicu" };
+  const shown = { description: "Kontrola,\ndrugi sprat", note: "Poneti knjižicu" };
+  const list = {
+    id: "l1",
+    name: "Kuća",
+    scope: "family",
+    owner_id: "luka",
+    smart_sort_enabled: false,
+  };
+
+  it("come with everything in get_agenda that has them", () => {
+    const answer = agendaAnswer(
+      agendaInput({
+        events: [
+          { ...event, ...texts, remind_minutes_before: 30 },
+          { ...event, id: "e2", description: " ", notes: null, remind_minutes_before: null },
+        ],
+        // 0 is a reminder: that morning.
+        tasks: [
+          task({ due_date: "2026-12-21", description: "Plava kanta", remind_days_before: 0 }),
+        ],
+        payments: [
+          payment({ due_date: "2026-12-21", description: "Račun 12-34", remind_days_before: 3 }),
+        ],
+        birthdays: [{ id: "b1", name: "Mira", birth_date: "1980-12-21", description: "Kuma" }],
+      }),
+    );
+    const monday = day(answer, "2026-12-21");
+    const [first, second] = monday.events as object[];
+    expect(first).toMatchObject({ ...shown, remind_minutes_before: 30 });
+    expect(Object.keys(second)).toEqual(["event_id", "title", "time", "participants"]);
+    expect(monday.tasks_due).toMatchObject([{ description: "Plava kanta", remind_days_before: 0 }]);
+    expect(monday.payments_due).toMatchObject([
+      { description: "Račun 12-34", remind_days_before: 3 },
+    ]);
+    expect(monday.birthdays).toEqual([{ name: "Mira", description: "Kuma", turns: 46 }]);
+  });
+
+  it("come with an activity, a list, an open task and a bill", () => {
+    const family = familyAnswer({
+      now: NOW,
+      appUrl: APP,
+      callerId: "nikola",
+      members,
+      activities: [{ ...hor, ...texts, remind_minutes_before: 15 }],
+      schedule: [],
+      participants: [],
+      lists: [{ ...list, description: "Za selidbu" }],
+      categories: [],
+      currencies: ["RSD"],
+    });
+    expect(family.activities[0]).toMatchObject({ ...shown, remind_minutes_before: 15 });
+    expect(family.lists[0]).toMatchObject({ description: "Za selidbu" });
+
+    const open = tasksAnswer({
+      now: NOW,
+      appUrl: APP,
+      callerId: "nikola",
+      members,
+      lists: [{ ...list, description: "Za selidbu" }],
+      withInbox: false,
+      tasks: [task({ list_id: "l1", description: "Plava kanta", remind_minutes_before: 0 })],
+      taskOccurrences: [],
+      taskAssignees: [],
+    });
+    expect(open.lists).toMatchObject([
+      {
+        description: "Za selidbu",
+        open_tasks: [{ description: "Plava kanta", remind_minutes_before: 0 }],
+      },
+    ]);
+
+    const bills = [payment({ description: "Račun 12-34", remind_days_before: 3 })];
+    const { unpaid } = paymentsAnswer({
+      now: NOW,
+      appUrl: APP,
+      payments: bills,
+      paymentOverrides: [],
+    });
+    expect(unpaid).toMatchObject([{ description: "Račun 12-34", remind_days_before: 3 }]);
+  });
+
+  it("come with what search finds, but never with a Google event", () => {
+    const answer = searchAnswer({
+      appUrl: APP,
+      callerId: "nikola",
+      query: "zubar",
+      events: [{ ...event, ...texts, remind_minutes_before: 30 }],
+      activities: [{ id: "a1", name: "Zubar", ...texts, remind_minutes_before: 15 }],
+      lists: [{ ...list, description: "Za selidbu" }],
+      tasks: [{ ...task({ description: "Plava kanta", remind_days_before: 1 }), list_name: null }],
+      payments: [{ ...payment({ description: "Račun 12-34" }), payment_overrides: [] }],
+      birthdays: [{ name: "Mira", birth_date: "1980-12-21", description: "Kuma" }],
+      external: [
+        {
+          title: "Zubar",
+          local_date: "2026-12-21",
+          visibility: "family",
+          owner_user_id: "luka",
+          ...texts,
+        } as SearchInput["external"][number],
+      ],
+    });
+    expect(answer).toMatchObject({
+      events: [{ ...shown, remind_minutes_before: 30 }],
+      activities: [{ ...shown, remind_minutes_before: 15 }],
+      lists: [{ description: "Za selidbu" }],
+      tasks: [{ description: "Plava kanta", remind_days_before: 1 }],
+      payments: [{ description: "Račun 12-34" }],
+      birthdays: [{ description: "Kuma" }],
+    });
+    expect(answer.google_events).toEqual([
+      { title: "Zubar", date: "2026-12-21", source: "google", read_only: true },
     ]);
   });
 });

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskOccurrenceRecord } from "../expandTask.ts";
 import type { Today } from "./dates.ts";
-import type { ListRow } from "./reads.ts";
+import type { ListRow, TaskRow } from "./reads.ts";
 import {
   changeTaskResult,
   type CompleteTaskArgs,
@@ -18,7 +18,6 @@ import {
   prepareCreateList,
   reopenTaskResult,
   skipRepeatResult,
-  type StoredTask,
   type TaskContext,
   tickSlot,
 } from "./taskChanges.ts";
@@ -52,10 +51,11 @@ function list(over: Partial<ListRow>): ListRow {
 /** A task id that differs in its last digit. */
 const id = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${n}`;
 
-function task(over: Partial<StoredTask> = {}): StoredTask {
+function task(over: Partial<TaskRow> = {}): TaskRow {
   return {
     id: id(1),
     name: "Zvati majstora",
+    description: null,
     list_id: null,
     scope: "family",
     owner_id: NIKOLA.id,
@@ -75,7 +75,7 @@ function task(over: Partial<StoredTask> = {}): StoredTask {
 }
 
 /** Mondays and Thursdays from 2026-12-07. */
-const trash = (over: Partial<StoredTask> = {}) =>
+const trash = (over: Partial<TaskRow> = {}) =>
   task({
     id: id(2),
     name: "Izbaciti smeće",
@@ -335,7 +335,7 @@ describe("change_task", () => {
   });
 
   it("says what happens to a reminder", () => {
-    const said = (over: Partial<StoredTask>, args: Parameters<typeof planChangeTask>[1]) => {
+    const said = (over: Partial<TaskRow>, args: Parameters<typeof planChangeTask>[1]) => {
       const ctx = context({ task: task(over) });
       const change = planChangeTask(ctx, args, NOW);
       return changeTaskResult({ task: ctx.task, change, appUrl: APP }).done;

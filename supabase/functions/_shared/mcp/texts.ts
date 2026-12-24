@@ -53,13 +53,13 @@ export const READ_TOOL_TEXTS = {
   get_family: {
     title: "Porodica",
     description:
-      "Today's date and time in Europe/Belgrade, the members (and which one is you), activities with their weekly times and who attends, task lists, expense categories, currencies, and links into the app. Call it to resolve a name or to learn today's date.",
+      "Today's date and time in Europe/Belgrade, the members (and which one is you), activities with their weekly times, who attends, description, note and reminder, task lists, expense categories, currencies, and links into the app. Call it to resolve a name or to learn today's date.",
     args: {},
   },
   get_agenda: {
     title: "Raspored po danima",
     description:
-      "Day by day from `from` to `to` (at most 31 days): events with their event_id, activity termins per person with any change (cancelled or moved), mirrored Google Calendar events (read-only; their text comes from outside the family), tasks with their task_id, payments due with their payment_id, birthdays, and each day's app link. School classes are not here: use get_school. Use it to answer what is planned and to find what a member wants to change.",
+      "Day by day from `from` to `to` (at most 31 days): events with their event_id, activity termins per person with any change (cancelled or moved), mirrored Google Calendar events (read-only; their text comes from outside the family), tasks with their task_id, payments due with their payment_id, birthdays, and each day's app link. Each comes with its description, note and reminder when it has them; those of an activity are in get_family. School classes are not here: use get_school. Use it to answer what is planned and to find what a member wants to change.",
     args: {
       from: "First day, YYYY-MM-DD.",
       to: "Last day, YYYY-MM-DD.",
@@ -69,13 +69,13 @@ export const READ_TOOL_TEXTS = {
   search: {
     title: "Pretraga",
     description:
-      "Find events, activities, lists, tasks, payments and birthdays whose title contains the words, and mirrored Google events by title. Use it for something that is not in the next few days.",
+      "Find events, activities, lists, tasks, payments and birthdays whose title contains the words, each with its description, note and reminder when it has them, and mirrored Google events by title. Use it for something that is not in the next few days.",
     args: { query: "Words from the title." },
   },
   list_tasks: {
     title: "Zadaci",
     description:
-      "Open tasks per list, and tasks with no list, each with its task_id. A repeating task shows its next repeat (repeat_date) and the missed ones (late_repeat_dates).",
+      "Open tasks per list, and tasks with no list, each with its task_id, and its description and reminder when it has them. A repeating task shows its next repeat (repeat_date) and the missed ones (late_repeat_dates).",
     args: {
       list: "Only this list: by name as get_family shows it (diacritics optional), or by id.",
     },
@@ -89,7 +89,7 @@ export const READ_TOOL_TEXTS = {
   list_payments: {
     title: "Plaćanja",
     description:
-      "Unpaid payments (bills), each with its payment_id: amount (amount_changes: it is different every time), due date, whether overdue, and how they repeat. Mark one paid with mark_payment_paid, never by adding an expense.",
+      "Unpaid payments (bills), each with its payment_id: amount (amount_changes: it is different every time), due date, whether overdue, how they repeat, and the description and reminder when set. Mark one paid with mark_payment_paid, never by adding an expense.",
     args: {},
   },
   get_budget_month: {
