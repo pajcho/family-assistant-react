@@ -13,12 +13,14 @@ import { useProfile } from "@/hooks/useProfile";
  *
  * Surface:
  *   - `useIncomes()`         - list query (active first) + total
- *   - `useCreateIncome()`    - insert
+ *   - `useCreateIncome()`    - add
  *   - `useUpdateIncome()`    - edit (name / amount / day / person / active)
  *   - `useDeleteIncome()`    - delete
  */
 
 export type CreateIncomeInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreateIncome`. */
+  id: string;
   name: string;
   amount: number;
   day_of_month: number;
@@ -66,6 +68,10 @@ export function useIncomes(): UseIncomesResult {
   return { incomes, totalActive, isLoading: query.isLoading };
 }
 
+/**
+ * Adds a regular income. When the answer gets lost, saving again sends the same `id`, so
+ * the row that got in is written over instead of doubled.
+ */
 export function useCreateIncome() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -75,7 +81,8 @@ export function useCreateIncome() {
       if (!familyId) throw new Error("Nema porodice");
       const { data, error } = await supabase
         .from("incomes")
-        .insert({
+        .upsert({
+          id: payload.id,
           family_id: familyId,
           name: payload.name,
           amount: payload.amount,
@@ -89,7 +96,8 @@ export function useCreateIncome() {
       if (error) throw new Error(error.message);
       return data as Income;
     },
-    onSuccess: () => {
+    // Also after an error, because the income may have been added.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["incomes", familyId] });
     },
     onError: (error: Error) => {

@@ -14,7 +14,7 @@ import { useProfile } from "@/hooks/useProfile";
  *
  * Surface:
  *   - `useExpenses({ from, to })`   - range query
- *   - `useCreateExpense()`          - insert a manual expense
+ *   - `useCreateExpense()`          - add a manual expense
  *   - `useUpdateExpense()`          - edit a manual expense
  *   - `useDeleteExpense()`          - delete a manual expense
  *
@@ -40,6 +40,8 @@ export interface ExpenseRange {
 }
 
 export type CreateExpenseInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreateExpense`. */
+  id: string;
   /** Always RSD (already converted for foreign-currency entries). */
   amount: number;
   spent_on: string;
@@ -61,6 +63,7 @@ export type CreateExpenseInput = {
 export type UpdateExpenseInput = Partial<
   Pick<
     Expense,
+    | "id"
     | "amount"
     | "spent_on"
     | "category_id"
@@ -179,6 +182,10 @@ export function useExpenseExtras(parentId: string | null) {
   return { ...query, extras };
 }
 
+/**
+ * Adds a manual expense. When the answer gets lost, saving again sends the same `id`,
+ * so the row that got in is written over instead of doubled.
+ */
 export function useCreateExpense() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -188,7 +195,8 @@ export function useCreateExpense() {
       if (!familyId) throw new Error("Nema porodice");
       const { data, error } = await supabase
         .from("expenses")
-        .insert({
+        .upsert({
+          id: payload.id,
           family_id: familyId,
           amount: payload.amount,
           spent_on: payload.spent_on,
@@ -198,7 +206,8 @@ export function useCreateExpense() {
           currency: payload.currency ?? "RSD",
           original_amount: payload.original_amount ?? null,
           exchange_rate: payload.exchange_rate ?? null,
-          source: "manual",
+          // No `source`: the database makes a new row a manual one, and a row that got a
+          // receipt between the two tries has to stay the receipt's.
           activity_id: payload.activity_id ?? null,
           event_id: payload.event_id ?? null,
           birthday_id: payload.birthday_id ?? null,
@@ -209,7 +218,8 @@ export function useCreateExpense() {
       if (error) throw new Error(error.message);
       return data as Expense;
     },
-    onSuccess: () => {
+    // Also after an error, because the expense may have been added.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["expenses", familyId] });
     },
     onError: (error: Error) => {
@@ -224,9 +234,11 @@ export function useUpdateExpense() {
 
   return useMutation({
     mutationFn: async (args: { id: string; payload: UpdateExpenseInput }): Promise<Expense> => {
+      // The form's payload has the id too. Writing it could give the row another one.
+      const { id: _id, ...columns } = args.payload;
       const { data, error } = await supabase
         .from("expenses")
-        .update(args.payload)
+        .update(columns)
         .eq("id", args.id)
         .select()
         .single();

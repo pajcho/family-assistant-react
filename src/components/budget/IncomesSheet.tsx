@@ -600,6 +600,9 @@ function EntryForm({
   const isLinked = linkedIncomeId != null;
   const linkedName = source?.name ?? entry?.name ?? "";
 
+  // Made at the first try to save a new one-off and kept, so that saving again after an
+  // error sends the same id.
+  const [newId, setNewId] = useState<string | null>(null);
   const [name, setName] = useState(entry?.name ?? "");
   const [personId, setPersonId] = useState<string | null>(
     source?.person_id ?? entry?.person_id ?? null,
@@ -639,13 +642,20 @@ function EntryForm({
             payload: { name: trimmed, amount: amountNum, received_on, person_id: personId },
           });
         } else {
+          const id = newId ?? crypto.randomUUID();
+          setNewId(id);
           await addOneTime.mutateAsync({
+            id,
             name: trimmed,
             amount: amountNum,
             month,
             received_on,
             person_id: personId,
           });
+          // The form is still there while its sheet slides away: a second tap must not
+          // save it again, and the next income is a new one.
+          setNewId(null);
+          setName("");
         }
       }
       onDone();
@@ -741,6 +751,9 @@ function SourceForm({
   const createIncome = useCreateIncome();
   const updateIncome = useUpdateIncome();
 
+  // Made at the first try to save a new income and kept, so that saving again after an
+  // error sends the same id.
+  const [newId, setNewId] = useState<string | null>(null);
   const [name, setName] = useState(income?.name ?? "");
   const [amount, setAmount] = useState(income ? String(income.amount) : "");
   const [dayOfMonth, setDayOfMonth] = useState(income ? String(income.day_of_month) : "1");
@@ -765,7 +778,13 @@ function SourceForm({
       if (income) {
         await updateIncome.mutateAsync({ id: income.id, payload });
       } else {
-        await createIncome.mutateAsync(payload);
+        const id = newId ?? crypto.randomUUID();
+        setNewId(id);
+        await createIncome.mutateAsync({ id, ...payload });
+        // The form is still there while its sheet slides away: a second tap must not
+        // save it again, and the next income is a new one.
+        setNewId(null);
+        setName("");
       }
       onDone();
     } catch {

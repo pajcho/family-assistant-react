@@ -28,6 +28,7 @@ vi.mock("@/hooks/useTasks", () => ({
 }));
 
 const payload: ListFormPayload = {
+  id: "list-1",
   name: "Šoping",
   scope: "family",
   auto_delete_completed_after_hours: null,

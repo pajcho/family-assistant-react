@@ -134,27 +134,9 @@ export type SaveBirthdayVisibilityResult =
   /** Something actually changed and was written. */
   | "written"
   /** The draft matched what is stored - not a single round trip was made. */
-  | "unchanged"
-  /**
-   * The birthday itself never landed (its create failed), so there is nothing
-   * to attach the entries to. Deliberately not an error: the failed create has
-   * already told the user, and a second toast would just blame the wrong thing.
-   */
-  | "birthday-missing";
+  | "unchanged";
 
-/** Postgres `foreign_key_violation` - here: the birthday row isn't there yet. */
-const FK_VIOLATION = "23503";
-
-/**
- * Waiting out the create. On the birthdays page the form can await the create
- * mutation, but the other surfaces fire it and forget, so the visibility write
- * can reach the server a moment before the birthday row does. The only symptom
- * is the FK violation, so retry on exactly that, on a short leash.
- */
-const FK_RETRY_DELAYS_MS = [150, 250, 400, 600, 900, 1200];
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
+/** Call it once the birthday is saved: the rows point at it. */
 export function useSaveBirthdayVisibility() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -193,15 +175,10 @@ export function useSaveBirthdayVisibility() {
           family_id: familyId,
           note,
         }));
-        for (let attempt = 0; ; attempt++) {
-          const { error } = await supabase
-            .from("birthday_visibility")
-            .upsert(rows, { onConflict: "birthday_id,person_id" });
-          if (!error) break;
-          if (error.code !== FK_VIOLATION) throw new Error(error.message);
-          if (attempt >= FK_RETRY_DELAYS_MS.length) return "birthday-missing";
-          await sleep(FK_RETRY_DELAYS_MS[attempt]);
-        }
+        const { error } = await supabase
+          .from("birthday_visibility")
+          .upsert(rows, { onConflict: "birthday_id,person_id" });
+        if (error) throw new Error(error.message);
       }
 
       if (removed.length > 0) {

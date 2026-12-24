@@ -242,9 +242,11 @@ function BirthdayLinkEditor({ id, onClose }: EditorProps) {
     try {
       await updateBirthday.mutateAsync({ id, payload });
       onClose();
+      return true;
     } catch (err) {
       const fallback = "Greška pri ažuriranju rođendana";
       setFormError(err instanceof Error && err.message ? err.message : fallback);
+      return false;
     }
   };
 
@@ -259,9 +261,7 @@ function BirthdayLinkEditor({ id, onClose }: EditorProps) {
       birthday={birthday}
       error={formError}
       saving={updateBirthday.isPending}
-      onSubmit={(payload) => {
-        void handleSubmit(payload);
-      }}
+      onSubmit={handleSubmit}
     />
   );
 }

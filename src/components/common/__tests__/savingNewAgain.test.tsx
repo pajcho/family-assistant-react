@@ -5,9 +5,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * A new event, activity, task or school break is saved in several requests: the
- * row, then its people. When one of them fails, or its answer gets lost, the form
- * stays open and the user saves again. That has to finish the same row.
+ * When a new entry fails to save, or the answer gets lost, the form stays open and the
+ * user saves again. That has to finish the same row. An event, activity, task or school
+ * break takes several requests, the row and then its people, and any of them can fail.
  *
  * The real forms and hooks run here, against rows held in memory.
  */
@@ -79,14 +79,19 @@ vi.mock("@/hooks/useProfile", () => ({
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "ana" } }) }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => () => {} }));
+// The expense form loads the scanner in advance, and no test here opens it.
+vi.mock("@/components/budget/receipt/ReceiptScanDialog", () => ({ default: () => null }));
 
 import { ActivityAddDialog } from "@/components/activities/ActivityAddDialog";
-import { BirthdayFormDialog } from "@/components/birthdays/BirthdayFormDialog";
-import { ExpenseFormDialog } from "@/components/budget/ExpenseFormDialog";
+import { BirthdayQuickAddFlow } from "@/components/birthdays/BirthdayQuickAddFlow";
+import { ExpenseQuickAddFlow } from "@/components/budget/ExpenseQuickAddFlow";
+import { IncomesSheet } from "@/components/budget/IncomesSheet";
+import { ReceiptExpenseDialog } from "@/components/budget/ReceiptExpenseDialog";
 import { EventQuickAddFlow } from "@/components/events/EventQuickAddFlow";
 import { SchoolOptionsSheet } from "@/components/school/SchoolOptionsSheet";
+import { ListQuickAddFlow } from "@/components/tasks/ListQuickAddFlow";
 import { TaskQuickAddFlow } from "@/components/tasks/TaskQuickAddFlow";
-import type { BellSchedule, Birthday, Expense, Profile, SchoolShiftAnchor } from "@/types/database";
+import type { BellSchedule, Expense, Profile, SchoolShiftAnchor } from "@/types/database";
 
 type FormProps = { open: boolean; onOpenChange: (open: boolean) => void };
 
@@ -104,7 +109,12 @@ function NewSchoolBreak(props: FormProps) {
   );
 }
 
-/** `writes` is how many one save takes. */
+const Incomes = (props: FormProps) => <IncomesSheet {...props} month="2026-01" />;
+
+const receipt = { id: "r", amount: 900, spent_on: "2026-01-31", source: "receipt" } as Expense;
+const Receipt = (props: FormProps) => <ReceiptExpenseDialog {...props} expense={receipt} />;
+
+/** `writes` is how many one save takes, `path` is what to tap to get to the form. */
 const FORMS = [
   {
     label: "event",
@@ -128,6 +138,30 @@ const FORMS = [
     people: "school_break_members",
     writes: 3,
   },
+  { label: "expense", Form: ExpenseQuickAddFlow, table: "expenses", writes: 1 },
+  {
+    label: "tip next to a receipt",
+    Form: Receipt,
+    table: "expenses",
+    writes: 1,
+    path: [/^Bakšiš/],
+  },
+  { label: "birthday", Form: BirthdayQuickAddFlow, table: "birthdays", writes: 1 },
+  { label: "list", Form: ListQuickAddFlow, table: "lists", writes: 1 },
+  {
+    label: "regular income",
+    Form: Incomes,
+    table: "incomes",
+    writes: 1,
+    path: [/^Redovni prihodi/, "Novi redovni prihod"],
+  },
+  {
+    label: "one-time income",
+    Form: Incomes,
+    table: "income_entries",
+    writes: 1,
+    path: ["Dodaj jednokratni prihod"],
+  },
 ];
 
 // A closed sheet stays on screen until its animation ends. jsdom has no animations,
@@ -144,7 +178,7 @@ const tap = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("button", { name, hidden: true }));
 
 /** Shows a form under a button that opens and closes it. */
-function renderForm(Form: ComponentType<FormProps>) {
+function renderForm(Form: ComponentType<FormProps>, path: (string | RegExp)[]) {
   const client = new QueryClient();
   const reload = vi.spyOn(client, "invalidateQueries");
   function Screen() {
@@ -164,10 +198,22 @@ function renderForm(Form: ComponentType<FormProps>) {
     </QueryClientProvider>,
   );
 
-  const fill = (name: string, people: string[]) => {
-    fireEvent.change(screen.getByRole("textbox", { name: /^Naziv/, hidden: true }), {
-      target: { value: name },
-    });
+  path.forEach(tap);
+
+  // `text` goes into the name and the amount, so it has to be a number.
+  const fill = (text: string, people?: string[]) => {
+    const fields = { name: /^(Naziv|Ime|Iznos)/, hidden: true };
+    for (const field of screen.getAllByRole("textbox", fields)) {
+      fireEvent.change(field, { target: { value: text } });
+    }
+    // Only an empty birth date says just this.
+    if (screen.queryByText("Datum rođenja")) {
+      tap(/^Datum rođenja/);
+      const date = screen.getByRole("textbox", { name: "Upiši datum rođenja", hidden: true });
+      fireEvent.change(date, { target: { value: "12.04.1955" } });
+      fireEvent.keyDown(date, { key: "Enter" });
+    }
+    if (!people) return;
     // Only the event form keeps its people one level deeper.
     if (!screen.queryByRole("button", { name: "Vid", hidden: true })) tap(/^Više detalja/);
     for (const member of members) {
@@ -177,7 +223,9 @@ function renderForm(Form: ComponentType<FormProps>) {
     }
   };
   const save = async () => {
-    tap(/^(Dodaj|Dodaj zadatak|Sačuvaj|Sačuvaj izmene)$/);
+    // The last one, because a receipt has its own under the one of its tip.
+    const name = /^(Dodaj|Dodaj zadatak|Sačuvaj)$/;
+    fireEvent.click(screen.getAllByRole("button", { name, hidden: true }).at(-1)!);
     await waitFor(() => expect(client.isMutating()).toBe(0));
   };
   return { fill, save, reload };
@@ -189,10 +237,12 @@ beforeEach(() => {
   db.cut = null;
 });
 
-describe.each(FORMS)("a new $label", ({ Form, table, people, writes }) => {
+describe.each(FORMS)("a new $label", ({ Form, table, people, writes, path = [] }) => {
+  // Not every form has people.
+  const who = (...ids: string[]) => (people ? ids : undefined);
   const saved = () => ({
-    names: (db.tables[table] ?? []).map((row) => row.name),
-    people: (db.tables[people] ?? []).map((row) => row.person_id),
+    texts: (db.tables[table] ?? []).map((row) => String(row.name ?? row.amount)),
+    people: people && (db.tables[people] ?? []).map((row) => row.person_id),
   });
 
   it.each(
@@ -201,52 +251,34 @@ describe.each(FORMS)("a new $label", ({ Form, table, people, writes }) => {
       [i + 1, "loses its answer"] as const,
     ]).flat(),
   )("is there once when write %i %s and the user saves again", async (write, outcome) => {
-    const { fill, save, reload } = renderForm(Form);
+    const { fill, save, reload } = renderForm(Form, path);
     db.cut = { write, outcome };
-    fill("Prvi", ["ana", "vid"]);
+    fill("1", who("ana", "vid"));
     await save();
-    expect(reload).toHaveBeenCalledWith({ queryKey: [table, "fam-1"] });
+    // The people too. Only an activity reloads them later, once they are saved.
+    const reloaded = people && table !== "activities" ? [table, people] : [table];
+    for (const key of reloaded) expect(reload).toHaveBeenCalledWith({ queryKey: [key, "fam-1"] });
 
     db.cut = null;
     // Nobody any more, except on an activity: that one always has somebody.
-    const last = table === "activities" ? ["vid"] : [];
-    fill("Drugi", last);
+    const last = table === "activities" ? who("vid") : who();
+    fill("2", last);
     await save();
-    expect(saved()).toEqual({ names: ["Drugi"], people: last });
+    expect(saved()).toEqual({ texts: ["2"], people: last });
   });
 
   it("is not saved again from its closing form, and the next one is another row", async () => {
-    const { fill, save } = renderForm(Form);
-    fill("Prvi", ["ana"]);
+    const { fill, save } = renderForm(Form, path);
+    const opener = path.at(-1) ?? "Otvori formu";
+    fill("1", who("ana"));
     await save();
-    await screen.findByText("Otvori formu");
+    await screen.findByRole("button", { name: opener, hidden: true });
     await save();
     expect(db.writes).toBe(writes);
 
-    tap("Otvori formu");
-    fill("Drugi", ["vid"]);
+    tap(opener);
+    fill("2", who("vid"));
     await save();
-    expect(saved()).toEqual({ names: ["Prvi", "Drugi"], people: ["ana", "vid"] });
+    expect(saved()).toEqual({ texts: ["1", "2"], people: who("ana", "vid") });
   });
-});
-
-// These two are saved in one request, but their forms close in the same way.
-const onSubmit = vi.fn<() => void>();
-const expense = { id: "e", amount: 500, currency: "RSD", spent_on: "2026-01-31" } as Expense;
-const birthday = { id: "b", name: "Baka Mira", birth_date: "1955-04-12" } as Birthday;
-it.each([
-  [
-    "expense",
-    (props: FormProps) => <ExpenseFormDialog {...props} expense={expense} onSubmit={onSubmit} />,
-  ],
-  [
-    "birthday",
-    (props: FormProps) => <BirthdayFormDialog {...props} birthday={birthday} onSubmit={onSubmit} />,
-  ],
-])("a closing %s form saves nothing", async (_label, Form) => {
-  onSubmit.mockClear();
-  const { save } = renderForm(Form);
-  tap("Zatvori formu");
-  await save();
-  expect(onSubmit).not.toHaveBeenCalled();
 });

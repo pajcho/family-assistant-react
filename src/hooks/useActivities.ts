@@ -27,6 +27,7 @@ export type CreateActivityInput = {
 export type UpdateActivityInput = Partial<
   Pick<
     Activity,
+    | "id"
     | "name"
     | "description"
     | "active_from"
@@ -94,9 +95,11 @@ export function useUpdateActivity() {
 
   return useMutation({
     mutationFn: async (args: { id: string; payload: UpdateActivityInput }): Promise<Activity> => {
+      // The form's payload has the id too. Writing it could give the row another one.
+      const { id: _id, ...columns } = args.payload;
       const { data, error } = await supabase
         .from("activities")
-        .update(args.payload)
+        .update(columns)
         .eq("id", args.id)
         .select()
         .single();

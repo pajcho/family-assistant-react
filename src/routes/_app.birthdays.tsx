@@ -144,6 +144,7 @@ function BirthdaysPage() {
       }
       setDialogOpen(false);
       setEditingBirthday(null);
+      return true;
     } catch (err) {
       // The mutation hooks already toast on error; mirror the Vue page by
       // surfacing the message inline at the top of the dialog as well.
@@ -154,6 +155,7 @@ function BirthdaysPage() {
             ? "Greška pri ažuriranju rođendana"
             : "Greška pri kreiranju rođendana";
       setFormError(message);
+      return false;
     }
   };
 

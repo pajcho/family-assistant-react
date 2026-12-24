@@ -203,7 +203,7 @@ function ListDetailLoaded({
         // "Dupliraj sa stavkama": clone this list's tasks into the new one. The
         // list itself already exists at this point, so a copy failure only toasts
         // (via the hook's onError) instead of holding the form open - a retry
-        // would create a second duplicate list.
+        // could copy the tasks twice.
         if (formMode === "duplicate" && payload.copyItems) {
           await copyTasks
             .mutateAsync({ tasks: list.tasks, targetListId: created.id })

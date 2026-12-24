@@ -106,6 +106,8 @@ export function useConfirmIncome() {
 }
 
 export type OneTimeIncomeInput = {
+  /** From the form. Saving again after an error sends the same one, see `useAddOneTimeIncome`. */
+  id: string;
   person_id: string | null;
   name: string;
   amount: number;
@@ -114,7 +116,11 @@ export type OneTimeIncomeInput = {
   note?: string | null;
 };
 
-/** Record a one-off income (bonus, gift, refund) into a month. */
+/**
+ * Record a one-off income (bonus, gift, refund) into a month. When the answer gets lost,
+ * saving again sends the same `id`, so the row that got in is written over instead of
+ * doubled.
+ */
 export function useAddOneTimeIncome() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -122,7 +128,8 @@ export function useAddOneTimeIncome() {
   return useMutation({
     mutationFn: async (input: OneTimeIncomeInput): Promise<void> => {
       if (!familyId) throw new Error("Nema porodice");
-      const { error } = await supabase.from("income_entries").insert({
+      const { error } = await supabase.from("income_entries").upsert({
+        id: input.id,
         family_id: familyId,
         income_id: null,
         person_id: input.person_id,
@@ -135,7 +142,8 @@ export function useAddOneTimeIncome() {
       });
       if (error) throw new Error(error.message);
     },
-    onSuccess: () => invalidateEntries(queryClient, familyId),
+    // Also after an error, because the income may have been added.
+    onSettled: () => invalidateEntries(queryClient, familyId),
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri dodavanju prihoda");
     },

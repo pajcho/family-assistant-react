@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * "Vidljivo deci" is opt-in and invisible to families that never turned kid
  * mode on, so the two things worth pinning are: the row does not exist without
  * children who can log in, and the write is threaded onto the SAME birthday the
- * caller just created - the id is generated here precisely because no caller
+ * caller just saved - the id is generated here precisely because no caller
  * hands the created row back.
  */
 
@@ -72,7 +72,10 @@ vi.mock("@/components/common/DateField", () => ({
   ),
 }));
 
-import { BirthdayFormDialog } from "@/components/birthdays/BirthdayFormDialog";
+import {
+  BirthdayFormDialog,
+  type BirthdayFormDialogProps,
+} from "@/components/birthdays/BirthdayFormDialog";
 import type { Birthday } from "@/types/database";
 
 const luka = { id: "kid-1", first_name: "Luka", last_name: "Petrović" };
@@ -89,6 +92,13 @@ const baka: Birthday = {
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
 };
+
+type OnSubmit = BirthdayFormDialogProps["onSubmit"];
+
+function fillNewBirthday() {
+  fireEvent.change(screen.getByLabelText("Ime"), { target: { value: "Baka Mira" } });
+  fireEvent.change(screen.getByLabelText("Datum rođenja *"), { target: { value: "1955-04-12" } });
+}
 
 function visibilityRow() {
   return screen.getByRole("button", { name: /Vidljivo deci/ });
@@ -111,7 +121,7 @@ describe("BirthdayFormDialog visibility", () => {
         open
         onOpenChange={vi.fn<(open: boolean) => void>()}
         birthday={null}
-        onSubmit={vi.fn<(payload: unknown) => void>()}
+        onSubmit={vi.fn<OnSubmit>()}
       />,
     );
 
@@ -125,7 +135,7 @@ describe("BirthdayFormDialog visibility", () => {
         open
         onOpenChange={vi.fn<(open: boolean) => void>()}
         birthday={baka}
-        onSubmit={vi.fn<(payload: unknown) => void>()}
+        onSubmit={vi.fn<OnSubmit>()}
       />,
     );
 
@@ -160,7 +170,7 @@ describe("BirthdayFormDialog visibility", () => {
         open
         onOpenChange={vi.fn<(open: boolean) => void>()}
         birthday={baka}
-        onSubmit={vi.fn<(payload: unknown) => void>()}
+        onSubmit={vi.fn<OnSubmit>()}
       />,
     );
 
@@ -178,7 +188,7 @@ describe("BirthdayFormDialog visibility", () => {
 
   it("attaches the entries to the id it generated for a new birthday", async () => {
     mocks.state.children = [luka];
-    const onSubmit = vi.fn<(payload: { id?: string }) => void>();
+    const onSubmit = vi.fn<OnSubmit>().mockResolvedValue(true);
     render(
       <BirthdayFormDialog
         open
@@ -188,10 +198,7 @@ describe("BirthdayFormDialog visibility", () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText("Ime"), { target: { value: "Baka Mira" } });
-    fireEvent.change(screen.getByLabelText("Datum rođenja *"), {
-      target: { value: "1955-04-12" },
-    });
+    fillNewBirthday();
     fireEvent.click(visibilityRow());
     fireEvent.click(await screen.findByRole("switch", { name: /Luka/ }));
     fireEvent.change(screen.getByPlaceholderText("npr. pozovi baku i čestitaj joj"), {
@@ -215,13 +222,40 @@ describe("BirthdayFormDialog visibility", () => {
     );
   });
 
+  it("saves again with the same id, and writes nothing until the birthday is saved", async () => {
+    mocks.state.children = [luka];
+    const onSubmit = vi.fn<OnSubmit>().mockResolvedValueOnce(false).mockResolvedValue(true);
+    render(
+      <BirthdayFormDialog
+        open
+        onOpenChange={vi.fn<(open: boolean) => void>()}
+        birthday={null}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    // The first try shows it to Luka and fails, the second one does not show it any more.
+    fillNewBirthday();
+    fireEvent.click(visibilityRow());
+    fireEvent.click(await screen.findByRole("switch", { name: /Luka/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Dodaj" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("switch", { name: /Luka/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Dodaj" }));
+
+    await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalled());
+    const [first, second] = onSubmit.mock.calls.map(([payload]) => payload.id);
+    expect(second).toBe(first);
+    expect(mocks.mutateAsync.mock.calls).toEqual([[{ birthdayId: first, entries: [] }]]);
+  });
+
   it("waits for the caller's save before writing, and never re-keys an edit", async () => {
     mocks.state.children = [luka];
-    let resolveSave!: () => void;
-    const savePromise = new Promise<void>((resolve) => {
+    let resolveSave!: (saved: boolean) => void;
+    const savePromise = new Promise<boolean>((resolve) => {
       resolveSave = resolve;
     });
-    const onSubmit = vi.fn<(payload: { id?: string }) => Promise<void>>(() => savePromise);
+    const onSubmit = vi.fn<OnSubmit>(() => savePromise);
     render(
       <BirthdayFormDialog
         open
@@ -237,11 +271,10 @@ describe("BirthdayFormDialog visibility", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sačuvaj izmene" }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    // An edit already has an id - the payload must not carry a second one.
-    expect(onSubmit.mock.calls[0][0].id).toBeUndefined();
+    expect(onSubmit.mock.calls[0][0].id).toBe("b-1");
     expect(mocks.mutateAsync).not.toHaveBeenCalled();
 
-    resolveSave();
+    resolveSave(true);
 
     await waitFor(() =>
       expect(mocks.mutateAsync).toHaveBeenCalledWith({

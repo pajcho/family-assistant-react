@@ -23,16 +23,11 @@ import { useToday } from "@/hooks/useToday";
  *   row disappears entirely for families with no kid mode.
  */
 export type BirthdayFormPayload = {
+  /** Added by `BirthdayFormDialog`. A new birthday has one too, see `CreateBirthdayInput`. */
+  id: string;
   name: string;
   description: string | null;
   birth_date: string;
-  /**
-   * Client-generated primary key, set on CREATE only. The birthday's child
-   * rows (`birthday_visibility`) need its id, and every surface forwards this
-   * payload straight into `insert()` without handing the created row back -
-   * see `BirthdayFormDialog`. Absent when editing.
-   */
-  id?: string;
 };
 
 /** The "Vidljivo deci" row, wired by the dialog that owns the draft. */
@@ -48,7 +43,7 @@ export type BirthdayFormProps = {
   saving?: boolean;
   /** Omitted when no child in the family has kid access - renders nothing. */
   visibility?: BirthdayVisibilityField;
-  onSubmit: (payload: BirthdayFormPayload) => void;
+  onSubmit: (payload: Omit<BirthdayFormPayload, "id">) => void;
   onCancel: () => void;
 };
 

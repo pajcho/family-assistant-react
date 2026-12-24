@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import {
   ResponsiveDialog,
   ResponsiveDialogContent,
@@ -43,6 +45,21 @@ export function ListFormDialog({
         ? "Dupliraj listu"
         : "Dodaj listu";
 
+  // Made at the first try to save a new list and kept until the form closes, so that
+  // saving again after an error sends the same id.
+  const [newId, setNewId] = useState<string | null>(null);
+  if (!open && newId) setNewId(null);
+
+  const handleSubmit = (payload: Omit<ListFormPayload, "id">) => {
+    // A saved form is still there while its sheet slides away, and Enter must not save it again.
+    if (!open) return;
+    // Not for a copy: there `list` still has the id of the list it is copied from.
+    const ownId = resolvedMode === "edit" ? list?.id : null;
+    const id = ownId ?? newId ?? crypto.randomUUID();
+    if (!ownId) setNewId(id);
+    onSubmit({ id, ...payload });
+  };
+
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
       <ResponsiveDialogContent>
@@ -59,7 +76,7 @@ export function ListFormDialog({
           mode={resolvedMode}
           initialName={initialName}
           saving={saving}
-          onSubmit={onSubmit}
+          onSubmit={handleSubmit}
           onCancel={() => onOpenChange(false)}
         />
       </ResponsiveDialogContent>

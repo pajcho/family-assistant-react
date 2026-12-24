@@ -23,6 +23,7 @@ vi.mock("@/hooks/useExpenses", () => ({
 }));
 
 const payload: ExpenseFormPayload = {
+  id: "expense-1",
   amount: 1250,
   currency: "RSD",
   original_amount: null,

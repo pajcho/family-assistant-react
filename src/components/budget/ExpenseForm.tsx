@@ -36,6 +36,8 @@ import { getDisplayName } from "@/utils/identity";
 
 /** Submit shape for the quick-add / edit expense form. */
 export type ExpenseFormPayload = {
+  /** A new expense has one too, see `CreateExpenseInput`. */
+  id: string;
   /** Always RSD - foreign entries are converted here, at submit time. */
   amount: number;
   /** What the member entered in ("RSD" | "EUR"). */
@@ -53,6 +55,8 @@ export type ExpenseFormPayload = {
 };
 
 export type ExpenseFormState = {
+  /** A new expense gets one at the first try to save it. */
+  id: string | null;
   amount: string;
   category_id: string | null;
   spent_on: string | null;
@@ -82,6 +86,7 @@ export function initialExpenseFormState(
 ): ExpenseFormState {
   const foreign = !!expense && expense.currency !== "RSD" && expense.original_amount != null;
   return {
+    id: expense?.id ?? null,
     // Foreign rows edit in their original currency; `amount` (RSD) is derived.
     amount: foreign
       ? String(expense.original_amount)
@@ -221,7 +226,11 @@ export function ExpenseForm({
     // kept verbatim, `amount` becomes the RSD value every aggregation sums.
     const frozen = ca.freeze(amountNum);
     if (!frozen) return;
+    // Kept, so that saving again after an error sends the same id.
+    const id = form.id ?? crypto.randomUUID();
+    setForm((s) => ({ ...s, id }));
     onSubmit({
+      id,
       ...frozen,
       category_id: form.category_id,
       spent_on: form.spent_on,
