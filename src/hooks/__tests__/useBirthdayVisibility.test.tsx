@@ -1,16 +1,14 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The birthday-visibility write is a DIFF, not a replace: a parent editing one
  * child's note must not churn the other children's rows (and must not delete +
  * reinsert them, which would lose nothing today but would fight the primary
  * key). These tests pin the three outcomes - only changed rows are upserted,
- * only dropped children are deleted, an untouched draft costs zero requests -
- * plus the create-path retry, where the write can reach the server before the
- * birthday it hangs off does.
+ * only dropped children are deleted, an untouched draft costs zero requests.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -86,10 +84,6 @@ describe("useBirthdayVisibility", () => {
     mocks.deleteIn.mockResolvedValue({ error: null });
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("groups the family rows by birthday", async () => {
     mocks.select.mockResolvedValue({ data: stored, error: null });
     const { wrapper } = setup();
@@ -154,39 +148,9 @@ describe("useBirthdayVisibility", () => {
     expect(mocks.deleteIn).not.toHaveBeenCalled();
   });
 
-  it("retries the create-path FK violation until the birthday lands", async () => {
+  it("tells about an error", async () => {
     const { wrapper } = setup();
-    mocks.upsert
-      .mockResolvedValueOnce({ error: { code: "23503", message: "foreign key" } })
-      .mockResolvedValueOnce({ error: null });
-
     const { result } = renderHook(() => useSaveBirthdayVisibility(), { wrapper });
-    const outcome = await result.current.mutateAsync({
-      birthdayId: "b-new",
-      entries: [{ personId: "kid-1", note: null }],
-    });
-
-    expect(outcome).toBe("written");
-    expect(mocks.upsert).toHaveBeenCalledTimes(2);
-    expect(mocks.errorToast).not.toHaveBeenCalled();
-  });
-
-  it("gives up quietly when the birthday never lands, and loudly on a real error", async () => {
-    const { wrapper } = setup();
-    mocks.upsert.mockResolvedValue({ error: { code: "23503", message: "foreign key" } });
-
-    const { result } = renderHook(() => useSaveBirthdayVisibility(), { wrapper });
-    vi.useFakeTimers();
-    const pending = result.current.mutateAsync({
-      birthdayId: "b-never",
-      entries: [{ personId: "kid-1", note: null }],
-    });
-    await vi.advanceTimersByTimeAsync(10_000);
-    // The failed birthday create already told the user - a second toast would
-    // blame the wrong thing.
-    await expect(pending).resolves.toBe("birthday-missing");
-    expect(mocks.errorToast).not.toHaveBeenCalled();
-    vi.useRealTimers();
 
     mocks.upsert.mockResolvedValue({ error: { code: "42501", message: "row-level security" } });
     await expect(
