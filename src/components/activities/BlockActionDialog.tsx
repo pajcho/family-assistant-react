@@ -19,7 +19,7 @@ import { PickerRowPair } from "@/components/common/PickerRow";
 import { SheetStackHeader, SheetStackViews, useSheetStack } from "@/components/common/SheetStack";
 import { TimeField } from "@/components/common/TimeField";
 import { DetailActionList, DetailActionRow } from "@/components/common/DetailSheet";
-import { OccurrenceChangeCaption } from "@/components/common/OccurrenceChangeCaption";
+import { OverrideChangeCaption } from "@/components/common/OverrideChangeCaption";
 import {
   LinkedMoneyChooser,
   LinkedMoneyFlow,
@@ -466,7 +466,7 @@ function OverrideBanner({
 function TerminChangeCaption({ overrideId }: { overrideId: string }) {
   const { data: overrides } = useActivityOverrides();
   const row = overrides?.find((o) => o.id === overrideId);
-  return row ? <OccurrenceChangeCaption row={row} className="-mt-2.5 mb-4" /> : null;
+  return row ? <OverrideChangeCaption row={row} className="-mt-2.5 mb-4" /> : null;
 }
 
 interface CancelFormProps {

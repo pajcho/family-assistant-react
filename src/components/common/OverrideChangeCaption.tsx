@@ -1,7 +1,7 @@
 import { useFamilyMembers } from "@/hooks/useFamilyMembers";
 import { cn } from "@/lib/cn";
 import type { ActivityOverride, PaymentOverride } from "@/types/database";
-import { occurrenceChangeCaption } from "@/utils/connectedAppMark";
+import { overrideChangeCaption } from "@/utils/connectedAppMark";
 import { formatDateTime, formatRelative } from "@/utils/date";
 import { getDisplayName } from "@/utils/identity";
 
@@ -10,7 +10,7 @@ import { getDisplayName } from "@/utils/identity";
  * preko povezane aplikacije · pre 2 sata" (plan 019, 7.2). The change history
  * leaves these rows out, so this is the only place that says it.
  */
-export function OccurrenceChangeCaption({
+export function OverrideChangeCaption({
   row,
   className,
 }: {
@@ -30,7 +30,7 @@ export function OccurrenceChangeCaption({
   return (
     <p className={cn("px-0.5 text-xs text-muted-foreground", className)}>
       <span title={formatDateTime(row.updated_at)}>
-        {occurrenceChangeCaption({
+        {overrideChangeCaption({
           action: row.action,
           author,
           viaConnectedApp: !!row.via_client_id,
