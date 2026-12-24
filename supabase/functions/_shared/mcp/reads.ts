@@ -4,11 +4,13 @@
 // (functions/mcp/index.ts) has already fetched with the member's own token. The
 // two newer reads have their own files: receiptItems.ts and schoolDays.ts.
 // Each answer mirrors an app screen, so an AI app and the app never disagree:
-// `get_agenda` is `useAgenda` with its person filter, `list_expenses` and
-// `get_budget_month` are the Money and Budget pages, `search` is the global
-// search. RLS already hides what the member cannot see; the visibility rules
-// are applied once more here so a policy change cannot widen what an AI app
-// gets.
+// `get_agenda` is `useAgenda`, `list_expenses` and `get_budget_month` are the
+// Money and Budget pages, `search` is the global search. Two answers hold more
+// than the screen: one member's agenda has the events for the whole family,
+// which the app's person filter hides, and `search` adds looser matches after
+// the app's own (`titlePatterns`). RLS already hides what the member cannot
+// see; the visibility rules are applied once more here so a policy change
+// cannot widen what an AI app gets.
 //
 // Pure: no Supabase client and no Deno globals, so vitest runs it as is.
 
@@ -413,7 +415,8 @@ export interface AgendaInput {
  * Day by day, what the app's agenda shows. With `personId`, only that member's
  * items, as the app's person filter keeps them: termins of that person, events,
  * payments and tasks they take part in, Google events assigned to them, and
- * every birthday (birthdays belong to nobody).
+ * every birthday (birthdays belong to nobody). Unlike that filter it also keeps
+ * the events with nobody chosen, which are for the whole family.
  */
 export function agendaAnswer(input: AgendaInput) {
   const names = namesById(input.members);
@@ -487,7 +490,11 @@ export function agendaAnswer(input: AgendaInput) {
   const days = eachDay(input.from, input.to).map((date) => {
     const events = input.events
       .filter((e) => e.date <= date && eventLastDay(e) >= date)
-      .filter((e) => forPerson((eventPeople.get(e.id) ?? []).map((p) => p.person_id)))
+      .filter((e) => {
+        const people = (eventPeople.get(e.id) ?? []).map((p) => p.person_id);
+        // Nobody chosen is the whole family, so it is on this member's day too.
+        return people.length === 0 || forPerson(people);
+      })
       .map((e) => {
         const last = eventLastDay(e);
         return {
@@ -577,7 +584,11 @@ export function agendaAnswer(input: AgendaInput) {
   const personName = input.personId === null ? null : (names.get(input.personId) ?? input.personId);
   return {
     today,
-    ...(personName ? { only_for: `${personName} (other members are left out)` } : {}),
+    ...(personName
+      ? {
+          only_for: `${personName}, with the events for the whole family. The rest is left out: leave out person to see it.`,
+        }
+      : {}),
     days,
   };
 }

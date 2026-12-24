@@ -292,6 +292,15 @@ describe("get_agenda", () => {
     const answer = agendaAnswer(
       agendaInput({
         personId: "luka",
+        events: [
+          event({ id: "his", name: "Turnir" }),
+          event({ id: "hers", name: "Pregled" }),
+          event({ id: "all", name: "Izlet" }),
+        ],
+        eventParticipants: [
+          { event_id: "his", person_id: "luka" },
+          { event_id: "hers", person_id: "mia" },
+        ],
         payments: [
           payment({ id: "mine", name: "Trening", due_date: "2026-12-22" }),
           payment({ id: "nobody", name: "Struja", due_date: "2026-12-22" }),
@@ -300,7 +309,13 @@ describe("get_agenda", () => {
         birthdays: [{ id: "b1", name: "Baka", birth_date: "1950-12-22" }],
       }),
     );
-    expect(answer.only_for).toBe("Luka (other members are left out)");
+    expect(answer.only_for).toBe(
+      "Luka, with the events for the whole family. The rest is left out: leave out person to see it.",
+    );
+    expect(day(answer, "2026-12-22").events).toMatchObject([
+      { title: "Turnir", participants: ["Luka"] },
+      { title: "Izlet", participants: [] },
+    ]);
     expect(
       (day(answer, "2026-12-21").termins as { person: string }[]).map((t) => t.person),
     ).toEqual(["Luka"]);
