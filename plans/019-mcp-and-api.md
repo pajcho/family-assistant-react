@@ -2272,10 +2272,11 @@ What the review changed:
 - "Šta piše u opisu za frizera?", an event from Google: 2 of 4 runs said that it has
   none, or that the app does not show it. `get_agenda` now says that it is only in
   the app: 14 of 14 after it.
-- "Koje obaveze ima samo Milan?", on a day with an event from his Google calendar
-  and a task only he sees: 4 of 6 runs said that nothing is his alone, or that they
-  cannot tell. Such an event now says whose calendar it is from, and such a task
-  that only the caller sees it: 8 of 8 after it.
+- "Koje obaveze ima samo Milan?", asked by Milan, on a day with an event from his
+  Google calendar and a task only he sees: 4 of 6 runs said that nothing is his
+  alone. Such an event now says whose calendar it is from, and such a task that only
+  the caller sees it. All 8 runs after it gave him the event, but only 2 clearly the
+  task too. Asked as "Koje su samo moje obaveze?", 11 of 11 gave both.
 
 Worth keeping in mind for the next round:
 
