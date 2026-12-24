@@ -59,6 +59,12 @@ import {
   taskOccurrenceKey,
   type TaskSeries,
 } from "../_shared/expandTask.ts";
+import {
+  effectivePaymentDueDate,
+  paymentOverrideKey,
+  type PaymentOverrideRow,
+  paymentOverridesByKey,
+} from "../_shared/money.ts";
 
 // The shared rows and helpers keep their old import path for index.ts and
 // plan.test.ts.
@@ -131,6 +137,14 @@ export interface PaymentRow {
   remind_days_before: number | null;
 }
 
+/**
+ * A moved or cancelled instalment with its bill, because the bill itself can be
+ * due far outside the window that the instalment was moved into.
+ */
+export interface PaymentChangeRow extends PaymentOverrideRow {
+  payments: PaymentRow;
+}
+
 export interface BirthdayRow {
   id: string;
   family_id: string;
@@ -169,6 +183,7 @@ export interface DispatchInput {
   subs: PushSubRow[];
   events: EventRow[];
   payments: PaymentRow[];
+  paymentChanges: PaymentChangeRow[];
   birthdays: BirthdayRow[];
   externalLocals: ExternalLocalRow[];
   externalEvents: ExternalEventRow[];
@@ -260,6 +275,8 @@ interface Index {
   subsByUser: Map<string, PushSubRow[]>;
   /** Keyed on every day an event covers, not just its start - see buildIndex. */
   eventsByFamilyDate: Map<string, EventRow[]>;
+  /** Unpaid bills with the date they are really due on - see duePayments. */
+  payments: PaymentRow[];
   paymentsByFamilyDate: Map<string, PaymentRow[]>;
   birthdaysByFamily: Map<string, BirthdayRow[]>;
   externalByFamilyDate: Map<string, ExternalEventRow[]>;
@@ -289,6 +306,23 @@ function pushInto<T>(map: Map<string, T[]>, key: string, value: T): void {
   const arr = map.get(key);
   if (arr) arr.push(value);
   else map.set(key, [value]);
+}
+
+/**
+ * The unpaid bills as the agenda shows them: a moved instalment on its new
+ * date, a cancelled one not at all.
+ */
+function duePayments({ payments, paymentChanges }: DispatchInput): PaymentRow[] {
+  const changesByKey = paymentOverridesByKey(paymentChanges);
+  const byId = new Map<string, PaymentRow>();
+  for (const p of [...paymentChanges.map((c) => c.payments), ...payments]) byId.set(p.id, p);
+
+  const due: PaymentRow[] = [];
+  for (const p of byId.values()) {
+    if (changesByKey.get(paymentOverrideKey(p.id, p.due_date))?.action === "cancel") continue;
+    due.push({ ...p, due_date: effectivePaymentDueDate(p.id, p.due_date, changesByKey) });
+  }
+  return due;
 }
 
 function buildIndex(input: DispatchInput): Index {
@@ -324,8 +358,9 @@ function buildIndex(input: DispatchInput): Index {
     }
   }
 
+  const payments = duePayments(input);
   const paymentsByFamilyDate = new Map<string, PaymentRow[]>();
-  for (const p of input.payments) pushInto(paymentsByFamilyDate, `${p.family_id}|${p.due_date}`, p);
+  for (const p of payments) pushInto(paymentsByFamilyDate, `${p.family_id}|${p.due_date}`, p);
 
   const birthdaysByFamily = new Map<string, BirthdayRow[]>();
   for (const b of input.birthdays) pushInto(birthdaysByFamily, b.family_id, b);
@@ -370,6 +405,7 @@ function buildIndex(input: DispatchInput): Index {
     profilesByFamily,
     subsByUser,
     eventsByFamilyDate,
+    payments,
     paymentsByFamilyDate,
     birthdaysByFamily,
     externalByFamilyDate,
@@ -570,17 +606,21 @@ function planEventReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
 // ---------------------------------------------------------------------------
 // 3. Payment reminders
 // ---------------------------------------------------------------------------
+//
+// Idempotency key `<payment_id>:<YYYY-MM-DD>:<days>d`, with the date the
+// instalment is really due on: one that is moved, or gets another reminder,
+// after its first push went out reminds again.
 
 function planPaymentReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const out: PlannedClaim[] = [];
-  for (const pay of input.payments) {
+  for (const pay of idx.payments) {
     if (pay.remind_days_before == null) continue;
 
     const members = idx.profilesByFamily.get(pay.family_id) ?? [];
     if (members.length === 0) continue;
 
     const fireDate = addDays(pay.due_date, -pay.remind_days_before);
-    const refId = `${pay.id}:${pay.due_date}`;
+    const refId = `${pay.id}:${pay.due_date}:${pay.remind_days_before}d`;
 
     for (const member of members) {
       const subs = claimableSubs(idx, member.id);
@@ -604,7 +644,7 @@ function planPaymentReminders(input: DispatchInput, idx: Index): PlannedClaim[] 
           title: pay.name,
           body: paymentReminderBody(pay),
           url: "/payments",
-          tag: `payment-reminder-${pay.id}-${pay.due_date}`,
+          tag: `payment-reminder-${refId}`,
         },
         emptyStatus: null,
         subs,
