@@ -87,8 +87,8 @@ export function cleanText(value: string | null | undefined): string | null {
 }
 
 /**
- * A title, or a text of an event or an expense. The app keeps those in a field
- * of one line, which drops a line break and joins the words around it.
+ * A title, or a text of an event, an expense or a bill. The app keeps those in a
+ * field of one line, which drops a line break and joins the words around it.
  */
 export function oneLine(value: string | null | undefined): string | null {
   return cleanText(value?.replace(/\s+/g, " "));
