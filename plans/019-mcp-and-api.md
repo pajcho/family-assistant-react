@@ -1940,14 +1940,18 @@ Before: the review is done, CI is green, and the gap in 9.6 is over (about
 
 ### 9.9 Release 5: PR 6, bills and incomes [one batch, on the owner's OK]
 
-Before: release 4 is live (9.8), the review is done and its findings are fixed,
-CI is green, 11.1 passes on a scratch stack with the final migration, and the gap
-in 9.6 is over.
+Before: release 4 is live (9.8), and this branch is rebased onto the `main` that
+has it. The branch was cut before `608acd6` of PR #183, so a `send-due-pushes`
+deployed without the rebase would undo what that commit changed: a termin or a
+Google event moved to another time of the day would not remind again. The review is
+done and its findings are fixed, CI is green, 11.1 passes on a scratch stack with
+the final migration, and the gap in 9.6 is over.
 
 1. `supabase migration list --linked` shows `20261224184545` as the only pending
-   one. `supabase db push --linked`. The app that is live works on as before: it
-   reads the new columns only after step 4, and the live `mcp` has no tool that
-   writes there.
+   one. `supabase db push --linked`. If a newer migration went live before it, the
+   push stops at this one until it gets `--include-all`. The app that is live works
+   on as before: it reads the new columns only after step 4, and the live `mcp` has
+   no tool that writes there.
 2. The catalog query answers no rows.
 3. Deploy `mcp` and `send-due-pushes` from the PR's head with `--use-api`. A POST
    to `mcp` with no token answers 401. `send-due-pushes` runs every minute, so
