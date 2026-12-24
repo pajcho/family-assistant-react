@@ -45,7 +45,7 @@ export function paymentOverrideKey(paymentId: string, occurrenceDate: string): s
   return `${paymentId}|${occurrenceDate}`;
 }
 
-export function paymentOverridesByKey(rows: PaymentOverrideRow[]): Map<string, PaymentOverrideRow> {
+export function paymentOverridesByKey<T extends PaymentOverrideRow>(rows: T[]): Map<string, T> {
   return new Map(rows.map((o) => [paymentOverrideKey(o.payment_id, o.occurrence_date), o]));
 }
 

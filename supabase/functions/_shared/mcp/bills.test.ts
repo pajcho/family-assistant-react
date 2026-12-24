@@ -7,7 +7,6 @@ import {
   type BillContext,
   type BillHistoryRow,
   billHistoryAnswer,
-  type BillOverrideRow,
   type BillRow,
   type ChangeBillArgs,
   changeBillResult,
@@ -25,6 +24,7 @@ import {
 } from "./bills.ts";
 import type { Today } from "./dates.ts";
 import { newMoney } from "./moneyChanges.ts";
+import type { BillOverrideRow } from "./reads.ts";
 
 const APP = "https://pajcho.github.io/family-assistant-react";
 const PAYMENTS = `${APP}/money?tab=payments`;

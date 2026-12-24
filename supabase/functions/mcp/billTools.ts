@@ -18,7 +18,6 @@ import {
   type BillHistoryRow,
   billHistoryAnswer,
   type BillOverride,
-  type BillOverrideRow,
   type BillPatch,
   type BillRow,
   type ChangeBillArgs,
@@ -57,6 +56,7 @@ import {
 } from "../_shared/mcp/incomes.ts";
 import { assertBillId, billMovedOn, newMoney, noSuchBill } from "../_shared/mcp/moneyChanges.ts";
 import type { Named } from "../_shared/mcp/names.ts";
+import type { BillOverrideRow } from "../_shared/mcp/reads.ts";
 import { READ_TOOL_TEXTS, WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
 import { CURRENCIES, namedMembers } from "../_shared/mcp/writes.ts";
 import {
