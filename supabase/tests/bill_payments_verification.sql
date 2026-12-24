@@ -17,7 +17,8 @@
 -- only when every check did.
 --
 -- Not here: two calls at the same moment, which take two connections. The lock
--- that settles them is the FOR UPDATE at the top of each function.
+-- that settles them is the FOR UPDATE at the top of each function, and section 5
+-- only checks that it is there.
 
 \set ON_ERROR_STOP on
 \pset tuples_only on
@@ -249,10 +250,14 @@ SELECT pg_temp.expect('a closed bill and its entry have the same paid_date',
    JOIN public.payments p ON p.id = h.payment_id WHERE p.id = :'one_time'), 'true');
 
 -- A skip of a moved instalment stays on the day it was moved to, with its reason.
+-- The next instalment, moved too, stays moved.
 SELECT pg_temp.bill('monthly', '2027-01-31', moved_to => '2027-02-10') AS b \gset
+SELECT pg_temp.move(:'b', '2027-02-28', '2027-03-05') \g /dev/null
 SELECT public.skip_bill(:'b', '2027-01-31', '2027-02-28', 'Odmor') \g /dev/null
 SELECT pg_temp.expect('a skip keeps the reason and the day the instalment was moved to', pg_temp.state(:'b'),
-  '4000 due 2027-02-28, open; canceled 4000 for 2027-02-10, Odmor');
+  '4000 due 2027-02-28, open; canceled 4000 for 2027-02-10, Odmor; 2027-02-28 moved to 2027-03-05');
+SELECT pg_temp.expect('and names the instalment by its own date',
+  (SELECT h.occurrence_date::text FROM public.payment_history h WHERE h.payment_id = :'b'), '2027-01-31');
 
 -- ===========================================================================
 -- 2. Refused, with nothing written
@@ -375,6 +380,15 @@ SELECT pg_temp.older_entry('a payment cut off before the bill moved on leaves th
   pg_temp.bill('limited', '2027-01-31', 3), '2027-01-31', '4000 due 2027-01-31, open, 3 left');
 SELECT pg_temp.older_entry('and so does one of an instalment that was moved to a later day',
   pg_temp.bill('monthly', '2027-01-31'), '2027-02-10', '4000 due 2027-01-31, open');
+
+\echo ''
+\echo '=== 5. The lock ==='
+
+SELECT pg_temp.expect('paying, skipping and undoing each lock the bill',
+  (SELECT count(*)::text FROM pg_proc
+   WHERE pronamespace = 'public'::regnamespace
+     AND proname IN ('pay_bill', 'skip_bill', 'undo_bill_entry')
+     AND prosrc ~ 'FROM public\.payments\s[^;]*FOR UPDATE;'), '3');
 
 RESET ROLE;
 ROLLBACK;
