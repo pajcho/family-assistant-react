@@ -15,6 +15,7 @@ import { convertToRsd as convertClient } from "@/utils/currency";
 import {
   expandPaymentOccurrences as expandClient,
   isPaymentOverdue as overdueClient,
+  nextPaymentOccurrenceDate,
 } from "@/utils/payment";
 import type {
   Expense,
@@ -167,6 +168,7 @@ describe("payment walk parity (_shared/money.ts vs src/utils/payment.ts)", () =>
       const upcoming = expandClient(payment, payment.due_date, until, new Map());
       const next = nextDueDateAfterPaying(payment);
       expect(next).toBe(upcoming[1]?.occurrenceDate ?? null);
+      expect(nextPaymentOccurrenceDate(payment)).toBe(next);
       if (next) moved += 1;
       else closed += 1;
     }
