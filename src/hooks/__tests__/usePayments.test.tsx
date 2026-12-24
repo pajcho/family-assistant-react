@@ -42,7 +42,11 @@ vi.mock("@/lib/supabase", () => ({
           filters.push((row) => row[column] === value);
           return read;
         },
-        single: newest,
+        maybeSingle: newest,
+        single: async () => {
+          const row = await newest();
+          return row.data ? row : { data: null, error: { message: "Cannot coerce the result" } };
+        },
       };
 
       // `null` stands for a table that cannot be read.
@@ -356,6 +360,7 @@ describe("paying, skipping and undoing a bill", () => {
     answer(status);
     const hooks = setup(MONTHLY);
     await expect(hooks[action]()).rejects.toThrow(message);
+    expect(errorToast.mock.lastCall?.[0]).toContain(message);
     // The list it was opened from is outdated too.
     expect(hooks.willReload()).toBe(true);
   });
@@ -378,6 +383,13 @@ describe("paying, skipping and undoing a bill", () => {
       expect(hooks.willReload(EXPENSES_KEY)).toBe(true);
     },
   );
+
+  it.each(["pay", "skip"] as const)("refuses to %s a bill that was deleted", async (action) => {
+    const hooks = setup(MONTHLY);
+    db.tables.payments = [];
+    await expect(hooks[action]()).rejects.toThrow("u međuvremenu plaćeno ili izmenjeno");
+    expect(db.rpc).not.toHaveBeenCalled();
+  });
 });
 
 /**

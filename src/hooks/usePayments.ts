@@ -469,14 +469,20 @@ export function useDeletePayment() {
 /**
  * The bill as it is now, and the date it moves on to after the instalment due on
  * `dueDate`: null when paying or skipping that one closes it. The sheet's own
- * copy may be older than the bill. Refuses like `assertUnpaid`.
+ * copy may be older than the bill. Refuses like `assertUnpaid`, and a bill that
+ * was deleted on another phone too.
  */
 async function readInstalment(
   paymentId: string,
   dueDate: string,
 ): Promise<{ bill: Payment; nextDueDate: string | null }> {
-  const { data, error } = await supabase.from("payments").select("*").eq("id", paymentId).single();
-  if (error || !data) throw new Error(error?.message ?? "Nije pronađeno");
+  const { data, error } = await supabase
+    .from("payments")
+    .select("*")
+    .eq("id", paymentId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error(MOVED_ON);
   const bill = data as Payment;
   assertUnpaid(bill, dueDate);
   return { bill, nextDueDate: bill.is_recurring ? nextPaymentOccurrenceDate(bill) : null };
