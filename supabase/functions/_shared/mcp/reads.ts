@@ -6,11 +6,11 @@
 // Each answer mirrors an app screen, so an AI app and the app never disagree:
 // `get_agenda` is `useAgenda`, `list_expenses` and `get_budget_month` are the
 // Money and Budget pages, `search` is the global search. Two answers hold more
-// than the screen: one member's agenda has the events for the whole family,
-// which the app's person filter hides, and `search` adds looser matches after
-// the app's own (`titlePatterns`). RLS already hides what the member cannot
-// see; the visibility rules are applied once more here so a policy change
-// cannot widen what an AI app gets.
+// than the screen: one member's agenda has some things that the app's person
+// filter hides (`agendaAnswer` says which), and `search` adds looser matches
+// after the app's own (`titlePatterns`). RLS already hides what the member
+// cannot see; the visibility rules are applied once more here so a policy
+// change cannot widen what an AI app gets.
 //
 // Pure: no Supabase client and no Deno globals, so vitest runs it as is.
 
@@ -101,6 +101,7 @@ export interface EventParticipantRow {
 }
 
 export interface ExternalRow extends ExternalEventRow {
+  owner_user_id: string;
   end_time: string | null;
   is_all_day: boolean;
   location: string | null;
@@ -417,7 +418,8 @@ export interface AgendaInput {
  * items, as the app's person filter keeps them: termins of that person, events,
  * payments and tasks they take part in, Google events assigned to them, and
  * every birthday (birthdays belong to nobody). Unlike that filter it also keeps
- * the events with nobody chosen, which are for the whole family.
+ * the events with nobody chosen, which are for the whole family, and gives a
+ * private task and a Google event with nobody on them to their owner.
  */
 export function agendaAnswer(input: AgendaInput) {
   const names = namesById(input.members);
@@ -445,7 +447,9 @@ export function agendaAnswer(input: AgendaInput) {
   for (const task of input.tasks) {
     if (!task.due_date || !taskVisibleTo(task, input.callerId)) continue;
     const assignees = (taskPeople.get(task.id) ?? []).map((a) => a.person_id);
-    if (!forPerson(assignees)) continue;
+    // Nobody else sees a private task, so one with nobody on it is the caller's.
+    const nobody = assignees.length === 0 && task.scope === "personal";
+    if (!forPerson(nobody ? [input.callerId] : assignees)) continue;
     const repeats = taskRepeat(task);
     for (const inst of expandTaskOccurrences(task, input.from, input.to, occurrencesByKey)) {
       // A skip is a decision, so the row goes, as on the agenda.
@@ -457,6 +461,7 @@ export function agendaAnswer(input: AgendaInput) {
         ...(task.due_time ? { due_time: hhmm(task.due_time) } : {}),
         list: task.list_id ? (listNames.get(task.list_id) ?? null) : "Inbox",
         assignees: namesOf(assignees, names),
+        ...(task.scope === "personal" ? { only_you: true } : {}),
         ...(repeats ? { repeats, repeat_date: inst.occurrenceDate } : {}),
         ...(inst.occurrenceDate !== inst.effectiveDate ? { moved_from: inst.occurrenceDate } : {}),
         ...(inst.isDone ? { done: true } : {}),
@@ -541,10 +546,7 @@ export function agendaAnswer(input: AgendaInput) {
       }));
 
     const google = (externalByDay.get(date) ?? [])
-      .filter((x) => {
-        const assigned = localByUid.get(x.ical_uid)?.assigned_person_id;
-        return forPerson(assigned ? [assigned] : []);
-      })
+      .filter((x) => forPerson([localByUid.get(x.ical_uid)?.assigned_person_id ?? x.owner_user_id]))
       .map((x) => {
         const local = localByUid.get(x.ical_uid);
         const assigned = local?.assigned_person_id;
@@ -552,7 +554,9 @@ export function agendaAnswer(input: AgendaInput) {
           title: x.title,
           time: x.is_all_day ? "all day" : timeText(x.start_time, x.end_time),
           ...(x.location ? { location: x.location } : {}),
-          ...(assigned ? { assigned_to: names.get(assigned) ?? assigned } : {}),
+          ...(assigned
+            ? { assigned_to: names.get(assigned) ?? assigned }
+            : { calendar_of: names.get(x.owner_user_id) ?? x.owner_user_id }),
           // As in the app: an all-day one takes no reminder, whatever is saved.
           ...(x.is_all_day ? {} : details({ remind_minutes_before: local?.remind_minutes_before })),
           source: "google",
@@ -588,7 +592,7 @@ export function agendaAnswer(input: AgendaInput) {
     today,
     ...(personName
       ? {
-          only_for: `${personName}, with the events for the whole family. The rest is left out: leave out person to see it.`,
+          only_for: `${personName}, with the events for the whole family. Left out: what is for the others, and tasks and payments with nobody on them. Leave out person to see those.`,
         }
       : {}),
     days,

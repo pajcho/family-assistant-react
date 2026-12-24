@@ -310,7 +310,7 @@ describe("get_agenda", () => {
       }),
     );
     expect(answer.only_for).toBe(
-      "Luka, with the events for the whole family. The rest is left out: leave out person to see it.",
+      "Luka, with the events for the whole family. Left out: what is for the others, and tasks and payments with nobody on them. Leave out person to see those.",
     );
     expect(day(answer, "2026-12-22").events).toMatchObject([
       { title: "Turnir", participants: ["Luka"] },
@@ -323,6 +323,45 @@ describe("get_agenda", () => {
       { payment_id: "mine", name: "Trening", amount_rsd: 5000, repeats: "one-time" },
     ]);
     expect(day(answer, "2026-12-22").birthdays).toEqual([{ name: "Baka", turns: 76 }]);
+  });
+
+  it("gives a private task and a Google event with nobody on them to their owner", () => {
+    const google = {
+      family_id: FAMILY,
+      local_date: "2026-12-22",
+      start_time: null,
+      end_time: null,
+      is_all_day: true,
+      location: null,
+      owner_user_id: "nikola",
+    };
+    const itemsFor = (personId: string) => {
+      const answer = agendaAnswer(
+        agendaInput({
+          personId,
+          tasks: [
+            task({ id: "t1", name: "Poklon", scope: "personal", due_date: "2026-12-22" }),
+            task({ id: "t2", name: "Usisati", due_date: "2026-12-22" }),
+          ],
+          external: [
+            { ...google, id: "g1", title: "Zubar", ical_uid: "u1", visibility: "private" },
+            { ...google, id: "g2", title: "Banka", ical_uid: "u2", visibility: "family" },
+            { ...google, id: "g3", title: "Frizer", ical_uid: "u3", visibility: "family" },
+          ],
+          externalLocal: [
+            { ical_uid: "u3", assigned_person_id: "mia", remind_minutes_before: null },
+          ],
+        }),
+      );
+      const { tasks_due = [], google_events = [] } = day(answer, "2026-12-22");
+      return [...(tasks_due as object[]), ...(google_events as object[])];
+    };
+    expect(itemsFor("nikola")).toMatchObject([
+      { title: "Poklon", only_you: true },
+      { title: "Zubar", calendar_of: "Nikola" },
+      { title: "Banka", calendar_of: "Nikola" },
+    ]);
+    expect(itemsFor("mia")).toMatchObject([{ title: "Frizer", assigned_to: "Mia" }]);
   });
 
   it("never shows another member's private Google event, nor any description", () => {
@@ -350,6 +389,7 @@ describe("get_agenda", () => {
         title: "Zubar",
         time: "09:00-10:00",
         location: "Ordinacija",
+        calendar_of: "Luka",
         source: "google",
         read_only: true,
       },
@@ -357,6 +397,7 @@ describe("get_agenda", () => {
         title: "Moje",
         time: "09:00-10:00",
         location: "Ordinacija",
+        calendar_of: "Nikola",
         source: "google",
         read_only: true,
       },
@@ -397,8 +438,8 @@ describe("get_agenda", () => {
         remind_minutes_before: 30,
         ...from,
       },
-      { title: "Odmor", time: "all day", ...from },
-      { title: "Banka", time: "from 09:00", ...from },
+      { title: "Odmor", time: "all day", calendar_of: "Luka", ...from },
+      { title: "Banka", time: "from 09:00", calendar_of: "Luka", ...from },
     ]);
   });
 
