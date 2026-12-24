@@ -1037,14 +1037,7 @@ async function addEvent({ db, appUrl }: Deps, familyId: string, args: AddEventAr
   );
   const participantsSaved =
     participants.length === 0 ||
-    (await secondStep(
-      "event_participants",
-      db
-        .from("event_participants")
-        .insert(
-          participants.map((p) => ({ event_id: eventId, family_id: familyId, person_id: p.id })),
-        ),
-    ));
+    (await secondStep("event_participants", addParticipants(db, familyId, eventId, participants)));
   return addEventResult({
     event,
     eventId,
@@ -1054,6 +1047,17 @@ async function addEvent({ db, appUrl }: Deps, familyId: string, args: AddEventAr
     today: now.date,
     appUrl,
   });
+}
+
+/**
+ * `replaceEventParticipants` without its delete. One another member added in
+ * the meantime stays as is, so the rest are still added.
+ */
+function addParticipants(db: Db, familyId: string, eventId: string, people: Named[]) {
+  return db.from("event_participants").upsert(
+    people.map((p) => ({ event_id: eventId, family_id: familyId, person_id: p.id })),
+    { onConflict: "event_id,person_id", ignoreDuplicates: true },
+  );
 }
 
 /** `useCreateTask` per item, then `replaceTaskAssignees` without its delete. */
@@ -1207,7 +1211,7 @@ async function restoreEvent({ db, appUrl }: Deps, familyId: string, eventId: str
   return restoreEventResult({ event, today: today(), appUrl });
 }
 
-/** The event form's `useUpdateEvent`, then `replaceEventParticipants` without its delete. */
+/** The event form's `useUpdateEvent`, then the members it adds. */
 async function changeEvent(
   { db, appUrl }: Deps,
   familyId: string,
@@ -1235,11 +1239,7 @@ async function changeEvent(
   if (patched) await updateEvent(db, familyId, event.id, { ...change.patch });
   let participantsSaved = true;
   if (change.added.length > 0) {
-    const insert = db
-      .from("event_participants")
-      .insert(
-        change.added.map((p) => ({ event_id: event.id, family_id: familyId, person_id: p.id })),
-      );
+    const insert = addParticipants(db, familyId, event.id, change.added);
     // With nothing else to change, a member who was not added is an error, not a half.
     if (patched) participantsSaved = await secondStep("event_participants", insert);
     else rows(await insert);
