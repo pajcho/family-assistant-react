@@ -143,7 +143,7 @@ export const WRITE_TOOL_TEXTS = {
   add_event: {
     title: "Dodaj događaj",
     description:
-      "Add an event to the family calendar: a one-off happening on a date, or over several days, that members attend. A 'rođendan' at someone's place, or a party someone goes to, is an event (a title like \"Rođendan kod Anje\"), never a birthday. Times are HH:MM, 24h; no times means all day. Write only what the member asked for in this chat.",
+      'Add an event to the family calendar: a one-off happening on a date, or over several days, that members attend. Look at that day with get_agenda first: when it is planned already, the member is telling more about it ("sastanak u petak je u sali 4"), so use change_event, never a second event. A \'rođendan\' at someone\'s place, or a party someone goes to, is an event (a title like "Rođendan kod Anje"), never a birthday. Times are HH:MM, 24h; no times means all day. Write only what the member asked for in this chat.',
     args: {
       title: "Short title in the member's words.",
       date: "YYYY-MM-DD, the first day.",
@@ -158,7 +158,7 @@ export const WRITE_TOOL_TEXTS = {
   add_tasks: {
     title: "Dodaj zadatke ili stavke za kupovinu",
     description:
-      'Add tasks, or shopping items: a shopping item is a task in a shopping list such as "Kupovina". Put them in an existing list, or in no list (the app\'s Inbox). Never creates a list: create_list does, only when the member asks for one. A task with no list is private to you and assigned to you, as in the app, unless it is assigned to someone else: then the whole family sees it. Something a person attends every week (training, lessons) is an activity, not a repeating task, and is added in the app only. At most 50 items per call. Write only what the member asked for in this chat.',
+      'Add tasks, or shopping items: a shopping item is a task in a shopping list such as "Kupovina". Before adding to a list, look at it with list_tasks: more about an item that is already there ("mleko neka bude bez laktoze") is change_task, never a second item. Put them in an existing list, or in no list (the app\'s Inbox). Never creates a list: create_list does, only when the member asks for one. A task with no list is private to you and assigned to you, as in the app, unless it is assigned to someone else: then the whole family sees it. Something a person attends every week (training, lessons) is an activity, not a repeating task, and is added in the app only. At most 50 items per call. Write only what the member asked for in this chat.',
     args: {
       list: `An existing list: ${BY_NAME} Leave out for no list.`,
       items: "1 to 50 items.",
@@ -324,7 +324,7 @@ export const WRITE_TOOL_TEXTS = {
     args: {
       new_title: "The whole new title.",
       new_note: `What to bring, know or remember. ${WHOLE_TEXT}`,
-      new_description: `Only if the member says "opis", else use new_note. ${WHOLE_TEXT}`,
+      new_description: `To correct what the description says, or if the member says "opis"; else use new_note. ${WHOLE_TEXT}`,
       remind_minutes_before:
         "5, 15 or 30 minutes before it starts. Only if the member asks to be reminded.",
       add_participants: `Family members to add to those who attend already: ${BY_NAME}`,
