@@ -25,14 +25,20 @@ import { OutageGate } from "@/components/common/OutageGate";
 const BACKEND_DOWN = "Aplikacija trenutno nije dostupna";
 const NO_INTERNET = "Nema internet veze";
 
-/** Opens the app and lets the first check finish. */
+/** Opens the app and lets the first check finish. Returns a way to move to another page. */
 async function open() {
-  render(
+  const app = () => (
     <OutageGate>
       <p>the app</p>
-    </OutageGate>,
+    </OutageGate>
   );
+  const { rerender } = render(app());
   await act(async () => {});
+  return async (pathname: string) => {
+    h.pathname = pathname;
+    rerender(app());
+    await act(async () => {});
+  };
 }
 
 const heading = () => screen.getByRole("heading").textContent;
@@ -79,6 +85,25 @@ describe("OutageGate", () => {
     await open();
     expect(heading()).toBe(title);
     expect(screen.queryByText("the app")).not.toBeInTheDocument();
+  });
+
+  it("leaves a child's QR link alone, and asks on the page after it", async () => {
+    h.pathname = "/kid/link";
+    const goTo = await open();
+    expect(screen.getByText("the app")).toBeInTheDocument();
+
+    await goTo("/kid");
+    expect(heading()).toBe("Nema interneta");
+  });
+
+  it("ignores an answer that comes once the QR link is open", async () => {
+    let answer: (outage: Outage | null) => void = () => {};
+    h.findOutage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    h.pathname = "/kid/login";
+    const goTo = await open();
+    await goTo("/kid/link");
+    await act(async () => answer("internet"));
+    expect(screen.getByText("the app")).toBeInTheDocument();
   });
 
   it("keeps asking by itself and reloads once the backend answers", async () => {

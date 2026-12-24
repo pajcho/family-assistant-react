@@ -44,10 +44,20 @@ const COPY: Record<
  */
 export function OutageGate({ children }: { children: ReactNode }) {
   const [outage, setOutage] = useState<Outage | null>(null);
+  const isKidLink = useRouterState({ select: (state) => state.location.pathname === "/kid/link" });
 
   useEffect(() => {
-    void findOutage().then(setOutage);
-  }, []);
+    // The page of a child's QR link loads nothing, and keeps the one-time code
+    // only in memory: the reload would lose it. The check waits for the next page.
+    if (isKidLink) return;
+    let isCurrent = true;
+    void findOutage().then((found) => {
+      if (isCurrent) setOutage(found);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [isKidLink]);
 
   return outage ? <OutageScreen outage={outage} onChange={setOutage} /> : children;
 }
