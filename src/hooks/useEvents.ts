@@ -166,7 +166,9 @@ export function useHasAnyEvents() {
 /**
  * One event by id, for surfaces that reference an event which may sit OUTSIDE
  * every warm list window - a payment's "Povezano sa" link, a global-search
- * hit. Returns `null` (not an error) when it's gone.
+ * hit. Returns `null` (not an error) when it's gone. A load that fails throws,
+ * so an event that was loaded before stays: with a `null` its edit form would
+ * close and lose what was typed.
  *
  * The "by-id" discriminator in the key is load-bearing: {@link useEventsByIds}
  * caches an ARRAY, and a batch of exactly one id would otherwise land on the
@@ -182,9 +184,9 @@ export function useEventById(id: string | null | undefined) {
         .from("events")
         .select("*")
         .eq("id", id as string)
-        .single();
-      if (error || !data) return null;
-      return data as Event;
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return data as Event | null;
     },
     enabled: !!familyId && !!id,
   });
