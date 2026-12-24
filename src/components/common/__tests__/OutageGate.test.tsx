@@ -125,10 +125,10 @@ describe("OutageGate", () => {
     expect(h.toastError).toHaveBeenCalledWith(NO_INTERNET);
   });
 
-  it("asks after 3, 5 and 10 seconds, then every 30, until the backend answers", async () => {
+  it("asks after 3 and 5 seconds, then every 10, until the backend answers", async () => {
     await open();
     let asked = 1;
-    for (const seconds of [3, 5, 10, 30, 30]) {
+    for (const seconds of [3, 5, 10, 10, 10]) {
       await pass(seconds * 1000 - 1);
       expect(h.findOutage).toHaveBeenCalledTimes(asked);
       await pass(1);
@@ -138,7 +138,7 @@ describe("OutageGate", () => {
     expect(h.reload).not.toHaveBeenCalled();
 
     h.findOutage.mockResolvedValue(null);
-    await pass(30_000);
+    await pass(10_000);
     expect(h.reload).toHaveBeenCalledTimes(1);
     await pass(60_000);
     expect(h.reload).toHaveBeenCalledTimes(1);

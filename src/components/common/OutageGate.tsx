@@ -11,11 +11,11 @@ import type { Outage } from "@/lib/outage";
 import { isKidLinkPath, isKidShellPath } from "@/types/kid";
 
 /**
- * The waits between the checks the outage screen makes by itself. The last one
- * repeats. Short at first, so a gap of a few seconds does not become half a
- * minute.
+ * The waits between the checks the outage screen makes by itself. Short at
+ * first, so a gap of a few seconds does not become half a minute. The last one
+ * repeats, and is short too: on a Wi-Fi without internet a check alone takes 22 s.
  */
-const RECHECK_AFTER_MS = [3_000, 5_000, 10_000, 30_000];
+const RECHECK_AFTER_MS = [3_000, 5_000, 10_000];
 
 const COPY: Record<
   Outage,
