@@ -18,6 +18,8 @@ import { useProfile } from "@/hooks/useProfile";
  */
 
 export interface SchoolBreakInput {
+  /** From the form, also for a new break, see `useCreateSchoolBreak`. */
+  id: string;
   name: string;
   start_month: number;
   start_day: number;
@@ -120,6 +122,10 @@ function useInvalidateBreaks() {
   };
 }
 
+/**
+ * Adds a break: the row, then its children. When that stops halfway, saving again
+ * sends the same `id`, so the row that got in is written over instead of doubled.
+ */
 export function useCreateSchoolBreak() {
   const { familyId } = useProfile();
   const invalidate = useInvalidateBreaks();
@@ -130,7 +136,7 @@ export function useCreateSchoolBreak() {
       const { personIds, ...fields } = input;
       const { data, error } = await supabase
         .from("school_breaks")
-        .insert({ ...fields, name: fields.name.trim(), family_id: familyId })
+        .upsert({ ...fields, name: fields.name.trim(), family_id: familyId })
         .select()
         .single();
       if (error) throw new Error(error.message);
@@ -138,7 +144,8 @@ export function useCreateSchoolBreak() {
       await replaceBreakMembers(familyId, created.id, personIds);
       return created;
     },
-    onSuccess: invalidate,
+    // Also after an error, because the break may have been added.
+    onSettled: invalidate,
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri dodavanju raspusta");
     },
@@ -150,7 +157,7 @@ export function useUpdateSchoolBreak() {
   const invalidate = useInvalidateBreaks();
 
   return useMutation({
-    mutationFn: async ({ id, ...input }: SchoolBreakInput & { id: string }): Promise<void> => {
+    mutationFn: async ({ id, ...input }: SchoolBreakInput): Promise<void> => {
       if (!familyId) throw new Error("Nema porodice");
       const { personIds, ...fields } = input;
       const { error } = await supabase

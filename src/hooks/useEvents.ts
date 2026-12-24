@@ -37,6 +37,8 @@ export interface EventListFilters {
 }
 
 export type CreateEventInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreateEvent`. */
+  id: string;
   name: string;
   description?: string | null;
   date: string;
@@ -246,6 +248,10 @@ export function useBirthdayCelebrations() {
   });
 }
 
+/**
+ * Adds an event: the row, then its people. When that stops halfway, saving again
+ * sends the same `id`, so the row that got in is written over instead of doubled.
+ */
 export function useCreateEvent() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -256,17 +262,17 @@ export function useCreateEvent() {
       const { personIds, ...columns } = input;
       const { data, error } = await supabase
         .from("events")
-        .insert({ family_id: familyId, ...columns })
+        .upsert({ family_id: familyId, ...columns })
         .select()
         .single();
       if (error) throw new Error(error.message);
       const event = data as Event;
-      if (personIds && personIds.length > 0) {
-        await replaceEventParticipants(familyId, event.id, personIds);
-      }
+      // An empty set too, because the first try may have saved some people.
+      if (personIds) await replaceEventParticipants(familyId, event.id, personIds);
       return event;
     },
-    onSuccess: () => {
+    // Also after an error, because the event may have been added.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["events", familyId] });
       void queryClient.invalidateQueries({ queryKey: ["event_participants", familyId] });
     },

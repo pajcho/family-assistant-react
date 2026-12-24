@@ -64,6 +64,9 @@ export function SchoolBreakForm({
   const update = useUpdateSchoolBreak();
   const remove = useDeleteSchoolBreak();
 
+  // Made at the first try to save a new break and kept, so that saving again after
+  // an error sends the same id.
+  const [newId, setNewId] = useState<string | null>(null);
   const [name, setName] = useState(schoolBreak?.name ?? "");
   const [startMonth, setStartMonth] = useState(schoolBreak?.start_month ?? 6);
   const [startDay, setStartDay] = useState(schoolBreak?.start_day ?? 21);
@@ -98,8 +101,14 @@ export function SchoolBreakForm({
         await update.mutateAsync({ id: schoolBreak.id, ...payload });
         toast.success("Raspust sačuvan");
       } else {
-        await create.mutateAsync(payload);
+        const id = newId ?? crypto.randomUUID();
+        setNewId(id);
+        await create.mutateAsync({ id, ...payload });
         toast.success("Raspust dodat");
+        // The form is still there while its sheet slides away: a second tap must not
+        // save it again, and the next break is a new one.
+        setNewId(null);
+        setName("");
       }
       onDone();
     } catch {

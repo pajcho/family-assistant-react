@@ -18,6 +18,8 @@ import { addDays, daysBetween, parseDate } from "@/utils/date";
 import { getDisplayName } from "@/utils/identity";
 
 export type EventFormPayload = {
+  /** A new event has one too, see `CreateEventInput`. */
+  id: string;
   name: string;
   description: string | null;
   date: string;
@@ -41,6 +43,8 @@ export type EventFormPayload = {
 export type EventFormDefaults = Partial<Pick<Event, "name" | "description" | "date" | "notes">>;
 
 export type EventFormState = {
+  /** A new event gets one at the first try to save it. */
+  id: string | null;
   name: string;
   description: string;
   date: string | null;
@@ -69,6 +73,7 @@ export function initialEventFormState(
   today: string,
 ): EventFormState {
   return {
+    id: event?.id ?? null,
     name: event?.name ?? defaults?.name ?? "",
     description: event?.description ?? defaults?.description ?? "",
     date: event?.date ?? defaults?.date ?? today,
@@ -148,7 +153,11 @@ export function EventForm({
         resolvedEndDate !== (event.end_date ?? null) ||
         resolvedStart !== (event.start_time?.slice(0, 5) ?? null) ||
         resolvedEnd !== (event.end_time?.slice(0, 5) ?? null));
+    // Kept, so that saving again after an error sends the same id.
+    const id = form.id ?? crypto.randomUUID();
+    setForm((s) => ({ ...s, id }));
     onSubmit({
+      id,
       name: form.name.trim(),
       description: form.description.trim() || null,
       date: form.date,

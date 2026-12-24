@@ -119,6 +119,8 @@ export function BirthdayFormDialog({
   };
 
   const handleSubmit = (payload: BirthdayFormPayload) => {
+    // A saved form is still there while its sheet slides away, and Enter must not save it again.
+    if (!open) return;
     // Create needs the id up front - `birthday_visibility` has a foreign key
     // to a row that does not exist yet, and no caller hands the created
     // birthday back to us.
