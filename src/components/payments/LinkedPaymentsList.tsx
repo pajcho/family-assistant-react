@@ -123,13 +123,21 @@ export function LinkedPaymentsList({
 }) {
   if (payments.length === 0) return null;
 
+  // Payments come in by due date, oldest first. The scroller opens on its
+  // first rows, so those have to be the ones people look for: what is still
+  // owed, then the paid ones from the latest back.
+  const rows = [
+    ...payments.filter((p) => !p.is_paid),
+    ...payments.filter((p) => p.is_paid).toReversed(),
+  ];
+
   return (
     <div className="space-y-3 rounded-xl border border-border p-3">
       <p className="text-[11.5px] font-bold tracking-[0.08em] text-muted-foreground uppercase">
         Plaćanja
       </p>
       <MoneyRows>
-        {payments.map((payment) => (
+        {rows.map((payment) => (
           <li key={payment.id}>
             <MoneyRow
               title={payment.name}
