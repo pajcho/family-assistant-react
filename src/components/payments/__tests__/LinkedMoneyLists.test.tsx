@@ -52,6 +52,29 @@ describe("LinkedPaymentsList", () => {
     expect(onSelect).toHaveBeenCalledWith(payment);
   });
 
+  it("lists what is still owed first, then the paid ones from the latest", () => {
+    const due = (due_date: string, is_paid: boolean) =>
+      ({ ...payment, id: due_date, name: due_date, due_date, is_paid }) as Payment;
+    // The order the payments query returns: by due date, oldest first.
+    render(
+      <LinkedPaymentsList
+        payments={[
+          due("2026-06-10", true),
+          due("2026-07-10", true),
+          due("2026-08-10", false),
+          due("2026-09-10", false),
+        ]}
+      />,
+    );
+
+    expect(screen.getAllByText(/^2026-/).map((title) => title.textContent)).toEqual([
+      "2026-08-10",
+      "2026-09-10",
+      "2026-07-10",
+      "2026-06-10",
+    ]);
+  });
+
   it("renders nothing while empty", () => {
     const { container } = render(<LinkedPaymentsList payments={[]} />);
     expect(container).toBeEmptyDOMElement();
