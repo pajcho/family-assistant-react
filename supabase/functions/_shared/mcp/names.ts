@@ -5,7 +5,8 @@
 // Match by id, then the exact name, then case-insensitive with diacritics
 // folded on both sides (č and ć to c, š to s, ž to z, đ to dj), then with đ
 // read as d. No match, or more than one: a `ToolError` that lists the choices,
-// so the AI app can retry or ask the member.
+// so the AI app can retry or ask the member. Also the pattern `search` looks
+// titles up with.
 
 import { transliterateToLatin } from "../receipt/transliterate.ts";
 import { ToolError } from "./results.ts";
@@ -62,4 +63,17 @@ export function resolveByName<T extends Named>(items: T[], value: string, what: 
 
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * The `ilike` pattern for the words of a search. Serbian changes the ending of
+ * a word, so the last vowel of a longer one is left out: "Avala" also finds
+ * "Izlet na Avalu". A title the whole words match still matches.
+ */
+export function titlePattern(query: string): string {
+  const words = query
+    .trim()
+    .split(/\s+/)
+    .map((word) => (word.length > 3 ? word.replace(/[aeiou]$/i, "") : word));
+  return `%${words.map((word) => word.replace(/[\\%_]/g, "\\$&")).join("%")}%`;
 }

@@ -64,7 +64,7 @@ import {
   planChangeEvent,
   REMOVABLE,
 } from "../_shared/mcp/eventChanges.ts";
-import { resolveByName } from "../_shared/mcp/names.ts";
+import { resolveByName, titlePattern } from "../_shared/mcp/names.ts";
 import {
   agendaAnswer,
   budgetAnswer,
@@ -756,11 +756,11 @@ async function getAgenda(
   });
 }
 
-/** What useGlobalSearch does: `ilike` on titles, 5 hits per kind, no expenses. */
+/** What useGlobalSearch does: `ilike` on titles, 5 hits per kind, no expenses. Word endings may differ. */
 async function search({ db, callerId, appUrl }: Deps, familyId: string, query: string) {
   const term = query.trim();
   if (term.length < 2) throw new ToolError("query: give at least 2 characters.");
-  const pattern = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+  const pattern = titlePattern(term);
   const PER_KIND = 5;
 
   const [events, activities, payments, birthdays, lists, tasks, external] = await Promise.all([

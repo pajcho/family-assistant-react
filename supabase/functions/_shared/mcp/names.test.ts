@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fold, resolveByName } from "./names.ts";
+import { fold, resolveByName, titlePattern } from "./names.ts";
 
 const members = [
   { id: "m1", name: "Nikola" },
@@ -71,5 +71,17 @@ describe("resolveByName", () => {
     expect(() => resolveByName(twins, "HRANA", "category")).toThrow(
       'More than one category is called "HRANA": Hrana (c1), hrana (c2). Pass the id instead.',
     );
+  });
+});
+
+describe("titlePattern", () => {
+  it("leaves out the ending that Serbian changes, not in short words", () => {
+    expect(titlePattern("Avala")).toBe("%Aval%");
+    expect(titlePattern(" roditeljski  sastanak ")).toBe("%roditeljsk%sastanak%");
+    expect(titlePattern("Ana")).toBe("%Ana%");
+  });
+
+  it("looks for the characters ilike reads as wildcards", () => {
+    expect(titlePattern("50% i_o")).toBe("%50\\%%i\\_o%");
   });
 });
