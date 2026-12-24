@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,6 @@ import {
   initialEventFormState,
   type EventFormDefaults,
   type EventFormPayload,
-  type EventFormState,
   type EventFormViewKind,
 } from "@/components/events/EventForm";
 import type { Event } from "@/types/database";
@@ -61,35 +60,26 @@ export function EventFormDialog({
 }: EventFormDialogProps) {
   const today = useToday();
   const stack = useSheetStack<View>(open, onOpenChange, { kind: "form" });
-  const [form, setForm] = useState<EventFormState>(() =>
-    initialEventFormState(event, initialPersonIds ?? [], defaults, today.str),
-  );
+  const seed = initialEventFormState(event, initialPersonIds ?? [], defaults, today.str);
+  const [form, setForm] = useState(seed);
   const { reset: resetStack } = stack;
 
-  // Serialized so the effect reseeds when the assignees finish loading /
-  // defaults change identity without firing on fresh references.
-  const personSeed = (initialPersonIds ?? []).join(",");
-  const defaultsSeed = defaults ? JSON.stringify(defaults) : "";
-  // Read through a ref so a midnight rollover doesn't wipe a form mid-typing.
-  // Synced in an effect (declared before the reseed effect, so it runs first
-  // in the same commit) rather than written during render.
-  const todayRef = useRef(today.str);
-  useEffect(() => {
-    todayRef.current = today.str;
-  }, [today.str]);
-
-  useEffect(() => {
-    if (!open) return;
-    setForm(
-      initialEventFormState(
-        event,
-        personSeed ? personSeed.split(",") : [],
-        defaultsSeed ? (JSON.parse(defaultsSeed) as EventFormDefaults) : undefined,
-        todayRef.current,
-      ),
-    );
-    resetStack();
-  }, [open, event, personSeed, defaultsSeed, resetStack]);
+  // Reseed on every open, and while open when the event, its assignees or the defaults
+  // change, because the assignees can load after the form opened. Compared serialized,
+  // because callers pass fresh arrays, and without `today`, so that midnight doesn't wipe
+  // a form mid-typing. Once a save started, the open form is not reseeded any more: when
+  // a save stops halfway the lists reload, and the form holds what still has to be saved.
+  // Adjusted during render, as in ActivityFormDialog.
+  const seedKey = open ? JSON.stringify([event, initialPersonIds, defaults]) : null;
+  const [seededFor, setSeededFor] = useState(seedKey);
+  if (seedKey !== seededFor) {
+    setSeededFor(seedKey);
+    const isOpening = seededFor === null;
+    if (open && (isOpening || !(saving || error))) {
+      setForm(seed);
+      resetStack();
+    }
+  }
 
   const title = titleOverride ?? (event ? "Izmeni događaj" : "Dodaj događaj");
   const isDesktop = useIsDesktop();
