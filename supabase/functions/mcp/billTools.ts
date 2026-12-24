@@ -416,7 +416,11 @@ async function skipPayment(
   return skipBillResult({ bill, plan, today: day, appUrl });
 }
 
-/** "Istorija plaćanja": what was paid and what was skipped, by due date. */
+/**
+ * "Istorija plaćanja": what was paid and what was skipped, by due date. A moved
+ * instalment is found by its usual date too: a rent that was due on 30 November
+ * and paid on 2 December is still November's.
+ */
 async function listPaymentHistory(
   { db, appUrl }: Deps,
   familyId: string,
@@ -424,15 +428,15 @@ async function listPaymentHistory(
 ) {
   assertRange(args.from, args.to, 366);
   const bill = args.payment_id ? (await loadBill(db, familyId, args.payment_id)).bill : null;
+  const inRange = (column: string) => `and(${column}.gte.${args.from},${column}.lte.${args.to})`;
   const history = await allPages<BillHistoryRow>((start, end) => {
     const query = db
       .from("payment_history")
       .select(
-        "payment_id, name, amount, currency, original_amount, exchange_rate, due_date, status, note, paid_date, payments(name)",
+        "payment_id, name, amount, currency, original_amount, exchange_rate, due_date, occurrence_date, status, note, paid_date, payments(name)",
       )
       .eq("family_id", familyId)
-      .gte("due_date", args.from)
-      .lte("due_date", args.to);
+      .or(`${inRange("due_date")},${inRange("occurrence_date")}`);
     return (bill ? query.eq("payment_id", bill.id) : query)
       .order("due_date", { ascending: false })
       .order("id")

@@ -761,7 +761,10 @@ export const HISTORY_ROW_LIMIT = 200;
 export interface BillHistoryRow extends MoneyColumns {
   payment_id: string;
   name: string | null;
+  /** The day it was due on in the end, after a move. */
   due_date: string;
+  /** The day the series had it on. Null on rows older than this column. */
+  occurrence_date: string | null;
   status: "paid" | "canceled";
   note: string | null;
   paid_date: string | null;
@@ -788,6 +791,9 @@ export function billHistoryAnswer(input: {
       payment_id: r.payment_id,
       name: r.name ?? r.payments?.name ?? null,
       due_date: r.due_date,
+      ...(r.occurrence_date && r.occurrence_date !== r.due_date
+        ? { moved_from: r.occurrence_date }
+        : {}),
       ...(r.status === "paid"
         ? {
             status: "paid",

@@ -515,6 +515,7 @@ describe("list_payment_history", () => {
     original_amount: null,
     exchange_rate: null,
     due_date: "2026-11-28",
+    occurrence_date: "2026-11-28",
     status: "paid",
     note: null,
     // After midnight in Belgrade.
@@ -563,6 +564,18 @@ describe("list_payment_history", () => {
         },
       ],
     });
+  });
+
+  it("says the usual date of a moved one, and nothing about a row that does not know it", () => {
+    const dates = (over: Partial<BillHistoryRow>) => {
+      const [{ due_date, moved_from }] = answer([{ ...ENTRY, ...over }]).history;
+      return { due_date, moved_from };
+    };
+    expect(dates({ due_date: "2026-12-02" })).toEqual({
+      due_date: "2026-12-02",
+      moved_from: "2026-11-28",
+    });
+    expect(dates({ occurrence_date: null }).moved_from).toBeUndefined();
   });
 
   it("cuts a long list and says so, but still sums all of it", () => {
