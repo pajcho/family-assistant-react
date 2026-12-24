@@ -95,10 +95,11 @@ function expenseName(expense: StoredExpense, categories: Named[], today: string)
 }
 
 /**
- * Checks change_expense against the row. Only an expense that stands on its
- * own can be changed here: typed by hand, added by an AI app, or left behind
- * by a deleted bill (`isDetachedPaymentExpense`). The app opens the others on
- * the receipt or the bill that made them.
+ * Checks change_expense against the row. An expense that stands on its own can
+ * change in everything: typed by hand, added by an AI app, or left behind by a
+ * deleted bill (`isDetachedPaymentExpense`). One from a fiscal receipt keeps
+ * the receipt's amount and date, as in `ReceiptExpenseDialog`. One made by a
+ * paid bill is changed on that bill, in the app.
  */
 export function prepareChangeExpense(
   expense: StoredExpense,
@@ -106,9 +107,12 @@ export function prepareChangeExpense(
   ctx: { categories: Named[]; members: Named[]; today: string },
 ): PlannedExpenseChange {
   const name = expenseName(expense, ctx.categories, ctx.today);
-  if (expense.source === "receipt") {
+  if (
+    expense.source === "receipt" &&
+    (args.new_amount !== undefined || args.new_currency || args.new_date)
+  ) {
     throw new MemberRefusal(
-      `Trošak ${name} je sa fiskalnog računa, pa se menja u aplikaciji, na tom računu.`,
+      `Trošak ${name} je sa fiskalnog računa: iznos i datum uzima od njega. Ovde mogu da se promene samo kategorija, osoba i napomena.`,
     );
   }
   if (expense.source === "payment" && expense.payment_id) {
@@ -674,7 +678,7 @@ export function addReceiptResult(input: {
       ? " Stavke nisu mogle da se pročitaju, pa je sačuvan samo iznos."
       : "";
   return {
-    done: `${sentence(`Sačuvan račun: ${shop}, ${srAmount(receipt.total)} RSD, ${srDate(receipt.date, today)}, kategorija ${input.category.name}${items}${who}${note}`)}${missing} Menja se i briše u aplikaciji.`,
+    done: `${sentence(`Sačuvan račun: ${shop}, ${srAmount(receipt.total)} RSD, ${srDate(receipt.date, today)}, kategorija ${input.category.name}${items}${who}${note}`)}${missing} Kategorija, osoba i napomena mogu da se isprave i ovde, a briše se u aplikaciji.`,
     fix_in_app: appLinks(input.appUrl).expenses,
     expense_id: input.expenseId,
   };

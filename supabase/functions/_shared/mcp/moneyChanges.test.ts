@@ -149,12 +149,26 @@ describe("change_expense", () => {
     });
   });
 
-  it("leaves an expense made by a receipt or a bill to the app, but not one whose bill is gone", () => {
-    expect(() =>
-      change({ ...EXPENSE, source: "receipt", merchant: "Lidl", note: null }, { new_amount: 1 }),
-    ).toThrow(
-      'Trošak „Lidl" (subota 19. decembra, 3200 RSD) je sa fiskalnog računa, pa se menja u aplikaciji, na tom računu. Ništa nije promenjeno.',
-    );
+  it("changes the category, person and note of a receipt's expense, never its amount or date", () => {
+    const fromReceipt = { ...EXPENSE, source: "receipt", merchant: "Lidl", note: null };
+    expect(
+      change(fromReceipt, { new_category: "Kuća", new_person: "Luca", new_note: "Za slavu" }),
+    ).toMatchObject({
+      patch: { category_id: HOME.id, person_id: LUCA.id, note: "Za slavu" },
+      done: 'Izmenjen trošak „Lidl" (subota 19. decembra, 3200 RSD): kategorija je bila Namirnice, sada je Kuća; osoba je sada Luca; napomena je sada „Za slavu".',
+    });
+    for (const args of [
+      { new_amount: 1 },
+      { new_currency: "EUR" },
+      { new_date: "2026-12-18", new_category: "Kuća" },
+    ] satisfies ChangeExpenseArgs[]) {
+      expect(() => change(fromReceipt, args)).toThrow(
+        'Trošak „Lidl" (subota 19. decembra, 3200 RSD) je sa fiskalnog računa: iznos i datum uzima od njega. Ovde mogu da se promene samo kategorija, osoba i napomena. Ništa nije promenjeno.',
+      );
+    }
+  });
+
+  it("leaves an expense made by a bill to the app, but not one whose bill is gone", () => {
     const fromBill = { ...EXPENSE, source: "payment", payment_id: "p1", note: "Struja" };
     expect(() => change(fromBill, { new_amount: 1 })).toThrow("je nastao iz plaćanja");
     expect(change({ ...fromBill, payment_id: null }, { new_amount: 1 }).patch.amount).toBe(1);
@@ -455,7 +469,7 @@ describe("add_receipt", () => {
         appUrl: APP,
       }),
     ).toEqual({
-      done: 'Sačuvan račun: Lidl kod kuće, 1289,97 RSD, subota 19. decembra, kategorija Namirnice, 2 stavke, Luca, „za slavu". Menja se i briše u aplikaciji.',
+      done: 'Sačuvan račun: Lidl kod kuće, 1289,97 RSD, subota 19. decembra, kategorija Namirnice, 2 stavke, Luca, „za slavu". Kategorija, osoba i napomena mogu da se isprave i ovde, a briše se u aplikaciji.',
       fix_in_app: `${APP}/money?tab=expenses`,
       expense_id: "e9",
     });

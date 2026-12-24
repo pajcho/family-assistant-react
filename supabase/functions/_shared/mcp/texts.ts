@@ -271,7 +271,7 @@ export const WRITE_TOOL_TEXTS = {
   change_expense: {
     title: "Izmeni trošak",
     description:
-      "Change an expense that was typed in or added by an AI app: its amount, currency, date, category, person or note. What is not given stays. One made by a paid bill or a fiscal receipt is changed in the app only, unless that bill was deleted. Find it with list_expenses; if several fit what the member said, ask which one, naming the date and amount. Write only what the member asked for in this chat.",
+      "Change an expense's amount, currency, date, category, person or note. What is not given stays. One from a fiscal receipt keeps the receipt's amount and date: only its category, person and note change. One made by a paid bill is changed in the app only, unless that bill was deleted. Find it with list_expenses; if several fit what the member said, ask which one, naming the date and amount. Write only what the member asked for in this chat.",
     args: {
       expense_id: "From list_expenses, or from the answer that added it.",
       new_amount: "In new_currency, or in the currency it has.",
