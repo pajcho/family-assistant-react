@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskOccurrenceRecord } from "../expandTask.ts";
 import type { Today } from "./dates.ts";
-import type { ListRow } from "./reads.ts";
+import type { ListRow, TaskRow } from "./reads.ts";
 import {
   changeTaskResult,
   type CompleteTaskArgs,
@@ -18,7 +18,6 @@ import {
   prepareCreateList,
   reopenTaskResult,
   skipRepeatResult,
-  type StoredTask,
   type TaskContext,
   tickSlot,
 } from "./taskChanges.ts";
@@ -52,10 +51,11 @@ function list(over: Partial<ListRow>): ListRow {
 /** A task id that differs in its last digit. */
 const id = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${n}`;
 
-function task(over: Partial<StoredTask> = {}): StoredTask {
+function task(over: Partial<TaskRow> = {}): TaskRow {
   return {
     id: id(1),
     name: "Zvati majstora",
+    description: null,
     list_id: null,
     scope: "family",
     owner_id: NIKOLA.id,
@@ -75,7 +75,7 @@ function task(over: Partial<StoredTask> = {}): StoredTask {
 }
 
 /** Mondays and Thursdays from 2026-12-07. */
-const trash = (over: Partial<StoredTask> = {}) =>
+const trash = (over: Partial<TaskRow> = {}) =>
   task({
     id: id(2),
     name: "Izbaciti smeće",
@@ -108,7 +108,7 @@ describe("create_list", () => {
     prepareCreateList({ name, forFamily, lists, callerId: NIKOLA.id });
 
   it("is the member's own unless they said it is for the family", () => {
-    expect(prepare("  Selidba ")).toEqual({ name: "Selidba", scope: "personal" });
+    expect(prepare("  Selidba\n2027 ")).toEqual({ name: "Selidba 2027", scope: "personal" });
     const family = prepare("Selidba", true);
     expect(family).toEqual({ name: "Selidba", scope: "family" });
     expect(createListResult({ list: family, listId: "l9", appUrl: APP })).toEqual({
@@ -293,13 +293,39 @@ describe("reopen_task", () => {
 describe("change_task", () => {
   it("writes only what changes and says the old and the new", () => {
     const ctx = context({ task: task({ due_time: "17:00:00", list_id: KITCHEN }) });
-    const change = planChangeTask(ctx, { new_title: "Zvati Peru", new_date: "2026-12-23" }, NOW);
+    const change = planChangeTask(ctx, { new_title: "Zvati\nPeru", new_date: "2026-12-23" }, NOW);
     expect(change.patch).toEqual({ name: "Zvati Peru", due_date: "2026-12-23" });
     expect(changeTaskResult({ task: ctx.task, change, appUrl: APP })).toEqual({
       done: 'Izmenjen zadatak „Zvati majstora": novi naziv je „Zvati Peru"; rok je bio utorak 22. decembra u 17:00, sada je sreda 23. decembra u 17:00.',
       fix_in_app: `${APP}/tasks/${KITCHEN}`,
       task_id: id(1),
     });
+  });
+
+  it("changes the description, and says the old one and the new one", () => {
+    const said = (description: string | null, args: Parameters<typeof planChangeTask>[1]) => {
+      const ctx = context({ task: task({ description }) });
+      const { patch, said } = planChangeTask(ctx, args, NOW);
+      return { patch, said };
+    };
+    expect(said(null, { new_description: " Bojler curi.\n- model: Tiki " })).toEqual({
+      patch: { description: "Bojler curi.\n- model: Tiki" },
+      said: ['opis je sada „Bojler curi. - model: Tiki"'],
+    });
+    expect(said("Bojler curi", { new_description: "Bojler curi, model Tiki" })).toEqual({
+      patch: { description: "Bojler curi, model Tiki" },
+      said: ['opis je bio „Bojler curi", sada je „Bojler curi, model Tiki"'],
+    });
+    expect(said("Bojler curi", { remove: ["description"] })).toEqual({
+      patch: { description: null },
+      said: ['opis je sklonjen (bio je „Bojler curi")'],
+    });
+    // An empty text never takes the old one off by accident.
+    expect(() => said("Bojler curi", { new_description: " " })).toThrow(
+      'new_description is empty. To take it off, pass remove: ["description"].',
+    );
+    expect(() => said("Bojler curi", { new_description: "Bojler curi" })).toThrow("je već takav");
+    expect(() => said(null, { remove: ["description"] })).toThrow("je već takav");
   });
 
   it("leaves the row the app's form leaves after the same edit", () => {
@@ -335,7 +361,7 @@ describe("change_task", () => {
   });
 
   it("says what happens to a reminder", () => {
-    const said = (over: Partial<StoredTask>, args: Parameters<typeof planChangeTask>[1]) => {
+    const said = (over: Partial<TaskRow>, args: Parameters<typeof planChangeTask>[1]) => {
       const ctx = context({ task: task(over) });
       const change = planChangeTask(ctx, args, NOW);
       return changeTaskResult({ task: ctx.task, change, appUrl: APP }).done;
@@ -381,11 +407,20 @@ describe("change_task", () => {
     );
   });
 
-  it("on a repeating task changes the title, the time and the reminder, for every repeat", () => {
+  it("on a repeating task changes the title, description, time and reminder, for every repeat", () => {
     const ctx = context({ task: trash({ due_time: "19:00:00" }) });
-    const change = planChangeTask(ctx, { new_time: "20:00", remind_minutes_before: 15 }, NOW);
-    expect(change.patch).toEqual({ due_time: "20:00", remind_minutes_before: 15 });
+    const change = planChangeTask(
+      ctx,
+      { new_description: "Plava kanta", new_time: "20:00", remind_minutes_before: 15 },
+      NOW,
+    );
+    expect(change.patch).toEqual({
+      description: "Plava kanta",
+      due_time: "20:00",
+      remind_minutes_before: 15,
+    });
     expect(change.said).toEqual([
+      'opis je sada „Plava kanta"',
       "sva ponavljanja su bila u 19:00, sada su u 20:00",
       "podsetnik 15 minuta ranije, prvi u ponedeljak 21. decembra u 19:45",
     ]);
@@ -405,9 +440,14 @@ describe("change_task", () => {
     const ctx = context({ task: task({ due_time: "17:00:00" }) });
     expect(() => planChangeTask(ctx, {}, NOW)).toThrow('Zadatak „Zvati majstora" je već takav.');
     expect(() => planChangeTask(ctx, { new_time: "17:00" }, NOW)).toThrow("je već takav");
-    expect(() => planChangeTask(ctx, { remove: ["time"], new_time: "18:00" }, NOW)).toThrow(
-      "remove names something this call also sets",
-    );
+    for (const clash of [
+      { remove: ["time"], new_time: "18:00" },
+      { remove: ["description"], new_description: "Bojler" },
+    ] satisfies Parameters<typeof planChangeTask>[1][]) {
+      expect(() => planChangeTask(ctx, clash, NOW)).toThrow(
+        "remove names something this call also sets",
+      );
+    }
     expect(() => planChangeTask(ctx, { new_title: " " }, NOW)).toThrow("new_title is empty.");
     expect(() =>
       planChangeTask(context({ task: task({ due_date: null }) }), { new_time: "18:00" }, NOW),

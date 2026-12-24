@@ -7,14 +7,14 @@
 // carries the `x-mcp-secret` header, without which the "Connected apps"
 // policies give an AI token nothing (20261219220818_ai_token_guards.sql).
 //
-// This file is the I/O shell: the checks below, the first read and write tools,
-// and the server. taskTools.ts, moneyTools.ts and schoolTools.ts next to it
-// hold the rest of the tools, on what db.ts and register.ts share. What can be
-// pure lives in _shared/mcp/ (the texts, the refusals, names, dates, the read
-// answers and the write rules) and in _shared/agenda.ts, _shared/money.ts,
-// _shared/school.ts and _shared/receipt/, all tested by vitest. Writes go
-// through the same client and header as reads; two migrations
-// (20261220134827_connected_app_writes.sql and
+// This file is the I/O shell: the checks below, the first read and write tools
+// with change_event, and the server. taskTools.ts, moneyTools.ts and
+// schoolTools.ts next to it hold the rest of the tools, on what db.ts and
+// register.ts share. What can be pure lives in _shared/mcp/ (the texts, the
+// refusals, names, dates, the read answers and the write rules) and in
+// _shared/agenda.ts, _shared/money.ts, _shared/school.ts and _shared/receipt/,
+// all tested by vitest. Writes go through the same client and header as reads;
+// two migrations (20261220134827_connected_app_writes.sql and
 // 20261223173542_connected_app_more_writes.sql) open exactly the tables and
 // operations they use, and no tool ever deletes.
 //
@@ -57,7 +57,14 @@ import { type ActivityRow, addDays, type ShiftAnchorRow } from "../_shared/agend
 import type { TaskOccurrenceRecord } from "../_shared/expandTask.ts";
 import { type AccessTokenClaims, isKidToken, isOAuthClientToken } from "../_shared/authProof.ts";
 import { assertMonth, assertRange, belgradeToday } from "../_shared/mcp/dates.ts";
-import { resolveByName } from "../_shared/mcp/names.ts";
+import {
+  type ChangeEventArgs,
+  changeEventResult,
+  EVENT_REMOVABLE,
+  type EventDetails,
+  planChangeEvent,
+} from "../_shared/mcp/eventChanges.ts";
+import { exactFirst, type Named, resolveByName, titlePatterns } from "../_shared/mcp/names.ts";
 import {
   agendaAnswer,
   budgetAnswer,
@@ -118,7 +125,6 @@ import {
   prepareAddTasks,
   resolveTaskList,
   restoreEventResult,
-  type StoredEvent,
   type TaskItemArgs,
   type TerminSetup,
 } from "../_shared/mcp/writes.ts";
@@ -134,6 +140,7 @@ import {
   loadLists,
   loadMembers,
   OCCURRENCE_COLUMNS,
+  type Result,
   row,
   rows,
   secondStep,
@@ -146,7 +153,7 @@ import { registerMoneyTools } from "./moneyTools.ts";
 import { registerSchoolTools } from "./schoolTools.ts";
 import { registerTaskTools } from "./taskTools.ts";
 
-const SERVER_VERSION = "1.1.0";
+const SERVER_VERSION = "1.2.0";
 
 /** The header the "Connected apps" policies look for; its value never leaves this function. */
 const MCP_REQUEST_SECRET = Deno.env.get("MCP_REQUEST_SECRET") ?? "";
@@ -411,8 +418,9 @@ function buildServer(deps: Deps): McpServer {
       list: z.string().optional().describe(w.add_tasks.args.list),
       items: z
         .array(
-          z.object({
+          z.strictObject({
             title: z.string(),
+            description: z.string().optional().describe(w.add_tasks.args["items.description"]),
             due_date: z.string().optional().describe(w.add_tasks.args["items.due_date"]),
             due_time: z.string().optional().describe(w.add_tasks.args["items.due_time"]),
             assignees: z.array(z.string()).optional().describe(w.add_tasks.args["items.assignees"]),
@@ -427,7 +435,7 @@ function buildServer(deps: Deps): McpServer {
               .optional()
               .describe(w.add_tasks.args["items.remind_days_before"]),
             repeat: z
-              .object({
+              .strictObject({
                 unit: z.enum(["day", "week", "month"]),
                 every: z.number().int().optional().describe(w.add_tasks.args["items.repeat.every"]),
                 weekdays: z
@@ -501,6 +509,30 @@ function buildServer(deps: Deps): McpServer {
   writeTool(
     server,
     deps,
+    "change_event",
+    "change",
+    z.object({
+      event_id: z.string(),
+      new_title: z.string().optional().describe(w.change_event.args.new_title),
+      new_note: z.string().optional().describe(w.change_event.args.new_note),
+      new_description: z.string().optional().describe(w.change_event.args.new_description),
+      remind_minutes_before: z
+        .number()
+        .int()
+        .optional()
+        .describe(w.change_event.args.remind_minutes_before),
+      add_participants: z
+        .array(z.string())
+        .optional()
+        .describe(w.change_event.args.add_participants),
+      remove: z.array(z.enum(EVENT_REMOVABLE)).optional().describe(w.change_event.args.remove),
+    }),
+    (family, args) => changeEvent(deps, family, args.event_id, args),
+  );
+
+  writeTool(
+    server,
+    deps,
     "move_termin",
     "change",
     z.object({
@@ -545,7 +577,7 @@ const ACTIVITY_COLUMNS =
 const SCHEDULE_COLUMNS =
   "id, activity_id, day_of_week, start_time, end_time, week_pattern, recurrence_interval_weeks";
 const PAYMENT_COLUMNS =
-  "id, name, amount, currency, original_amount, is_variable_amount, due_date, due_anchor_day, recurrence_period, recurrence_interval, remaining_occurrences, is_paid, is_paused";
+  "id, name, description, amount, currency, original_amount, is_variable_amount, due_date, due_anchor_day, recurrence_period, recurrence_interval, remaining_occurrences, is_paid, is_paused, remind_days_before";
 
 // ──── The read tools ────
 
@@ -553,7 +585,11 @@ async function getFamily({ db, callerId, appUrl }: Deps, familyId: string) {
   const [members, activities, schedule, participants, lists, categories, family] =
     await Promise.all([
       loadMembers(db, familyId),
-      db.from("activities").select(ACTIVITY_COLUMNS).eq("family_id", familyId).order("name"),
+      db
+        .from("activities")
+        .select(`${ACTIVITY_COLUMNS}, description, notes`)
+        .eq("family_id", familyId)
+        .order("name"),
       db.from("activity_schedule").select(SCHEDULE_COLUMNS).eq("family_id", familyId),
       db.from("activity_participants").select("activity_id, person_id").eq("family_id", familyId),
       loadLists(db, familyId),
@@ -596,7 +632,7 @@ async function getAgenda(
     await db
       .from("events")
       .select(
-        "id, name, date, end_date, start_time, end_time, canceled_at, cancel_reason, reschedule_reason",
+        "id, name, description, notes, date, end_date, start_time, end_time, remind_minutes_before, canceled_at, cancel_reason, reschedule_reason",
       )
       .eq("family_id", familyId)
       .lte("date", to)
@@ -657,7 +693,7 @@ async function getAgenda(
       .order("start_time", { nullsFirst: true }),
     db
       .from("external_event_local")
-      .select("ical_uid, assigned_person_id")
+      .select("ical_uid, assigned_person_id, remind_minutes_before")
       .eq("family_id", familyId),
     db
       .from("tasks")
@@ -685,7 +721,11 @@ async function getAgenda(
       .select("payment_id, occurrence_date, action, override_date")
       .eq("family_id", familyId),
     db.from("payment_participants").select("payment_id, person_id").eq("family_id", familyId),
-    db.from("birthdays").select("id, name, birth_date").eq("family_id", familyId).order("name"),
+    db
+      .from("birthdays")
+      .select("id, name, description, birth_date")
+      .eq("family_id", familyId)
+      .order("name"),
   ]);
 
   return agendaAnswer({
@@ -717,91 +757,126 @@ async function getAgenda(
   });
 }
 
-/** What useGlobalSearch does: `ilike` on titles, 5 hits per kind, no expenses. */
+/**
+ * What useGlobalSearch does: `ilike` on titles, 5 hits per kind, no expenses.
+ * Then up to 5 more per kind whose title only matches loosely
+ * (`titlePatterns`), so neither kind of match hides the other.
+ */
 async function search({ db, callerId, appUrl }: Deps, familyId: string, query: string) {
   const term = query.trim();
   if (term.length < 2) throw new ToolError("query: give at least 2 characters.");
-  const pattern = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+  const { exact, loose } = titlePatterns(term);
   const PER_KIND = 5;
+  async function hits<T extends { id: string }>(
+    find: (pattern: string) => PromiseLike<Result<T[]>>,
+  ) {
+    if (loose === exact) return rows(await find(exact));
+    const [first, more] = await Promise.all([find(exact), find(loose)]);
+    return exactFirst(rows(first), rows(more));
+  }
 
-  const [events, activities, payments, birthdays, lists, tasks, external] = await Promise.all([
-    db
-      .from("events")
-      .select("id, name, date, end_date, canceled_at")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("date", { ascending: false })
-      .limit(PER_KIND),
-    db
-      .from("activities")
-      .select("id, name")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("name")
-      .limit(PER_KIND),
-    db
-      .from("payments")
-      .select(
-        "id, name, amount, due_date, is_paid, payment_overrides(payment_id, occurrence_date, action, override_date)",
-      )
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("due_date", { ascending: false })
-      .limit(PER_KIND),
-    db
-      .from("birthdays")
-      .select("name, birth_date")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("name")
-      .limit(PER_KIND),
-    db
-      .from("lists")
-      .select("id, name, scope, owner_id")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("updated_at", { ascending: false })
-      .limit(PER_KIND),
-    db
-      .from("tasks")
-      .select("id, name, scope, owner_id, due_date, recurrence_period, is_completed, lists(name)")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("updated_at", { ascending: false })
-      .limit(PER_KIND),
-    db
-      .from("external_calendar_events")
-      .select("title, local_date, visibility, owner_user_id")
-      .eq("family_id", familyId)
-      .ilike("title", pattern)
-      .order("local_date", { ascending: false })
-      .limit(PER_KIND),
-  ]);
+  const [members, events, activities, payments, birthdays, lists, tasks, external] =
+    await Promise.all([
+      loadMembers(db, familyId),
+      hits((pattern) =>
+        db
+          .from("events")
+          .select(
+            "id, name, description, notes, date, end_date, remind_minutes_before, canceled_at, event_participants(person_id)",
+          )
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("date", { ascending: false })
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("activities")
+          .select("id, name, description, notes, remind_minutes_before")
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("name")
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("payments")
+          .select(
+            "id, name, description, amount, due_date, is_paid, remind_days_before, payment_overrides(payment_id, occurrence_date, action, override_date)",
+          )
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("due_date", { ascending: false })
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("birthdays")
+          .select("id, name, description, birth_date")
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("name")
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("lists")
+          .select("id, name, description, scope, owner_id")
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("updated_at", { ascending: false })
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("tasks")
+          .select(
+            "id, name, description, scope, owner_id, due_date, recurrence_period, is_completed, remind_minutes_before, remind_days_before, lists(name)",
+          )
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("updated_at", { ascending: false })
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("external_calendar_events")
+          .select("id, title, local_date, visibility, owner_user_id")
+          .eq("family_id", familyId)
+          .ilike("title", pattern)
+          .order("local_date", { ascending: false })
+          .limit(PER_KIND),
+      ),
+    ]);
 
   return searchAnswer({
     appUrl,
     callerId,
     query: term,
-    events: rows(events),
-    activities: rows(activities),
-    lists: rows(lists),
-    tasks: rows(tasks).map((t) => {
+    members,
+    events,
+    activities,
+    lists,
+    tasks: tasks.map((t) => {
       const parent = t.lists as { name: string } | { name: string }[] | null;
       const listName = Array.isArray(parent) ? (parent[0]?.name ?? null) : (parent?.name ?? null);
       return {
         id: t.id as string,
         name: t.name as string,
+        description: t.description as string | null,
         scope: t.scope as string,
         owner_id: t.owner_id as string | null,
         due_date: t.due_date as string | null,
         recurrence_period: t.recurrence_period as TaskRow["recurrence_period"],
         is_completed: t.is_completed as boolean,
+        remind_minutes_before: t.remind_minutes_before as number | null,
+        remind_days_before: t.remind_days_before as number | null,
         list_name: listName,
       };
     }),
-    payments: rows(payments),
-    birthdays: rows(birthdays),
-    external: rows(external),
+    payments,
+    birthdays,
+    external,
   });
 }
 
@@ -964,14 +1039,7 @@ async function addEvent({ db, appUrl }: Deps, familyId: string, args: AddEventAr
   );
   const participantsSaved =
     participants.length === 0 ||
-    (await secondStep(
-      "event_participants",
-      db
-        .from("event_participants")
-        .insert(
-          participants.map((p) => ({ event_id: eventId, family_id: familyId, person_id: p.id })),
-        ),
-    ));
+    (await secondStep("event_participants", addParticipants(db, familyId, eventId, participants)));
   return addEventResult({
     event,
     eventId,
@@ -981,6 +1049,17 @@ async function addEvent({ db, appUrl }: Deps, familyId: string, args: AddEventAr
     today: now.date,
     appUrl,
   });
+}
+
+/**
+ * `replaceEventParticipants` without its delete. One another member added in
+ * the meantime stays as is, so the rest are still added.
+ */
+function addParticipants(db: Db, familyId: string, eventId: string, people: Named[]) {
+  return db.from("event_participants").upsert(
+    people.map((p) => ({ event_id: eventId, family_id: familyId, person_id: p.id })),
+    { onConflict: "event_id,person_id", ignoreDuplicates: true },
+  );
 }
 
 /** `useCreateTask` per item, then `replaceTaskAssignees` without its delete. */
@@ -1073,10 +1152,11 @@ async function addExpense(
   return addExpenseResult({ planned, columns, expenseId, today: day, appUrl });
 }
 
-const EVENT_COLUMNS = "id, name, date, end_date, start_time, end_time, canceled_at";
+const EVENT_COLUMNS =
+  "id, name, description, notes, date, end_date, start_time, end_time, remind_minutes_before, canceled_at";
 
 /** The family's event `eventId` names. A mirrored Google event is not one. */
-async function loadEvent(db: Db, familyId: string, eventId: string): Promise<StoredEvent> {
+async function loadEvent(db: Db, familyId: string, eventId: string): Promise<EventDetails> {
   const id = assertEventId(eventId);
   const found = row(
     await db
@@ -1087,7 +1167,7 @@ async function loadEvent(db: Db, familyId: string, eventId: string): Promise<Sto
       .maybeSingle(),
   );
   if (!found) throw noSuchEvent(eventId);
-  return found as StoredEvent;
+  return found as EventDetails;
 }
 
 /** `useUpdateEvent` with the columns the event dialog sends. */
@@ -1131,6 +1211,42 @@ async function restoreEvent({ db, appUrl }: Deps, familyId: string, eventId: str
   const event = await loadEvent(db, familyId, eventId);
   await updateEvent(db, familyId, event.id, planRestoreEvent(event));
   return restoreEventResult({ event, today: today(), appUrl });
+}
+
+/** The event form's `useUpdateEvent`, then the members it adds. */
+async function changeEvent(
+  { db, appUrl }: Deps,
+  familyId: string,
+  eventId: string,
+  args: ChangeEventArgs,
+) {
+  const [event, everyone] = await Promise.all([
+    loadEvent(db, familyId, eventId),
+    loadMembers(db, familyId),
+  ]);
+  const chosen = rows(
+    await db
+      .from("event_participants")
+      .select("person_id")
+      .eq("family_id", familyId)
+      .eq("event_id", event.id),
+  );
+  const members = namedMembers(everyone);
+  const participants = members.filter((m) => chosen.some((c) => c.person_id === m.id));
+  const now = belgradeToday(new Date());
+  const ctx = { event, participants };
+  const change = planChangeEvent(ctx, args, members, now);
+
+  const patched = Object.keys(change.patch).length > 0;
+  if (patched) await updateEvent(db, familyId, event.id, { ...change.patch });
+  let participantsSaved = true;
+  if (change.added.length > 0) {
+    const insert = addParticipants(db, familyId, event.id, change.added);
+    // With nothing else to change, a member who was not added is an error, not a half.
+    if (patched) participantsSaved = await secondStep("event_participants", insert);
+    else rows(await insert);
+  }
+  return changeEventResult({ ctx, change, participantsSaved, today: now.date, appUrl });
 }
 
 interface TerminChangeArgs {

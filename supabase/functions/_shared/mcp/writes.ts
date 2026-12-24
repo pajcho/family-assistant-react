@@ -1,14 +1,14 @@
 // supabase/functions/_shared/mcp/writes.ts
 //
 // What the tools that add, move and cancel check, write and answer (plan 019,
-// 7.3 and 7.4): events, termins, new tasks and new expenses. taskChanges.ts and
-// moneyChanges.ts hold the rules of the newer write tools (7.5). The shell
-// (functions/mcp/index.ts) loads the rows these functions read and sends the
-// writes they plan; the rules live here. Each write mirrors the app code that
-// makes the same change, column for column: `useCreateEvent` with
-// `replaceEventParticipants`, `useCreateTask` with `taskDraftColumns` and
-// `replaceTaskAssignees`, `useCreateExpense`, the event detail dialog's move,
-// cancel and restore, and `useUpsertActivityOverride`.
+// 7.3 and 7.4): events, termins, new tasks and new expenses. taskChanges.ts,
+// moneyChanges.ts and eventChanges.ts hold the rules of the newer write tools
+// (7.5 and 7.6). The shell (functions/mcp/index.ts) loads the rows these
+// functions read and sends the writes they plan; the rules live here. Each
+// write mirrors the app code that makes the same change, column for column:
+// `useCreateEvent` with `replaceEventParticipants`, `useCreateTask` with
+// `taskDraftColumns` and `replaceTaskAssignees`, `useCreateExpense`, the event
+// detail dialog's move, cancel and restore, and `useUpsertActivityOverride`.
 //
 // Every answer is `{ done, fix_in_app, ...id }`: `done` is one Serbian
 // sentence the AI app relays to the member, and `fix_in_app` the link where
@@ -68,6 +68,7 @@ import {
   eventWhen,
   lowerFirst,
   PUSHED,
+  quoted,
   sentence,
   srAmount,
   srDate,
@@ -83,6 +84,33 @@ import {
 export function cleanText(value: string | null | undefined): string | null {
   const text = value?.trim();
   return text ? text : null;
+}
+
+/**
+ * A title, or a text of an event or an expense. The app keeps those in a field
+ * of one line, which drops a line break and joins the words around it.
+ */
+export function oneLine(value: string | null | undefined): string | null {
+  return cleanText(value?.replace(/\s+/g, " "));
+}
+
+/**
+ * A text that a change may replace: what the call gives, else what is there
+ * now. One that differs only in what `clean` evens out is the same text. Taking
+ * it off is a word of its own (`remove`), so an empty one is an error, not a way
+ * to lose it.
+ */
+export function changedText(
+  field: string,
+  given: string | undefined,
+  now: string | null,
+  clean = cleanText,
+): string | null {
+  if (given === undefined) return now;
+  const text = clean(given);
+  if (!text)
+    throw new ToolError(`new_${field} is empty. To take it off, pass remove: ["${field}"].`);
+  return text === clean(now) ? now : text;
 }
 
 /** Members as names resolve them: the app's display name. */
@@ -176,7 +204,7 @@ export function prepareAddEvent(
   members: Named[],
   now: Today,
 ): { event: NewEvent; participants: Named[]; reminder: ReminderMoment | null } {
-  const name = args.title.trim();
+  const name = oneLine(args.title);
   if (!name) throw new ToolError("title is empty.");
   const date = assertDate(args.date, "date");
   let endDate: string | null = null;
@@ -212,7 +240,7 @@ export function prepareAddEvent(
       end_date: endDate,
       start_time: start,
       end_time: end,
-      notes: cleanText(args.note),
+      notes: oneLine(args.note),
       remind_minutes_before: minutes,
     },
     participants,
@@ -255,6 +283,7 @@ export const MAX_TASK_ITEMS = 50;
 
 export interface TaskItemArgs {
   title: string;
+  description?: string;
   due_date?: string;
   due_time?: string;
   assignees?: string[];
@@ -275,7 +304,7 @@ export interface NewTask extends RepeatColumns, ReminderColumns {
   list_id: string | null;
   name: string;
   sort_order: number;
-  description: null;
+  description: string | null;
   due_date: string | null;
   due_time: string | null;
   completion_mode: TaskCompletionMode;
@@ -322,7 +351,7 @@ export function prepareAddTasks(input: {
 
   return items.map((item, index): PlannedTask => {
     const field = `items[${index}]`;
-    const name = item.title.trim();
+    const name = oneLine(item.title);
     if (!name) throw new ToolError(`${field}.title is empty.`);
     const dueDate = item.due_date ? assertDate(item.due_date, `${field}.due_date`) : null;
     const dueTime = item.due_time ? assertTime(item.due_time, `${field}.due_time`) : null;
@@ -379,7 +408,7 @@ export function prepareAddTasks(input: {
         list_id: list?.id ?? null,
         name,
         sort_order: input.maxSortOrder + index + 1,
-        description: null,
+        description: cleanText(item.description),
         due_date: dueDate,
         due_time: dueTime,
         ...repeat,
@@ -421,7 +450,8 @@ export function addTasksResult(input: {
       assigneesSaved && task.assignees.length > 0
         ? ` [${task.assignees.map((a) => a.name).join(", ")}${own}]`
         : "";
-    return `${task.row.name}${plannedWhen(task, today)}${who}`;
+    const more = task.row.description ? `, opis ${quoted(task.row.description)}` : "";
+    return `${task.row.name}${plannedWhen(task, today)}${who}${more}`;
   };
 
   const where = list ? `u listu „${list.name}"` : "u Inbox";
@@ -533,7 +563,7 @@ export function prepareAddExpense(
     spentOn: args.spent_on ? assertSpentOn(args.spent_on, "spent_on", ctx.today) : ctx.today,
     category: resolveByName(ctx.categories, args.category, "category"),
     person: args.person ? resolveByName(ctx.members, args.person, "member") : null,
-    note: cleanText(args.note),
+    note: oneLine(args.note),
   };
 }
 

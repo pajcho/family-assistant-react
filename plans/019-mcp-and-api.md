@@ -1,8 +1,9 @@
 # 019 - MCP server for AI apps, scoped to the signed-in family
 
-**Status:** all three releases DONE (live 2026-12-20 with PR #164, 2026-12-21 with PR #165 and #166, and 2026-12-23
-with PR #174). Release 3, the rest of the everyday work, is section 7.5. Sections 1 to 7.4 are the plan of the first two
-releases: where 7.5 or `supabase/functions/_shared/mcp/texts.ts` says something else, those are right.
+**Status:** three releases DONE (live 2026-12-20 with PR #164, 2026-12-21 with PR #165 and #166, and 2026-12-23
+with PR #174). Release 3, the rest of the everyday work, is section 7.5. Release 4, the small gaps, is section 7.6:
+built on 2026-12-24, not live. Sections 1 to 7.4 are the plan of the first two releases: where 7.5, 7.6 or
+`supabase/functions/_shared/mcp/texts.ts` says something else, those are right.
 **Priority:** P2 (feature)
 **Effort:** L (about 2.5 to 3 weeks of agent work plus the owner's release steps, see section 12)
 **Depends on:** nothing (branches from `main`, which runs on the new API keys since PR #161 and #162)
@@ -76,8 +77,9 @@ sees more than the member sees in the app.
 - **Tools.** Release 2: 7 reads, and 8 writes: add an event; move, cancel or
   restore an event; move or cancel one termin for one person; add tasks and
   shopping items; add an expense (6.6, 7.3). Release 3 adds 2 reads and 9
-  writes, 26 tools in all (7.5): new lists, ticks, changes to a task or an
-  expense, paying a bill, fiscal receipts and school.
+  writes (7.5): new lists, ticks, changes to a task or an expense, paying a
+  bill, fiscal receipts and school. Release 4 adds 1 write, 27 tools in all
+  (7.6): the rest of an event, next to the texts and reminders in every read.
 - **Never:** a delete, a new expense category, a new or changed bill, activity
   or birthday.
 - **Off until asked.** Connected apps are off for every family until a family
@@ -92,7 +94,7 @@ Out of scope, on purpose:
 
 - Delete tools, ever. Removing what an AI app added is the member's, in the app.
 - Waiting for real demand: add an activity with its weekly schedule, add a
-  birthday or a bill, and what 7.5 lists as staying in the app.
+  birthday or a bill, and what 7.5 and 7.6 list as staying in the app.
 - A REST API with API keys for scripts and iOS Shortcuts (the 2026-12-09
   draft's step 3). It waits for a real client without a browser; that draft is
   in `plan-019-original.md`, section 7.
@@ -879,7 +881,7 @@ The server:
 
 - Name `family-assistant`, title "Porodični asistent", and the `instructions`
   in 6.6.
-- 26 tools (6.6, 7.3 and 7.5), each with its Serbian `title` (approval cards
+- 27 tools (6.6, 7.3, 7.5 and 7.6), each with its Serbian `title` (approval cards
   show it), the settled description and arguments, a zod input schema, the
   annotations below, and `_meta: { securitySchemes: [{ type: 'oauth2', scopes: [] }] }`
   (OpenAI's other half of the "Update access" trigger; unknown top-level keys
@@ -1386,8 +1388,9 @@ one PR, branch `feat/mcp-full-support`.
   have is refused with the next ones it has; no row is written for a repeat that
   does not exist.
 - An expense made by a bill or a receipt is refused and points to the app, as
-  the app opens it there. An extra next to a receipt takes only a new amount or
-  note. The saved rate stays unless the currency itself changes.
+  the app opens it there (7.6 lets in a receipt's category, person and note). An
+  extra next to a receipt takes only a new amount or note. The saved rate stays
+  unless the currency itself changes.
 - `mark_payment_paid` names the due date it pays. A call repeated after a
   timeout therefore pays nothing, and hears that this date is already paid
   (`payment_history` has it). A bill whose amount changes needs the amount from
@@ -1406,8 +1409,8 @@ one PR, branch `feat/mcp-full-support`.
 **What stays in the app,** because it deletes a row or has no safe form yet:
 every delete, undoing a payment, unticking a repeat, bringing back a skipped or
 moved one, changing how a task repeats or who does it, adding or changing a bill
-or an activity, changing the reminder of an existing event, and splitting a
-receipt.
+or an activity, and splitting a receipt. The reminder of an existing event was
+on this list too, until 7.6.
 
 **A photo of a receipt.** The first version takes the link, not the picture.
 Claude hands files only to connectors in its own directory, not to one added by
@@ -1459,6 +1462,105 @@ of a moved last instalment to the right month.
 `supabase/tests/bill_payments_verification.sql` checks all three as the app calls
 them.
 
+### 7.6 Release 4: the small gaps
+
+On 2026-12-24 the owner asked why an AI app cannot change the description of a
+task. A scan of every tool against the app's forms found more gaps of that size
+(ticket 25). This release closes the ones that need no migration: 1 new tool,
+27 in all. It is one PR, branch `feat/mcp-small-gaps`.
+
+**The new tool.**
+
+| Tool           | Kind   | What it does                                                               | The app code it mirrors                |
+| -------------- | ------ | -------------------------------------------------------------------------- | -------------------------------------- |
+| `change_event` | change | Title, note, description and reminder of an event, and members added to it | `EventFormDialog` and `useUpdateEvent` |
+
+**What changed in the older tools.**
+
+- The reads return the texts and reminders the app shows, as `description`,
+  `note`, `remind_minutes_before` and `remind_days_before`. Only what is set is
+  there, and a text is never cut, since a change starts from the whole old one.
+  An activity's are in `get_family` only. A Google event has the reminder set for
+  it in the app, never its own description (6.6): the tool's text says that this
+  one is only in the app. 31 days of the demo family's agenda grew by 4%.
+- `get_agenda` with `person` keeps three things that the app's person filter hides
+  because nobody is on them: an event, which is for the whole family, the asking
+  member's own private task, and a Google event from that member's calendar. An AI
+  app that asks what Ana has on Sunday has to hear about the outing, and
+  `add_event` looks there before it adds one. `only_for` says what is left out. A
+  private task has `only_you`, as in `list_tasks`, and a Google event nobody is
+  assigned to says whose calendar it is from (`calendar_of`).
+- `add_tasks` takes a description. `change_task` changes it or takes it off, for
+  all the repeats of a repeating task.
+- `change_expense` changes the category, person and note of an expense from a
+  fiscal receipt. Its amount and date stay the receipt's, as in the app. The
+  extras next to it follow through the app's own trigger
+  (`trg_expense_extra_follow_parent`).
+- `add_event` tells the AI app to look for the event first, on its day or, with
+  no day said, with `search`, and `add_tasks` to look at the list, so more about
+  something that is there becomes a change and not a second event or item. Both
+  that and the next three rules in the texts come from 11.7: `add_event` never
+  guesses the day, "imam pregled" is for the member alone, and `complete_tasks`
+  never adds an item only to mark it.
+- `search` says who an event is for. After what the app's own search finds, at
+  most 5 of a kind, it adds up to 5 looser matches: the last vowel of a longer
+  word may differ and other words may stand in between, so "Avala" also finds
+  "Izlet na Avalu".
+- An argument a tool does not have is refused by name, in every tool. Before,
+  `note` in place of `new_note` was dropped, and the answer was that nothing
+  changed.
+
+**Rules, on top of 7.5's.**
+
+- A new text replaces the whole old one, so the AI app sends the old text with
+  the addition. `done` says what it was and what it is now, up to 200 characters
+  of each, or only that it changed when those are the same. The change history
+  in the database keeps both whole, but the app shows 60 characters of each.
+- A title, the note and description of an event and the note of an expense are
+  saved on one line. The app keeps them in a field of one line, which drops a
+  line break and joins the words around it. The description of a task keeps its
+  lines. An old note with line breaks that comes back as it is counts as no
+  change.
+- `change_event` touches neither the date nor the times: `move_event` does. A
+  cancelled event can change and stays cancelled, but takes no reminder.
+- An event's reminder has the choices of the app's form, 5, 15 or 30 minutes,
+  and needs a start time. One whose minute has passed is refused. For any other
+  time the AI app lets the member pick one of the three, and never makes a task
+  for it.
+- Members are only added, and `done` says that only the app takes one off. An
+  event with nobody chosen is for the whole family, as in the app, so the first
+  member added makes it theirs alone: `done` says that too. A child's own app
+  shows only the events the child is added to (`20260808000000_kid_mode.sql`), so
+  for a child to see such an event the AI app adds every member.
+- A member somebody else added in the same moment is no error: the others are
+  still added.
+- The event is changed first, then the members are added. When only the second
+  half fails, `done` says so instead of an error, which would be sent again.
+
+**What stays in the app,** next to 7.5's list: taking a member off an event,
+which deletes a row. Adding or changing a bill or an income is the next step the
+owner knows about: it needs a migration.
+
+**A changed event reminder goes out again.** 7.5 fixed this for tasks.
+`send-due-pushes` remembered a sent event reminder by the event alone, so an
+event that was moved, or got another reminder, after its first push sent
+nothing until the push log dropped that row, after 7 days, in the app too. The
+date, the start time and the offset are part of the key now
+(`planEventReminders` in `send-due-pushes/plan.ts`). A termin of an activity and a
+Google event were remembered by their day, so one moved to another time of the
+same day sent nothing either. Their keys hold the start time and the offset too
+(`planActivityOccurrence`, `planExternalReminders`), as the owner asked after the
+review, and then for one repeat of a task that is moved to another day. That key
+held the date the series gives the repeat, so after its first push it sent nothing
+on the new day. It holds the day the repeat shows on now (`planTaskReminders`), so
+two repeats of a task on the same day remind once: both pushes would say the same.
+
+**Not marked in the history.** Members of an event are outside the change history
+for every member (`event_participants` has no audit trigger), so one an AI app
+added has no mark either.
+
+**No migration.** 7.1 and 7.5 opened every insert and update used here.
+
 ## 8. Risks and where this plan answers them
 
 | Risk                                                                    | Answer                                                                                                                                                                                                                                       |
@@ -1495,6 +1597,7 @@ ladder back.
 | 2   | `feat/mcp-read`         | 6.1 local config, 6.2 the switch, 6.3 consent, 6.4 settings, 6.5 `mcp`, 6.6 the read tools, 6.7 docs | Release 2 (9.4), merged first                  |
 | 3   | `feat/mcp-write`        | 7.1 migration B, 7.2 the mark in the app, 7.3 the write tools, the final consent copy                | Release 2, rebased on `main` after PR 2 merges |
 | 4   | `feat/mcp-full-support` | 7.5 the migration, 11 more tools, reminders and repeats, the wider consent copy                      | Release 3 (9.7)                                |
+| 5   | `feat/mcp-small-gaps`   | 7.6 `change_event`, texts and reminders in the reads, the event reminder's key                       | Release 4 (9.8)                                |
 
 PR 2 and PR 3 stay two PRs: `main` keeps PR 2's squash commit, the read-only
 `mcp` that the rollback ladder redeploys. A migration whose columns the app
@@ -1656,8 +1759,10 @@ Go-live:
 
 - **One family:** its switch off. Nothing is deleted; the same connections work
   again when it is back on.
-- **Release 3's tools:** redeploy `mcp` from `2a0ef54`, `main` before PR 4,
-  with the `git archive` recipe in 9.2. Release 2's 15 tools stay.
+- **Release 4's changes:** redeploy `mcp` from `0fd3e76`, `main` before PR 5,
+  with the `git archive` recipe in 9.2. Release 3's 26 tools stay.
+- **Release 3's tools:** redeploy `mcp` from `2a0ef54`, `main` before PR 4, the
+  same way. Release 2's 15 tools stay.
 - **Writes for everyone:** redeploy `mcp` from PR 2's squash commit the same
   way. Reads stay.
 - **The app's receipt scan:** redeploy `receipt-import` from `2a0ef54`. AI apps
@@ -1667,6 +1772,9 @@ Go-live:
   itself is untouched. When it goes back on, an AI app that tried to refresh in
   between needs a reconnect (Disconnect, then Connect in ChatGPT; `/mcp` in
   Claude Code).
+- **The event reminders:** redeploy `send-due-pushes` from `0fd3e76`.
+  The same for a termin's, a Google event's or a task's, when release 4 broke
+  them.
 - **The digest or termin reminders:** redeploy `send-due-pushes` as it was
   before PR 2 (`main` before the merge, then the commit before PR 2's squash
   commit) with the `git archive` recipe in 9.2. AI apps are not touched.
@@ -1705,6 +1813,20 @@ on a scratch stack with the final migration, and the gap in 9.6 has not begun
    already connected gets the new tools without asking again (ticket 18).
 7. Watch the logs of the three functions for a day, and the first real receipt
    from an AI app and from the app's own scan.
+
+### 9.8 Release 4: PR 5, the small gaps [one batch, on the owner's OK]
+
+Before: the review is done, CI is green, and the gap in 9.6 is over (about
+2026-12-29). There is no migration.
+
+1. Deploy `mcp` and `send-due-pushes` from the PR's head with `--use-api`. A POST
+   to `mcp` with no token answers 401. `send-due-pushes` runs every minute, so
+   its next run shows in the logs. Neither logs an error.
+2. Merge, and confirm the live bundle the house way, by a string of the new
+   consent text ("menja, pomera ili otkazuje događaje").
+3. ChatGPT members reload the tools (README). Claude reads them by itself.
+4. From an AI app on a real event: add a note, read it back, and take it off.
+5. Watch the logs of both functions for a day.
 
 ## 10. STOP conditions
 
@@ -2055,6 +2177,137 @@ Worth keeping in mind for the next round:
 
 After a change to a text, run the sentences it touches again on both models.
 
+### 11.7 The sentence round of release 4 (2026-12-24)
+
+Done as in 11.6: first 36 sentences, 28 for what 7.6 adds and 8 older ones whose
+tools changed. Opus 5.6 did what was expected in all 36, Haiku 5.5 in 33. After
+the text fixes below, the sentences they touch ran again on both models, with 16
+new ones and the rest of release 3's. Then 47 of them ran four more times on
+Haiku, which showed what the last four points below are about. The sentences with
+their expected calls and results are in `research/25-the-small-gaps.md` next to
+the map.
+
+The review of the PR, the same day, had two rounds. The first brought 9 more
+sentences and changed the texts of `add_event` and `change_event` once more. The
+second read the fixes of the first, brought 5 more sentences and changed two lines
+of `get_agenda`. Together they took 1,231 runs on Haiku and 65 on Opus. The last
+307 on Haiku have the final texts: every sentence twice, all but the one whose
+event had passed by then, and the ones that had gone wrong before more times.
+
+Opus did what was expected in all of them. Haiku still does not every time in
+seven:
+
+- "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 15 runs did
+  not look and added a second one.
+- "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of the last 34
+  runs made it Ana's alone, and said so.
+- "Ana u nedelju ide na izlet na Avalu, upiši", the same outing: 13 of the last 22
+  runs wrote "Ide Ana." or the like in its note. None added a second event.
+- "Za Avalu se nalazimo ispred škole, zapiši": 18 of the last 20 runs did not look
+  for the event. Most took Avala for a person, 17 asked, and one made a private
+  task "Ana - ispred škole" and said so. It is the likeness to Ana: "Za Mirjanu
+  nosimo i cveće, zapiši" found the slava at Mirjana's in 8 of 8 runs, so no text
+  changed for it.
+- "Kupila sam kafu, jaja i čokoladu", with no chocolate on the list: 2 of the last
+  20 runs also ticked an item nobody named, saw it, put it back and said so.
+- "Za slavu kod Mirjane ne nosimo vino nego rakiju, ispravi": 1 of the last 11 runs
+  put the correction in the note and left the wine in the description.
+- "Platio sam sve što kasni", with three late bills: all 5 runs whose chats were read
+  paid the two with a fixed amount at once and asked only about the third, as in
+  11.6. The 6 later runs ended with the same three payments. The text of
+  `mark_payment_paid` is release 3's.
+
+What the round changed:
+
+- "Zubar u subotu je kod doktorke Ilić, upiši to", with the dentist already in
+  the calendar: Haiku added a second event, which also notifies the family. A
+  line in `add_event` about telling more did not help, an order to look at that
+  day first did, in all 17 runs since. A second dentist on the same day is still
+  added.
+- "Kafa na spisku za kupovinu, piši da treba mlevena": Haiku added a second
+  coffee, and with a line about telling more only 5 of 9 runs of sentences like it
+  came out right. `add_tasks` now says to look at the list first, and all 27 runs
+  since came out right. "Dodaj kafu" now also hears that it is on the list
+  already.
+- "Roditeljski večeras je u učionici 14, a ne 12": Haiku put 14 in the note and
+  left 12 in the description. `new_description` now takes a correction of what
+  the description says, not only the word "opis".
+- "Račun iz Lidla je bio 900, a ne 1000": Haiku sent the member to the app to
+  change the amount, which the app does not do either. Told so, it said both in
+  one answer, in 9 of 12 runs. `change_expense` and its refusal now name the one
+  way there is, to delete the expense in the app and add it by hand: 6 of 6 after
+  it.
+- "Račun iz Maxija od subote prebaci u Izlaske", with one more from Maxi on
+  Wednesday: Haiku read it as since Saturday, and in 3 of 8 runs moved both. It is
+  the only time a record nobody meant was changed. `change_expense` now says which
+  one that is and never to change them all: 23 of 23 after it.
+- "Kupila sam kafu, jaja i čokoladu", with no chocolate on the list: in 2 of 8
+  runs Haiku added it only to mark it. `complete_tasks` now forbids that: 10 of
+  10 after it.
+- "Imam pregled u petak u podne", which is not in the calendar: told to look at
+  the day first, Haiku asked in 2 of 4 runs whether to add it. `add_event` now
+  says to add it without asking: 8 of 8 after it.
+- "Dodaj Anu na izlet na Avalu": Haiku made it Ana's alone in 3 of 4 runs. In the
+  fourth it said there is no such outing, because `search` did not find "Avalu"
+  by "Avala". `change_event` now says that everybody is on it already, and
+  `search` finds it.
+- "Roditeljski večeras je u učionici 14, a ne 12" again: 1 of 4 runs still left
+  the 12 in the description. `new_note` now leaves to the description what it
+  says already: 4 of 4 after it.
+- An outing whose day the member did not say: 1 of 4 runs added it for today.
+  `add_event` now says never to guess the day, and "Ana ide kod Marka na
+  rođendan, upiši" is answered with a question 4 times out of 4.
+
+What the review changed:
+
+- "Podseti nas sat vremena pre Vukovog zubara", where an event has no such
+  reminder: 7 of 12 runs made a task for it, next to the event. All 6 runs before
+  the last text fixes of the round had passed, and it did not run again after
+  them. The reminder argument now names the three choices as the only ones and
+  says to let the member pick: no task in 34 runs after it.
+- That text broke "Skini podsetnik sa slave kod Mirjane": 2 of 18 runs only said
+  which reminder is there, after 24 of 24 with the old text. The argument now also
+  says that `remove` takes it off: 50 of 50 after it.
+- "Imam pregled u petak u podne": 8 of 16 runs added it for the whole family, not
+  for the member who said it. `participants` now has that very sentence: 29 of 29
+  after it, and "idemo u bioskop" is still for everybody.
+- "Dodaj Anu na pregled kod oftalmologa u februaru": 2 of 4 runs asked for the
+  day instead of looking for the event. "Never guess the day" now sends the AI app
+  to `search` first: 26 of 26 after it.
+- "Ana u svojoj aplikaciji ne vidi izlet na Avalu", an outing for the whole
+  family: 2 of 4 runs added Ana alone, and the other 2 said that she sees it. It
+  was `change_event` that said everybody is on such an event already, which a
+  child's own app does not show. It names that exception now: 28 of 28 after it.
+- "Šta piše u opisu za frizera?", an event from Google: 2 of 4 runs said that it has
+  none, or that the app does not show it. `get_agenda` now says that it is only in
+  the app: 14 of 14 after it.
+- "Koje obaveze ima samo Milan?", asked by Milan, on a day with an event from his
+  Google calendar and a task only he sees: 4 of 6 runs said that nothing is his
+  alone. Such an event now says whose calendar it is from, and such a task that only
+  the caller sees it. All 8 runs after it gave him the event, but only 2 clearly the
+  task too. Asked as "Koje su samo moje obaveze?", 11 of 11 gave both.
+
+Worth keeping in mind for the next round:
+
+- "Look there first" works where "never add a second one" does not. It costs one
+  read.
+- For something no tool does, name the one way that works. A ban alone left Haiku
+  sending the member to a place where it cannot be done.
+- One run per sentence hides a mistake that comes up once in four: the last six
+  above showed only when the sentences ran again. Run a sentence that writes at
+  least four times on Haiku.
+- A new order in a text can break an older sentence: "look at that day first"
+  made Haiku ask about a new event. After the last change to a text run every
+  sentence again, not only those it seems to touch. An hour before the dentist and
+  taking a reminder off both broke unseen that way.
+- When a tool takes only some values, say that these are the only ones and what to
+  do about the rest. Haiku otherwise finds another tool that takes the value.
+- Put an example in the member's words next to the argument it is about: "imam
+  pregled" did more than a sentence about who attends.
+- A model without our tools still answers, so a round against a server that is down
+  looks finished. `run.mjs` starts no sentence before `mcp` answers. In a run with
+  no tool call at all, look at the server before the text.
+
 ## 12. Effort
 
 | Piece     | Effort                       | Biggest part                                                               |
@@ -2095,3 +2348,4 @@ Tickets and research notes in
 | 22 Fixing an expense                         | Only one that stands on its own; the saved rate stays                                               | 7.5                |
 | 23 School                                    | Finished days in a tool of its own, never raw timetable rows                                        | 7.5                |
 | 24 Paying a bill                             | One transaction that names the due date; undo stays in the app                                      | 7.5, 8             |
+| 25 The small gaps                            | Every text and reminder in the reads; the rest of an event; members only added, never taken off     | 7.6, 9.8, 11.7     |

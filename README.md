@@ -59,17 +59,17 @@ bills are due, what is left of the budget. The AI app acts as that one signed-in
 exactly what the member sees in the app.
 
 - **It reads** the calendar, activities, school days and breaks, tasks, payments, expenses, the
-  items on saved fiscal receipts and the budget.
+  items on saved fiscal receipts and the budget, with their descriptions, notes and reminders.
 - **It adds** events, lists, tasks (also with a reminder or a repeat), shopping items, expenses,
   and a fiscal receipt from the link in its QR code.
-- **It changes** what is already there: moves or cancels events and termins, ticks tasks off and
-  opens them again, changes a task, moves or skips one repeat, corrects an expense, and marks a
-  payment as paid (no money is moved).
+- **It changes** what is already there: changes, moves or cancels an event, moves or cancels a
+  termin, ticks tasks off and opens them again, changes a task, moves or skips one repeat, corrects
+  an expense, and marks a payment as paid (no money is moved).
 - **It never deletes** anything, and it does not undo a payment: that is done in the app.
 
 A change it makes is marked "preko povezane aplikacije" in the change history, and a moved or
-cancelled termin carries the mark in its own window. Ticks and single repeats of a task have no
-mark: the history leaves them out, whoever changes them.
+cancelled termin carries the mark in its own window. Ticks and single repeats of a task, and
+members added to an event, have no mark: the history leaves them out, whoever changes them.
 
 First, a family admin turns on **Settings > Povezane aplikacije**. Then each member connects their
 own app with the server URL `https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/mcp` and

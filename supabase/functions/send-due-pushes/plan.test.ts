@@ -686,7 +686,7 @@ describe("event reminders", () => {
       {
         userId: PARENT,
         kind: "event_reminder",
-        refId: "ev-1",
+        refId: "ev-1:2026-07-29:18:00-30m",
         title: "Trening",
         body: "Počinje za 30 min (u 18:00).",
         status: null,
@@ -694,12 +694,32 @@ describe("event reminders", () => {
       {
         userId: OTHER_PARENT,
         kind: "event_reminder",
-        refId: "ev-1",
+        refId: "ev-1:2026-07-29:18:00-30m",
         title: "Trening",
         body: "Počinje za 30 min (u 18:00).",
         status: null,
       },
     ]);
+  });
+
+  it("gives a moved event or a changed reminder a slot of its own, so it reminds again", () => {
+    const remind = (now: string, over: Partial<Parameters<typeof event>[0]>) =>
+      planDispatch(
+        input({
+          now: at(now),
+          profiles: [profile(PARENT)],
+          subs: [sub(PARENT)],
+          events: [{ ...reminderEvent, ...over }],
+        }),
+      ).map((c) => c.refId);
+    const keys = [
+      ...remind("2026-07-29T15:30:00Z", {}),
+      ...remind("2026-07-29T15:45:00Z", { remind_minutes_before: 15 }),
+      ...remind("2026-07-29T16:30:00Z", { start_time: "19:00:00" }),
+      ...remind("2026-07-30T15:30:00Z", { date: "2026-07-30" }),
+    ];
+    expect(keys).toHaveLength(4);
+    expect(new Set(keys).size).toBe(4);
   });
 
   it("never claims a slot for a member without a push subscription", () => {
@@ -928,7 +948,7 @@ describe("activity reminders", () => {
       {
         userId: PARENT,
         kind: "activity_reminder",
-        refId: "rule-1:2026-07-29:person-kid",
+        refId: "rule-1:2026-07-29:person-kid:18:00-30m",
         title: "Lucija • Trening fudbala",
         body: "Počinje za 30 min (u 18:00).",
         status: null,
@@ -1080,12 +1100,38 @@ describe("activity reminders", () => {
       {
         userId: PARENT,
         kind: "activity_reminder",
-        refId: "rule-1:2026-07-29:person-kid",
+        refId: "rule-1:2026-07-29:person-kid:17:00-30m",
         title: "Lucija • Trening fudbala",
         body: "Počinje za 30 min (u 17:00).",
         status: null,
       },
     ]);
+  });
+
+  it("gives a moved termin or a changed reminder a slot of its own, so it reminds again", () => {
+    const remind = (now: string, over: Partial<DispatchInput>) =>
+      planDispatch(input({ now: at(now), ...family, ...over })).map((c) => c.refId);
+    const moved = (date: string, override_start_time: string): ActivityOverrideRow => ({
+      id: "ov-1",
+      schedule_id: "rule-1",
+      person_id: KID,
+      date,
+      action: "reschedule",
+      override_start_time,
+      override_end_time: "20:00:00",
+      override_date: "2026-07-29",
+    });
+    const keys = [
+      ...remind("2026-07-29T15:30:00Z", {}),
+      ...remind("2026-07-29T15:45:00Z", {
+        activities: [{ ...activity, remind_minutes_before: 15 }],
+      }),
+      ...remind("2026-07-29T16:30:00Z", { overrides: [moved("2026-07-29", "19:00:00")] }),
+      // Last week's termin, moved onto the day that has one of its own.
+      ...remind("2026-07-29T14:30:00Z", { overrides: [moved("2026-07-22", "17:00:00")] }),
+    ];
+    expect(keys).toHaveLength(4);
+    expect(new Set(keys).size).toBe(4);
   });
 });
 
@@ -1101,7 +1147,7 @@ describe("external reminders", () => {
   };
   const mirrored = ext({ id: "x-1" });
 
-  it("keys the claim on ical_uid and local date, not the mirrored row id", () => {
+  it("keys the claim on ical_uid, date, time and offset, not the mirrored row id", () => {
     // 06:45 UTC = 08:45 Belgrade = 09:00 minus 15.
     const claims = planDispatch(
       input({
@@ -1116,12 +1162,37 @@ describe("external reminders", () => {
       {
         userId: PARENT,
         kind: "external_reminder",
-        refId: "uid-1:2026-07-29",
+        refId: "uid-1:2026-07-29:09:00-15m",
         title: "Zubar",
         body: "Počinje za 15 min (u 09:00).",
         status: null,
       },
     ]);
+  });
+
+  it("gives a moved event or a changed reminder a slot of its own, so it reminds again", () => {
+    const remind = (now: string, over: Partial<DispatchInput>) =>
+      planDispatch(
+        input({
+          now: at(now),
+          profiles: [profile(PARENT)],
+          subs: [sub(PARENT)],
+          externalLocals: [local],
+          externalEvents: [mirrored],
+          ...over,
+        }),
+      ).map((c) => c.refId);
+    const keys = [
+      ...remind("2026-07-29T06:45:00Z", {}),
+      ...remind("2026-07-29T06:55:00Z", {
+        externalLocals: [{ ...local, remind_minutes_before: 5 }],
+      }),
+      ...remind("2026-07-29T07:45:00Z", {
+        externalEvents: [{ ...mirrored, start_time: "10:00:00" }],
+      }),
+    ];
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(3);
   });
 
   it("falls back to a generic title and ignores uids from other families", () => {
@@ -1334,33 +1405,48 @@ describe("task reminders", () => {
     expect(new Set(keys).size).toBe(3);
   });
 
-  it("fires a moved occurrence on its new date, still keyed on the old one", () => {
+  it("reminds again after an occurrence moves to another day", () => {
+    const weekly = { id: "t-1", due_date: "2026-07-01", recurrence_period: "weekly" } as const;
+    const moved = taskOcc({ task_id: "t-1", status: "moved", moved_to_date: "2026-07-30" });
+    const cases = [
+      [taskRow({ ...weekly, due_time: "18:00:00", remind_minutes_before: 30 }), "T15:30:00Z"],
+      [taskRow({ ...weekly, remind_days_before: 0 }), "T06:00:00Z"],
+    ] as const;
+    for (const [task, minute] of cases) {
+      const remind = (day: string, taskOccurrences: TaskOccurrenceRecord[]) =>
+        planDispatch(
+          input({ now: at(`${day}${minute}`), ...base, tasks: [task], taskOccurrences }),
+        ).map((c) => c.refId);
+      const [before] = remind("2026-07-29", []);
+      const after = remind("2026-07-30", [moved]);
+      expect(before).toBeDefined();
+      expect(remind("2026-07-29", [moved])).toEqual([]);
+      expect(after).toHaveLength(1);
+      expect(after).not.toContain(before);
+    }
+  });
+
+  it("reminds once when an occurrence moves onto a day that has its own", () => {
     const claims = planDispatch(
       input({
-        // The 29th's occurrence was pushed to the 30th, so nothing fires on the
-        // 29th and the 30th's push still claims the 29th's slot.
         now: at("2026-07-30T15:30:00Z"),
         ...base,
         tasks: [
           taskRow({
             id: "t-1",
-            due_date: "2026-07-01",
-            recurrence_period: "weekly",
+            recurrence_period: "daily",
             due_time: "18:00:00",
             remind_minutes_before: 30,
           }),
         ],
         taskOccurrences: [
-          taskOcc({
-            task_id: "t-1",
-            occurrence_date: "2026-07-29",
-            status: "moved",
-            moved_to_date: "2026-07-30",
-          }),
+          taskOcc({ task_id: "t-1", status: "moved", moved_to_date: "2026-07-30" }),
         ],
       }),
     );
-    expect(claims.map((c) => c.refId)).toEqual(["t-1:2026-07-29:18:00-30m"]);
+    // Both are planned, and one key means one push.
+    expect(claims).toHaveLength(2);
+    expect(new Set(claims.map((c) => c.refId)).size).toBe(1);
   });
 
   it("never nags about an occurrence already ticked off or skipped", () => {

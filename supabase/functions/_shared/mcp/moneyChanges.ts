@@ -24,15 +24,16 @@ import { assertDate } from "./dates.ts";
 import { type Named, resolveByName } from "./names.ts";
 import { appLinks } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
-import { sentence, srAmount, srCount, srDate, srDay, srOnDate } from "./serbian.ts";
+import { quoted, sentence, srAmount, srCount, srDate, srDay, srOnDate, wasNow } from "./serbian.ts";
 import {
   assertAmount,
   assertId,
   assertSpentOn,
-  cleanText,
+  changedText,
   type ExpenseCurrency,
   type MoneyColumns,
   moneyColumns,
+  oneLine,
   srMoney,
 } from "./writes.ts";
 
@@ -95,10 +96,11 @@ function expenseName(expense: StoredExpense, categories: Named[], today: string)
 }
 
 /**
- * Checks change_expense against the row. Only an expense that stands on its
- * own can be changed here: typed by hand, added by an AI app, or left behind
- * by a deleted bill (`isDetachedPaymentExpense`). The app opens the others on
- * the receipt or the bill that made them.
+ * Checks change_expense against the row. An expense that stands on its own can
+ * change in everything: typed by hand, added by an AI app, or left behind by a
+ * deleted bill (`isDetachedPaymentExpense`). One from a fiscal receipt keeps
+ * the receipt's amount and date, as in `ReceiptExpenseDialog`. One made by a
+ * paid bill is changed on that bill, in the app.
  */
 export function prepareChangeExpense(
   expense: StoredExpense,
@@ -106,9 +108,12 @@ export function prepareChangeExpense(
   ctx: { categories: Named[]; members: Named[]; today: string },
 ): PlannedExpenseChange {
   const name = expenseName(expense, ctx.categories, ctx.today);
-  if (expense.source === "receipt") {
+  if (
+    expense.source === "receipt" &&
+    (args.new_amount !== undefined || args.new_currency || args.new_date)
+  ) {
     throw new MemberRefusal(
-      `Trošak ${name} je sa fiskalnog računa, pa se menja u aplikaciji, na tom računu.`,
+      `Trošak ${name} je sa fiskalnog računa: iznos i datum uzima od njega. Mogu da se promene samo kategorija, osoba i napomena. Za drugi iznos ili datum obriši ga u aplikaciji, pa ga upiši ručno.`,
     );
   }
   if (expense.source === "payment" && expense.payment_id) {
@@ -118,11 +123,10 @@ export function prepareChangeExpense(
   }
 
   const remove = new Set(args.remove ?? []);
-  const newNote = args.new_note === undefined ? null : cleanText(args.new_note);
-  if (args.new_note !== undefined && !newNote) {
-    throw new ToolError('new_note is empty. To take the note off, pass remove: ["note"].');
-  }
-  if ((remove.has("person") && args.new_person) || (remove.has("note") && newNote)) {
+  if (
+    (remove.has("person") && args.new_person) ||
+    (remove.has("note") && args.new_note !== undefined)
+  ) {
     throw new ToolError("remove names something this call also sets. Pass one of the two.");
   }
   // An extra (a tip next to a receipt) takes the rest from what it belongs to.
@@ -168,7 +172,7 @@ export function prepareChangeExpense(
       : args.new_person
         ? resolveByName(ctx.members, args.new_person, "member").id
         : expense.person_id,
-    note: remove.has("note") ? null : (newNote ?? expense.note),
+    note: remove.has("note") ? null : changedText("note", args.new_note, expense.note, oneLine),
   };
 }
 
@@ -206,12 +210,6 @@ export function planChangeExpense(
   return patch;
 }
 
-/** "kategorija je bila Hrana, sada je Kuća", with either half left out when empty. */
-function wasNow(what: string, was: string | null, now: string | null, gender: "bio" | "bila") {
-  if (was && now) return `${what} je ${gender} ${was}, sada je ${now}`;
-  return now ? `${what} je sada ${now}` : `${what} je sklonjena (${gender} je ${was})`;
-}
-
 /** Names the old and the new value of everything, so the member can ask for the old one back. */
 export function changeExpenseResult(input: {
   expense: StoredExpense;
@@ -225,7 +223,6 @@ export function changeExpenseResult(input: {
   const after = { ...expense, ...patch };
   const nameOf = (items: Named[], id: string | null) =>
     items.find((item) => item.id === id)?.name ?? null;
-  const quoted = (text: string | null) => (text ? `„${text}"` : null);
 
   const said: string[] = [];
   if (srMoney(after) !== srMoney(expense)) {
@@ -681,7 +678,7 @@ export function addReceiptResult(input: {
       ? " Stavke nisu mogle da se pročitaju, pa je sačuvan samo iznos."
       : "";
   return {
-    done: `${sentence(`Sačuvan račun: ${shop}, ${srAmount(receipt.total)} RSD, ${srDate(receipt.date, today)}, kategorija ${input.category.name}${items}${who}${note}`)}${missing} Menja se i briše u aplikaciji.`,
+    done: `${sentence(`Sačuvan račun: ${shop}, ${srAmount(receipt.total)} RSD, ${srDate(receipt.date, today)}, kategorija ${input.category.name}${items}${who}${note}`)}${missing} Kategorija, osoba i napomena mogu da se isprave i ovde, a briše se u aplikaciji.`,
     fix_in_app: appLinks(input.appUrl).expenses,
     expense_id: input.expenseId,
   };

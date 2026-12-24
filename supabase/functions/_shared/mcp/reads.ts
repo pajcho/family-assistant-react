@@ -4,11 +4,13 @@
 // (functions/mcp/index.ts) has already fetched with the member's own token. The
 // two newer reads have their own files: receiptItems.ts and schoolDays.ts.
 // Each answer mirrors an app screen, so an AI app and the app never disagree:
-// `get_agenda` is `useAgenda` with its person filter, `list_expenses` and
-// `get_budget_month` are the Money and Budget pages, `search` is the global
-// search. RLS already hides what the member cannot see; the visibility rules
-// are applied once more here so a policy change cannot widen what an AI app
-// gets.
+// `get_agenda` is `useAgenda`, `list_expenses` and `get_budget_month` are the
+// Money and Budget pages, `search` is the global search. Two answers hold more
+// than the screen: one member's agenda has some things that the app's person
+// filter hides (`agendaAnswer` says which), and `search` adds looser matches
+// after the app's own (`titlePatterns`). RLS already hides what the member
+// cannot see; the visibility rules are applied once more here so a policy
+// change cannot widen what an AI app gets.
 //
 // Pure: no Supabase client and no Deno globals, so vitest runs it as is.
 
@@ -52,8 +54,15 @@ import {
   paymentOverridesByKey,
 } from "../money.ts";
 import { belgradeToday, eachDay, hhmm, TIME_ZONE, weekdayName, weekdayOf } from "./dates.ts";
+import type { ReminderColumns } from "./schedule.ts";
 
 // ──── Rows, as the shell selects them ────
+
+/** What a record says besides its title. A table has only some of these columns. */
+interface DetailColumns extends Partial<ReminderColumns> {
+  description?: string | null;
+  notes?: string | null;
+}
 
 export interface MemberRow {
   id: string;
@@ -62,7 +71,7 @@ export interface MemberRow {
   has_login?: boolean | null;
 }
 
-export interface ListRow {
+export interface ListRow extends DetailColumns {
   id: string;
   name: string;
   scope: string;
@@ -74,7 +83,7 @@ export interface CategoryRow extends BudgetCategory {
   name: string;
 }
 
-export interface EventRow {
+export interface EventRow extends DetailColumns {
   id: string;
   name: string;
   date: string;
@@ -92,19 +101,22 @@ export interface EventParticipantRow {
 }
 
 export interface ExternalRow extends ExternalEventRow {
+  owner_user_id: string;
   end_time: string | null;
   is_all_day: boolean;
   location: string | null;
 }
 
-/** `external_event_local`: who a mirrored Google event is assigned to in the app. */
+/** `external_event_local`: what the app adds to a mirrored Google event. */
 export interface ExternalLocalRow {
   ical_uid: string;
   assigned_person_id: string | null;
+  remind_minutes_before: number | null;
 }
 
-export interface TaskRow extends TaskSeries {
+export interface TaskRow extends TaskSeries, ReminderColumns {
   name: string;
+  description: string | null;
   list_id: string | null;
   scope: string;
   owner_id: string | null;
@@ -118,7 +130,7 @@ export interface TaskAssigneeRow {
   person_id: string;
 }
 
-export interface PaymentRow extends BudgetPayment {
+export interface PaymentRow extends BudgetPayment, DetailColumns {
   name: string;
   currency: string | null;
   original_amount: number | null;
@@ -131,7 +143,7 @@ export interface PaymentParticipantRow {
   person_id: string;
 }
 
-export interface BirthdayRow {
+export interface BirthdayRow extends DetailColumns {
   id: string;
   name: string;
   birth_date: string;
@@ -178,6 +190,23 @@ function group<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
     else out.set(k, [row]);
   }
   return out;
+}
+
+/**
+ * What is set of a record's description, note and reminder, under the names the
+ * write tools take. Never cut: an AI app that adds to a text sends the whole
+ * one back.
+ */
+function details(row: DetailColumns) {
+  const description = row.description?.trim();
+  const note = row.notes?.trim();
+  const { remind_minutes_before: minutes, remind_days_before: days } = row;
+  return {
+    ...(description ? { description } : {}),
+    ...(note ? { note } : {}),
+    ...(minutes != null ? { remind_minutes_before: minutes } : {}),
+    ...(days != null ? { remind_days_before: days } : {}),
+  };
 }
 
 /** "17:00-18:30", "from 17:00", "until 12:00" or "all day". */
@@ -279,7 +308,7 @@ export interface FamilyInput {
   callerId: string;
   members: MemberRow[];
   /** Every activity, paused ones included. */
-  activities: ActivityRow[];
+  activities: (ActivityRow & DetailColumns)[];
   schedule: ScheduleRuleRow[];
   participants: ParticipantRow[];
   lists: ListRow[];
@@ -304,6 +333,7 @@ export function familyAnswer(input: FamilyInput) {
     activities: input.activities.map((a) => ({
       id: a.id,
       name: a.name,
+      ...details(a),
       ...(a.is_paused ? { paused: true } : {}),
       ...(a.active_from || a.active_to ? { season: { from: a.active_from, to: a.active_to } } : {}),
       attendees: namesOf(
@@ -330,6 +360,7 @@ export function familyAnswer(input: FamilyInput) {
       .map((l) => ({
         id: l.id,
         name: l.name,
+        ...details(l),
         visible_to: l.scope === "family" ? "family" : "only you",
         ...(l.smart_sort_enabled ? { shopping: true } : {}),
         link: links.list(l.id),
@@ -386,7 +417,9 @@ export interface AgendaInput {
  * Day by day, what the app's agenda shows. With `personId`, only that member's
  * items, as the app's person filter keeps them: termins of that person, events,
  * payments and tasks they take part in, Google events assigned to them, and
- * every birthday (birthdays belong to nobody).
+ * every birthday (birthdays belong to nobody). Unlike that filter it also keeps
+ * the events with nobody chosen, which are for the whole family, and gives a
+ * private task and a Google event with nobody on them to their owner.
  */
 export function agendaAnswer(input: AgendaInput) {
   const names = namesById(input.members);
@@ -396,9 +429,7 @@ export function agendaAnswer(input: AgendaInput) {
 
   const eventPeople = group(input.eventParticipants, (p) => p.event_id);
   const aidx = buildActivityIndex(input);
-  const assignedByUid = new Map(
-    input.externalLocal.map((l) => [l.ical_uid, l.assigned_person_id] as const),
-  );
+  const localByUid = new Map(input.externalLocal.map((l) => [l.ical_uid, l] as const));
   const externalByDay = group(
     input.external.filter((x) => externalVisibleTo(x, input.callerId)),
     (x) => x.local_date,
@@ -416,7 +447,9 @@ export function agendaAnswer(input: AgendaInput) {
   for (const task of input.tasks) {
     if (!task.due_date || !taskVisibleTo(task, input.callerId)) continue;
     const assignees = (taskPeople.get(task.id) ?? []).map((a) => a.person_id);
-    if (!forPerson(assignees)) continue;
+    // Nobody else sees a private task, so one with nobody on it is the caller's.
+    const nobody = assignees.length === 0 && task.scope === "personal";
+    if (!forPerson(nobody ? [input.callerId] : assignees)) continue;
     const repeats = taskRepeat(task);
     for (const inst of expandTaskOccurrences(task, input.from, input.to, occurrencesByKey)) {
       // A skip is a decision, so the row goes, as on the agenda.
@@ -424,9 +457,11 @@ export function agendaAnswer(input: AgendaInput) {
       push(tasksByDay, inst.effectiveDate, {
         task_id: task.id,
         title: task.name,
+        ...details(task),
         ...(task.due_time ? { due_time: hhmm(task.due_time) } : {}),
         list: task.list_id ? (listNames.get(task.list_id) ?? null) : "Inbox",
         assignees: namesOf(assignees, names),
+        ...(task.scope === "personal" ? { only_you: true } : {}),
         ...(repeats ? { repeats, repeat_date: inst.occurrenceDate } : {}),
         ...(inst.occurrenceDate !== inst.effectiveDate ? { moved_from: inst.occurrenceDate } : {}),
         ...(inst.isDone ? { done: true } : {}),
@@ -444,6 +479,7 @@ export function agendaAnswer(input: AgendaInput) {
       push(paymentsByDay, occ.effectiveDate, {
         payment_id: payment.id,
         name: payment.name,
+        ...details(payment),
         ...money(payment),
         repeats: paymentRepeat(payment),
         ...(occ.occurrenceDate === payment.due_date &&
@@ -458,12 +494,17 @@ export function agendaAnswer(input: AgendaInput) {
   const days = eachDay(input.from, input.to).map((date) => {
     const events = input.events
       .filter((e) => e.date <= date && eventLastDay(e) >= date)
-      .filter((e) => forPerson((eventPeople.get(e.id) ?? []).map((p) => p.person_id)))
+      .filter((e) => {
+        const people = (eventPeople.get(e.id) ?? []).map((p) => p.person_id);
+        // Nobody chosen is the whole family, so it is on this member's day too.
+        return people.length === 0 || forPerson(people);
+      })
       .map((e) => {
         const last = eventLastDay(e);
         return {
           event_id: e.id,
           title: e.name,
+          ...details(e),
           // On a multi-day span the start belongs to the first day, the end to the last.
           time: timeText(date === e.date ? e.start_time : null, date === last ? e.end_time : null),
           ...(last !== e.date ? { first_day: e.date, last_day: last } : {}),
@@ -505,17 +546,19 @@ export function agendaAnswer(input: AgendaInput) {
       }));
 
     const google = (externalByDay.get(date) ?? [])
-      .filter((x) => {
-        const assigned = assignedByUid.get(x.ical_uid) ?? null;
-        return forPerson(assigned ? [assigned] : []);
-      })
+      .filter((x) => forPerson([localByUid.get(x.ical_uid)?.assigned_person_id ?? x.owner_user_id]))
       .map((x) => {
-        const assigned = assignedByUid.get(x.ical_uid) ?? null;
+        const local = localByUid.get(x.ical_uid);
+        const assigned = local?.assigned_person_id;
         return {
           title: x.title,
           time: x.is_all_day ? "all day" : timeText(x.start_time, x.end_time),
           ...(x.location ? { location: x.location } : {}),
-          ...(assigned ? { assigned_to: names.get(assigned) ?? assigned } : {}),
+          ...(assigned
+            ? { assigned_to: names.get(assigned) ?? assigned }
+            : { calendar_of: names.get(x.owner_user_id) ?? x.owner_user_id }),
+          // As in the app: an all-day one takes no reminder, whatever is saved.
+          ...(x.is_all_day ? {} : details({ remind_minutes_before: local?.remind_minutes_before })),
           source: "google",
           read_only: true,
         };
@@ -525,6 +568,7 @@ export function agendaAnswer(input: AgendaInput) {
       .filter((b) => birthdayFallsOn(b.birth_date, date))
       .map((b) => ({
         name: b.name,
+        ...details(b),
         turns: Number(date.slice(0, 4)) - Number(b.birth_date.slice(0, 4)),
       }));
 
@@ -546,7 +590,11 @@ export function agendaAnswer(input: AgendaInput) {
   const personName = input.personId === null ? null : (names.get(input.personId) ?? input.personId);
   return {
     today,
-    ...(personName ? { only_for: `${personName} (other members are left out)` } : {}),
+    ...(personName
+      ? {
+          only_for: `${personName}, with the events for the whole family. Left out: what is for the others, and tasks and payments with nobody on them. Leave out person to see those.`,
+        }
+      : {}),
     days,
   };
 }
@@ -624,48 +672,58 @@ export interface SearchInput {
   appUrl: string;
   callerId: string;
   query: string;
-  events: Pick<EventRow, "id" | "name" | "date" | "end_date" | "canceled_at">[];
-  activities: { id: string; name: string }[];
-  lists: Pick<ListRow, "id" | "name" | "scope" | "owner_id">[];
-  tasks: {
-    id: string;
-    name: string;
-    scope: string;
-    owner_id: string | null;
-    due_date: string | null;
-    recurrence_period: TaskSeries["recurrence_period"];
-    is_completed: boolean;
-    list_name: string | null;
-  }[];
-  payments: (Pick<PaymentRow, "id" | "name" | "amount" | "due_date" | "is_paid"> & {
-    payment_overrides: PaymentOverrideRow[];
-  })[];
-  birthdays: Pick<BirthdayRow, "name" | "birth_date">[];
+  members: MemberRow[];
+  events: (Pick<EventRow, "id" | "name" | "date" | "end_date" | "canceled_at"> &
+    DetailColumns & { event_participants: { person_id: string }[] })[];
+  activities: ({ id: string; name: string } & DetailColumns)[];
+  lists: (Pick<ListRow, "id" | "name" | "scope" | "owner_id"> & DetailColumns)[];
+  tasks: (Pick<
+    TaskRow,
+    | "id"
+    | "name"
+    | "scope"
+    | "owner_id"
+    | "due_date"
+    | "recurrence_period"
+    | "is_completed"
+    | "description"
+    | keyof ReminderColumns
+  > & { list_name: string | null })[];
+  payments: (Pick<PaymentRow, "id" | "name" | "amount" | "due_date" | "is_paid"> &
+    DetailColumns & { payment_overrides: PaymentOverrideRow[] })[];
+  birthdays: (Pick<BirthdayRow, "name" | "birth_date"> & DetailColumns)[];
   external: Pick<ExternalRow, "title" | "local_date" | "visibility" | "owner_user_id">[];
 }
 
 export function searchAnswer(input: SearchInput) {
+  const names = namesById(input.members);
   const links = appLinks(input.appUrl);
   return {
     query: input.query,
     events: input.events.map((e) => ({
       event_id: e.id,
       title: e.name,
+      ...details(e),
       date: e.date,
       ...(eventLastDay(e) !== e.date ? { last_day: eventLastDay(e) } : {}),
+      participants: namesOf(
+        e.event_participants.map((p) => p.person_id),
+        names,
+      ),
       ...(e.canceled_at ? { cancelled: true } : {}),
       // A cancelled event is not on its day in the Kalendar, only in the events list.
       link: e.canceled_at ? links.events : links.day(e.date),
     })),
-    activities: input.activities.map((a) => ({ id: a.id, name: a.name })),
+    activities: input.activities.map((a) => ({ id: a.id, name: a.name, ...details(a) })),
     lists: input.lists
       .filter((l) => l.scope === "family" || l.owner_id === input.callerId)
-      .map((l) => ({ id: l.id, name: l.name, link: links.list(l.id) })),
+      .map((l) => ({ id: l.id, name: l.name, ...details(l), link: links.list(l.id) })),
     tasks: input.tasks
       .filter((t) => taskVisibleTo(t, input.callerId))
       .map((t) => ({
         task_id: t.id,
         title: t.name,
+        ...details(t),
         list: t.list_name ?? "Inbox",
         // A repeating task's own date is where the series starts, not when it is due.
         ...(isRecurringTask(t) ? { repeats: true } : t.due_date ? { due_date: t.due_date } : {}),
@@ -674,6 +732,7 @@ export function searchAnswer(input: SearchInput) {
     payments: input.payments.map((p) => ({
       payment_id: p.id,
       name: p.name,
+      ...details(p),
       amount_rsd: p.amount,
       due_date: effectivePaymentDueDate(
         p.id,
@@ -682,7 +741,11 @@ export function searchAnswer(input: SearchInput) {
       ),
       ...(p.is_paid ? { paid: true } : {}),
     })),
-    birthdays: input.birthdays.map((b) => ({ name: b.name, birth_date: b.birth_date })),
+    birthdays: input.birthdays.map((b) => ({
+      name: b.name,
+      ...details(b),
+      birth_date: b.birth_date,
+    })),
     google_events: input.external
       .filter((x) => externalVisibleTo(x, input.callerId))
       .map((x) => ({ title: x.title, date: x.local_date, source: "google", read_only: true })),
@@ -751,6 +814,7 @@ export function tasksAnswer(input: TasksInput) {
         row: {
           task_id: t.id,
           title: t.name,
+          ...details(t),
           ...(dueDate ? { due_date: dueDate } : {}),
           ...(t.due_time ? { due_time: hhmm(t.due_time) } : {}),
           ...(assignees.length ? { assignees: namesOf(assignees, names) } : {}),
@@ -772,6 +836,7 @@ export function tasksAnswer(input: TasksInput) {
       .map((l) => ({
         id: l.id,
         name: l.name,
+        ...details(l),
         ...(l.smart_sort_enabled ? { shopping: true } : {}),
         link: links.list(l.id),
         open_tasks: (byList.get(l.id) ?? []).map((t) => t.row),
@@ -857,6 +922,7 @@ export function paymentsAnswer(input: PaymentsInput) {
       return {
         payment_id: p.id,
         name: p.name,
+        ...details(p),
         ...money(p),
         ...(p.is_variable_amount ? { amount_changes: true } : {}),
         due_date: due,

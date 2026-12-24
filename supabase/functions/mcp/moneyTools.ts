@@ -50,7 +50,7 @@ import {
 } from "../_shared/mcp/receiptItems.ts";
 import { MemberRefusal, ToolError } from "../_shared/mcp/results.ts";
 import { READ_TOOL_TEXTS, WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
-import { cleanText, namedMembers } from "../_shared/mcp/writes.ts";
+import { namedMembers, oneLine } from "../_shared/mcp/writes.ts";
 import type { PaymentOverrideRow } from "../_shared/money.ts";
 import { loadReceipt, ReceiptFetchError, validateReceiptUrl } from "../_shared/receipt/fetch.ts";
 import { ReceiptParseError } from "../_shared/receipt/parse.ts";
@@ -334,7 +334,7 @@ async function addReceipt(
       ])
     : [null, []];
   const category = receiptCategory({ receipt, asked: args.category, remembered, categories });
-  const note = cleanText(args.note);
+  const note = oneLine(args.note);
 
   const saved = await db.rpc(
     "save_receipt_expense",

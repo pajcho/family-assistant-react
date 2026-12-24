@@ -5,12 +5,14 @@ import {
   agendaAnswer,
   birthdayFallsOn,
   budgetAnswer,
+  type EventRow,
   expensesAnswer,
   type ExpenseRow,
   familyAnswer,
   paymentsAnswer,
   type PaymentRow,
   searchAnswer,
+  type SearchInput,
   tasksAnswer,
   type TaskRow,
 } from "./reads.ts";
@@ -67,10 +69,26 @@ function payment(over: Partial<PaymentRow>): PaymentRow {
   };
 }
 
+function event(over: Partial<EventRow>): EventRow {
+  return {
+    id: "e",
+    name: "Event",
+    date: "2026-12-22",
+    end_date: null,
+    start_time: null,
+    end_time: null,
+    canceled_at: null,
+    cancel_reason: null,
+    reschedule_reason: null,
+    ...over,
+  };
+}
+
 function task(over: Partial<TaskRow>): TaskRow {
   return {
     id: "t",
     name: "Task",
+    description: null,
     list_id: null,
     scope: "family",
     owner_id: "nikola",
@@ -83,6 +101,8 @@ function task(over: Partial<TaskRow>): TaskRow {
     recurrence_until: null,
     completion_mode: "shared",
     is_completed: false,
+    remind_minutes_before: null,
+    remind_days_before: null,
     ...over,
   };
 }
@@ -272,6 +292,15 @@ describe("get_agenda", () => {
     const answer = agendaAnswer(
       agendaInput({
         personId: "luka",
+        events: [
+          event({ id: "his", name: "Turnir" }),
+          event({ id: "hers", name: "Pregled" }),
+          event({ id: "all", name: "Izlet" }),
+        ],
+        eventParticipants: [
+          { event_id: "his", person_id: "luka" },
+          { event_id: "hers", person_id: "mia" },
+        ],
         payments: [
           payment({ id: "mine", name: "Trening", due_date: "2026-12-22" }),
           payment({ id: "nobody", name: "Struja", due_date: "2026-12-22" }),
@@ -280,7 +309,13 @@ describe("get_agenda", () => {
         birthdays: [{ id: "b1", name: "Baka", birth_date: "1950-12-22" }],
       }),
     );
-    expect(answer.only_for).toBe("Luka (other members are left out)");
+    expect(answer.only_for).toBe(
+      "Luka, with the events for the whole family. Left out: what is for the others, and tasks and payments with nobody on them. Leave out person to see those.",
+    );
+    expect(day(answer, "2026-12-22").events).toMatchObject([
+      { title: "Turnir", participants: ["Luka"] },
+      { title: "Izlet", participants: [] },
+    ]);
     expect(
       (day(answer, "2026-12-21").termins as { person: string }[]).map((t) => t.person),
     ).toEqual(["Luka"]);
@@ -288,6 +323,45 @@ describe("get_agenda", () => {
       { payment_id: "mine", name: "Trening", amount_rsd: 5000, repeats: "one-time" },
     ]);
     expect(day(answer, "2026-12-22").birthdays).toEqual([{ name: "Baka", turns: 76 }]);
+  });
+
+  it("gives a private task and a Google event with nobody on them to their owner", () => {
+    const google = {
+      family_id: FAMILY,
+      local_date: "2026-12-22",
+      start_time: null,
+      end_time: null,
+      is_all_day: true,
+      location: null,
+      owner_user_id: "nikola",
+    };
+    const itemsFor = (personId: string) => {
+      const answer = agendaAnswer(
+        agendaInput({
+          personId,
+          tasks: [
+            task({ id: "t1", name: "Poklon", scope: "personal", due_date: "2026-12-22" }),
+            task({ id: "t2", name: "Usisati", due_date: "2026-12-22" }),
+          ],
+          external: [
+            { ...google, id: "g1", title: "Zubar", ical_uid: "u1", visibility: "private" },
+            { ...google, id: "g2", title: "Banka", ical_uid: "u2", visibility: "family" },
+            { ...google, id: "g3", title: "Frizer", ical_uid: "u3", visibility: "family" },
+          ],
+          externalLocal: [
+            { ical_uid: "u3", assigned_person_id: "mia", remind_minutes_before: null },
+          ],
+        }),
+      );
+      const { tasks_due = [], google_events = [] } = day(answer, "2026-12-22");
+      return [...(tasks_due as object[]), ...(google_events as object[])];
+    };
+    expect(itemsFor("nikola")).toMatchObject([
+      { title: "Poklon", only_you: true },
+      { title: "Zubar", calendar_of: "Nikola" },
+      { title: "Banka", calendar_of: "Nikola" },
+    ]);
+    expect(itemsFor("mia")).toMatchObject([{ title: "Frizer", assigned_to: "Mia" }]);
   });
 
   it("never shows another member's private Google event, nor any description", () => {
@@ -315,6 +389,7 @@ describe("get_agenda", () => {
         title: "Zubar",
         time: "09:00-10:00",
         location: "Ordinacija",
+        calendar_of: "Luka",
         source: "google",
         read_only: true,
       },
@@ -322,9 +397,49 @@ describe("get_agenda", () => {
         title: "Moje",
         time: "09:00-10:00",
         location: "Ordinacija",
+        calendar_of: "Nikola",
         source: "google",
         read_only: true,
       },
+    ]);
+  });
+
+  it("shows the reminder the app keeps for a Google event, but none on an all-day one", () => {
+    const google = {
+      id: "g",
+      family_id: FAMILY,
+      local_date: "2026-12-21",
+      start_time: "09:00:00",
+      end_time: null,
+      is_all_day: false,
+      location: null,
+      visibility: "family",
+      owner_user_id: "luka",
+    };
+    const answer = agendaAnswer(
+      agendaInput({
+        external: [
+          { ...google, title: "Zubar", ical_uid: "u1" },
+          { ...google, title: "Odmor", ical_uid: "u2", start_time: null, is_all_day: true },
+          { ...google, title: "Banka", ical_uid: "u3" },
+        ],
+        externalLocal: [
+          { ical_uid: "u1", assigned_person_id: "mia", remind_minutes_before: 30 },
+          { ical_uid: "u2", assigned_person_id: null, remind_minutes_before: 30 },
+        ],
+      }),
+    );
+    const from = { source: "google", read_only: true };
+    expect(day(answer, "2026-12-21").google_events).toEqual([
+      {
+        title: "Zubar",
+        time: "from 09:00",
+        assigned_to: "Mia",
+        remind_minutes_before: 30,
+        ...from,
+      },
+      { title: "Odmor", time: "all day", calendar_of: "Luka", ...from },
+      { title: "Banka", time: "from 09:00", calendar_of: "Luka", ...from },
     ]);
   });
 
@@ -414,11 +529,12 @@ it("puts a Feb 29 birthday on Feb 28 in other years, as the app does", () => {
 });
 
 describe("search", () => {
-  it("links a cancelled event to the events list and the others to their day", () => {
+  it("says who an event is for, and links a cancelled one to the events list", () => {
     const answer = searchAnswer({
       appUrl: APP,
       callerId: "nikola",
       query: "sastanak",
+      members,
       events: [
         {
           id: "e1",
@@ -426,6 +542,7 @@ describe("search", () => {
           date: "2026-12-23",
           end_date: null,
           canceled_at: null,
+          event_participants: [{ person_id: "luka" }],
         },
         {
           id: "e2",
@@ -433,6 +550,7 @@ describe("search", () => {
           date: "2026-12-28",
           end_date: null,
           canceled_at: "2026-12-20T08:00:00Z",
+          event_participants: [],
         },
       ],
       activities: [],
@@ -447,12 +565,14 @@ describe("search", () => {
         event_id: "e1",
         title: "Roditeljski sastanak",
         date: "2026-12-23",
+        participants: ["Luka"],
         link: "https://app.example/family/calendar?day=2026-12-23",
       },
       {
         event_id: "e2",
         title: "Sastanak kod direktora",
         date: "2026-12-28",
+        participants: [],
         cancelled: true,
         link: "https://app.example/family/events",
       },
@@ -460,11 +580,20 @@ describe("search", () => {
   });
 
   it("gives tasks and payments their ids, and a repeating task no due date", () => {
-    const found = { scope: "family", owner_id: "luka", list_name: null, is_completed: false };
+    const found = {
+      scope: "family",
+      owner_id: "luka",
+      list_name: null,
+      is_completed: false,
+      description: null,
+      remind_minutes_before: null,
+      remind_days_before: null,
+    };
     const answer = searchAnswer({
       appUrl: APP,
       callerId: "nikola",
       query: "voda",
+      members,
       events: [],
       activities: [],
       lists: [],
@@ -812,6 +941,131 @@ describe("list_payments", () => {
         overdue: false,
         repeats: "one-time",
       },
+    ]);
+  });
+});
+
+describe("descriptions, notes and reminders", () => {
+  const dentist = event({
+    id: "e1",
+    name: "Zubar",
+    date: "2026-12-21",
+    start_time: "10:00:00",
+  });
+  const texts = { description: " Kontrola,\ndrugi sprat ", notes: "Poneti knjižicu" };
+  const shown = { description: "Kontrola,\ndrugi sprat", note: "Poneti knjižicu" };
+  const list = {
+    id: "l1",
+    name: "Kuća",
+    scope: "family",
+    owner_id: "luka",
+    smart_sort_enabled: false,
+  };
+
+  it("come with everything in get_agenda that has them", () => {
+    const answer = agendaAnswer(
+      agendaInput({
+        events: [
+          { ...dentist, ...texts, remind_minutes_before: 30 },
+          { ...dentist, id: "e2", description: " ", notes: null, remind_minutes_before: null },
+        ],
+        // 0 is a reminder: that morning.
+        tasks: [
+          task({ due_date: "2026-12-21", description: "Plava kanta", remind_days_before: 0 }),
+        ],
+        payments: [
+          payment({ due_date: "2026-12-21", description: "Račun 12-34", remind_days_before: 3 }),
+        ],
+        birthdays: [{ id: "b1", name: "Mira", birth_date: "1980-12-21", description: "Kuma" }],
+      }),
+    );
+    const monday = day(answer, "2026-12-21");
+    const [first, second] = monday.events as object[];
+    expect(first).toMatchObject({ ...shown, remind_minutes_before: 30 });
+    expect(Object.keys(second)).toEqual(["event_id", "title", "time", "participants"]);
+    expect(monday.tasks_due).toMatchObject([{ description: "Plava kanta", remind_days_before: 0 }]);
+    expect(monday.payments_due).toMatchObject([
+      { description: "Račun 12-34", remind_days_before: 3 },
+    ]);
+    expect(monday.birthdays).toEqual([{ name: "Mira", description: "Kuma", turns: 46 }]);
+  });
+
+  it("come with an activity, a list, an open task and a bill", () => {
+    const family = familyAnswer({
+      now: NOW,
+      appUrl: APP,
+      callerId: "nikola",
+      members,
+      activities: [{ ...hor, ...texts, remind_minutes_before: 15 }],
+      schedule: [],
+      participants: [],
+      lists: [{ ...list, description: "Za selidbu" }],
+      categories: [],
+      currencies: ["RSD"],
+    });
+    expect(family.activities[0]).toMatchObject({ ...shown, remind_minutes_before: 15 });
+    expect(family.lists[0]).toMatchObject({ description: "Za selidbu" });
+
+    const open = tasksAnswer({
+      now: NOW,
+      appUrl: APP,
+      callerId: "nikola",
+      members,
+      lists: [{ ...list, description: "Za selidbu" }],
+      withInbox: false,
+      tasks: [task({ list_id: "l1", description: "Plava kanta", remind_minutes_before: 0 })],
+      taskOccurrences: [],
+      taskAssignees: [],
+    });
+    expect(open.lists).toMatchObject([
+      {
+        description: "Za selidbu",
+        open_tasks: [{ description: "Plava kanta", remind_minutes_before: 0 }],
+      },
+    ]);
+
+    const bills = [payment({ description: "Račun 12-34", remind_days_before: 3 })];
+    const { unpaid } = paymentsAnswer({
+      now: NOW,
+      appUrl: APP,
+      payments: bills,
+      paymentOverrides: [],
+    });
+    expect(unpaid).toMatchObject([{ description: "Račun 12-34", remind_days_before: 3 }]);
+  });
+
+  it("come with what search finds, but never with a Google event", () => {
+    const answer = searchAnswer({
+      appUrl: APP,
+      callerId: "nikola",
+      query: "zubar",
+      members,
+      events: [{ ...dentist, ...texts, remind_minutes_before: 30, event_participants: [] }],
+      activities: [{ id: "a1", name: "Zubar", ...texts, remind_minutes_before: 15 }],
+      lists: [{ ...list, description: "Za selidbu" }],
+      tasks: [{ ...task({ description: "Plava kanta", remind_days_before: 1 }), list_name: null }],
+      payments: [{ ...payment({ description: "Račun 12-34" }), payment_overrides: [] }],
+      birthdays: [{ name: "Mira", birth_date: "1980-12-21", description: "Kuma" }],
+      external: [
+        {
+          title: "Zubar",
+          local_date: "2026-12-21",
+          visibility: "family",
+          owner_user_id: "luka",
+          ...texts,
+        } as SearchInput["external"][number],
+      ],
+    });
+    expect(answer).toMatchObject({
+      events: [{ ...shown, remind_minutes_before: 30 }],
+      activities: [{ ...shown, remind_minutes_before: 15 }],
+      lists: [{ description: "Za selidbu" }],
+      tasks: [{ description: "Plava kanta", remind_days_before: 1 }],
+      payments: [{ description: "Račun 12-34" }],
+      birthdays: [{ description: "Kuma" }],
+    });
+    expect(answer.google_events).toEqual([
+      { title: "Zubar", date: "2026-12-21", source: "google", read_only: true },
     ]);
   });
 });

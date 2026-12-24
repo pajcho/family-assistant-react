@@ -145,6 +145,33 @@ export function srCount(count: number, [one, few, many]: [string, string, string
   return `${count} ${many}`;
 }
 
+/** Past this many characters a quoted text is cut: `done` is one sentence. */
+const QUOTE_LENGTH = 200;
+
+/** A description or a note quoted inside a sentence: on one line, and cut when it is long. */
+export function quoted(text: string | null): string | null {
+  if (!text) return null;
+  const letters = Array.from(text.replace(/\s+/g, " "));
+  if (letters.length <= QUOTE_LENGTH) return `„${letters.join("")}"`;
+  return `„${letters.slice(0, QUOTE_LENGTH).join("").trimEnd()}..."`;
+}
+
+/**
+ * "kategorija je bila Hrana, sada je Kuća", with either half left out when
+ * empty. Two long texts cut to the same start only say that it changed.
+ */
+export function wasNow(
+  what: string,
+  was: string | null,
+  now: string | null,
+  gender: "bio" | "bila",
+): string {
+  if (was && was === now) return `${what} je ${gender === "bio" ? "izmenjen" : "izmenjena"}`;
+  if (was && now) return `${what} je ${gender} ${was}, sada je ${now}`;
+  if (now) return `${what} je sada ${now}`;
+  return `${what} je ${gender === "bio" ? "sklonjen" : "sklonjena"} (${gender} je ${was})`;
+}
+
 /** "Ana", "Ana i Vuk", "Ana, Vuk i Milan". */
 export function srList(items: string[]): string {
   if (items.length <= 1) return items.join("");

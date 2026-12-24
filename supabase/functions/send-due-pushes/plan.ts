@@ -279,9 +279,7 @@ interface Index {
  */
 export interface TaskInstance {
   task: TaskRow;
-  /** The series date this instance keys on - stable across a move. */
-  occurrenceDate: string;
-  /** Where it shows: `occurrenceDate` unless an override relocated it. */
+  /** Where it shows: its series date unless an override relocated it. */
   effectiveDate: string;
 }
 
@@ -353,11 +351,7 @@ function buildIndex(input: DispatchInput): Index {
       // done, and 'skipped' means "not needed this time" - the agenda drops it
       // too. Everything else counts, including one nobody has got to yet.
       if (inst.isDone || inst.isSkipped) continue;
-      const instance: TaskInstance = {
-        task: t,
-        occurrenceDate: inst.occurrenceDate,
-        effectiveDate: inst.effectiveDate,
-      };
+      const instance: TaskInstance = { task: t, effectiveDate: inst.effectiveDate };
       taskInstances.push(instance);
       pushInto(taskInstancesByFamilyDate, `${t.family_id}|${inst.effectiveDate}`, instance);
     }
@@ -518,6 +512,10 @@ function planDigest(
 // ---------------------------------------------------------------------------
 // 2. Event reminders
 // ---------------------------------------------------------------------------
+//
+// Idempotency key `<event_id>:<YYYY-MM-DD>:<HH:MM>-<minutes>m`: the day, the
+// start and the offset are in it, so an event that is moved, or gets another
+// reminder, after its first push went out reminds again.
 
 function planEventReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const utcToday = utcDateOf(input.now);
@@ -543,16 +541,17 @@ function planEventReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
         continue;
       }
       const startHHMM = ev.start_time.slice(0, 5);
+      const refId = `${ev.id}:${ev.date}:${startHHMM}-${ev.remind_minutes_before}m`;
       out.push({
         userId: member.id,
         kind: "event_reminder",
-        refId: ev.id,
+        refId,
         result: { user_id: member.id, kind: "event_reminder", event_id: ev.id },
         push: {
           title: ev.name,
           body: `Počinje za ${ev.remind_minutes_before} min (u ${startHHMM}).`,
           url: "/events",
-          tag: `event-reminder-${ev.id}`,
+          tag: `event-reminder-${refId}`,
         },
         emptyStatus: null,
         subs,
@@ -632,10 +631,11 @@ function formatAmount(amount: number): string {
 // (`resolveActivityOccurrences` in _shared/agenda.ts; Deno can't import
 // frontend utils) and then match against each recipient's local clock.
 //
-// Idempotency key extends the event_reminder pattern with the date and
-// person - `<schedule_id>:<YYYY-MM-DD>:<person_id>` - so the same rule firing
-// in different weeks logs independently and each participant claims their own
-// slot.
+// Idempotency key `<schedule_id>:<YYYY-MM-DD>:<person_id>:<HH:MM>-<minutes>m`,
+// so the same rule firing in different weeks logs independently and each
+// participant claims their own slot. The start and the offset are in it for the
+// same reason as an event's: a termin that is moved, or gets another reminder,
+// after its first push went out reminds again.
 
 function planActivityReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const aidx = idx.activities;
@@ -701,7 +701,7 @@ function planActivityOccurrence(
   occurrenceDate: string,
   effectiveStart: string,
 ): PlannedClaim[] {
-  const refId = `${scheduleId}:${occurrenceDate}:${participantPersonId}`;
+  const refId = `${scheduleId}:${occurrenceDate}:${participantPersonId}:${effectiveStart}-${remindMinutes}m`;
   const participant = idx.profileById.get(participantPersonId);
   const participantName = participant
     ? [participant.first_name, participant.last_name].filter(Boolean).join(" ").trim()
@@ -752,8 +752,9 @@ function planActivityOccurrence(
 // the fire time comes from the matching mirrored event instance(s) in
 // external_calendar_events. Recurring events share an ical_uid, so the
 // reminder applies to each occurrence. Only TIMED events get reminders
-// (all-day has no start). ref_id `<ical_uid>:<local_date>` is stable across
-// re-syncs (the event row's own id is not) so an occurrence fires exactly once.
+// (all-day has no start). ref_id `<ical_uid>:<local_date>:<HH:MM>-<minutes>m` is
+// stable across re-syncs (the event row's own id is not), so an occurrence fires
+// exactly once, unless it is moved or gets another reminder after that.
 
 function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   if (input.externalLocals.length === 0) return [];
@@ -775,7 +776,8 @@ function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[]
     if (members.length === 0) continue;
 
     const fire = eventLocalFireTime(ev.local_date, ev.start_time, remind);
-    const refId = `${ev.ical_uid}:${ev.local_date}`;
+    const startHHMM = ev.start_time.slice(0, 5);
+    const refId = `${ev.ical_uid}:${ev.local_date}:${startHHMM}-${remind}m`;
 
     for (const member of members) {
       // The reminder offset lives on a family-scoped row, so without this the
@@ -788,7 +790,6 @@ function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[]
       if (localDateISO(tz, input.now) !== fire.date || localTime(tz, input.now) !== fire.time) {
         continue;
       }
-      const startHHMM = ev.start_time.slice(0, 5);
       out.push({
         userId: member.id,
         kind: "external_reminder",
@@ -823,11 +824,12 @@ function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[]
 // about it (a child usually has no login at all). The one narrowing is
 // `taskVisibleTo`: a personal task never leaves its owner.
 //
-// The idempotency key is `<task_id>:<occurrence_date>:<offset>`. It holds the
-// SERIES date rather than the effective one, so moving an occurrence does not
-// hand it a fresh slot and a second push. It holds the time and the offset
-// ("18:00-30m", or "2d" for an all-day task), so a reminder the family sets
-// anew after the first one went out still goes out.
+// The idempotency key is `<task_id>:<date>:<offset>`. The date is the day the
+// occurrence shows on, so one that is moved after its push went out reminds
+// again there, and two of one task on the same day remind once: both pushes
+// would say the same. It holds the time and the offset ("18:00-30m", or "2d"
+// for an all-day task), so a reminder the family sets anew after the first one
+// went out still goes out.
 
 function planTaskReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const out: PlannedClaim[] = [];
@@ -842,7 +844,7 @@ function planTaskReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
     if (members.length === 0) continue;
 
     const offset = timed ? `${task.due_time?.slice(0, 5)}-${remindMinutes}m` : `${remindDays}d`;
-    const refId = `${task.id}:${inst.occurrenceDate}:${offset}`;
+    const refId = `${task.id}:${inst.effectiveDate}:${offset}`;
     // A timed task has a wall clock to count back from; an all-day one lands on
     // whatever morning time the recipient set, so its fire time is per member.
     const timedFire =

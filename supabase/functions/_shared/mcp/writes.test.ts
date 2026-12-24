@@ -301,6 +301,29 @@ describe("add_tasks", () => {
     });
   });
 
+  it("saves a description and says it, cut when it is long", () => {
+    const tasks = prepareTasks({
+      items: [
+        { title: "Bojler", description: " Curi.\n- model Tiki ", due_date: "2026-12-21" },
+        { title: "Filter\nza vodu", description: " " },
+        { title: "Krečenje", description: "š".repeat(201) },
+      ],
+      list: SHOPPING,
+      callerId: NIKOLA.id,
+      members: MEMBERS,
+      maxSortOrder: 0,
+    });
+    expect(tasks.map((t) => t.row.description)).toEqual([
+      "Curi.\n- model Tiki",
+      null,
+      "š".repeat(201),
+    ]);
+    const said = { list: SHOPPING, tasks, assigneesSaved: true, callerId: NIKOLA.id };
+    expect(tasksResult({ ...said, today: TODAY, appUrl: APP }).done).toContain(
+      `Bojler (rok: ponedeljak 21. decembra), opis „Curi. - model Tiki"; Filter za vodu; Krečenje, opis „${"š".repeat(200)}...".`,
+    );
+  });
+
   it("keeps a task with no list private to its author, as the app does", () => {
     const tasks = prepareTasks({
       items: [{ title: "Platiti račun za struju", due_date: "2026-12-21" }],
@@ -607,6 +630,17 @@ describe("add_tasks", () => {
 });
 
 const RESTAURANTS = { id: "c1", name: "Restorani i dostava" };
+
+it("saves a title and the note of an event or an expense on one line, as their fields in the app do", () => {
+  const note = "Poneti:\n- knjižicu\n- vodu\n";
+  const line = "Poneti: - knjižicu - vodu";
+  const title = "Zubar\nza Vuka";
+  const { event } = prepareEvent({ title, date: TODAY, note }, []);
+  expect(event).toMatchObject({ name: "Zubar za Vuka", notes: line });
+  const ctx = { categories: [RESTAURANTS], members: MEMBERS, today: TODAY };
+  const expense = { amount: 100, spent_on: TODAY, category: RESTAURANTS.id, note };
+  expect(prepareAddExpense(expense, ctx).note).toBe(line);
+});
 
 describe("add_expense", () => {
   it("writes an RSD expense and answers as in the plan", () => {
