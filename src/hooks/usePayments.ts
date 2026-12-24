@@ -297,11 +297,14 @@ export function usePaymentHistoryByPaymentId(paymentId: string | null | undefine
 }
 
 /**
- * Invalidate every query produced by this hook family. Mutations call this
- * on success so the list, family-wide history, and per-payment history all
- * refresh - the partial-key form for `payment_history` covers both shapes.
- * The ones that can be refused call it on an error too: a refusal means that
- * the list is outdated, and after a lost answer it may be.
+ * Invalidate every query that a change of a bill touches: the lists, the
+ * family-wide and per-payment history (the partial-key form for
+ * `payment_history` covers both shapes), and also the moves and the expenses,
+ * because paying deletes the row that moved the instalment and books an expense.
+ *
+ * Mutations call this on success. The ones that can be refused call it on an
+ * error too: a refusal means that the screen is outdated, and after a lost answer
+ * it may be.
  */
 function invalidateAll(
   queryClient: ReturnType<typeof useQueryClient>,
@@ -310,6 +313,8 @@ function invalidateAll(
   void queryClient.invalidateQueries({ queryKey: ["payments", familyId] });
   void queryClient.invalidateQueries({ queryKey: ["payment_history"] });
   void queryClient.invalidateQueries({ queryKey: ["payment_participants", familyId] });
+  void queryClient.invalidateQueries({ queryKey: ["payment_overrides", familyId] });
+  void queryClient.invalidateQueries({ queryKey: ["expenses", familyId] });
 }
 
 /**

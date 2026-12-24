@@ -195,6 +195,8 @@ const people = () => db.tables.payment_participants.map((row) => row.person_id);
 
 const LIST_KEY = ["payments", "fam-1", { hidePaid: false }];
 const BY_ID_KEY = ["payments", "fam-1", "by-id", "bill"];
+const MOVES_KEY = ["payment_overrides", "fam-1"];
+const EXPENSES_KEY = ["expenses", "fam-1", "2026-01-01", "2026-01-31"];
 
 /**
  * `payment` is the bill the sheet and the form keep showing, `current` is what it
@@ -217,6 +219,8 @@ function setup(payment: Row, rest: { current?: Row; personIds?: string[] } = {})
   // here, so they are never fetched again.
   client.setQueryData(LIST_KEY, [opened]);
   client.setQueryData(BY_ID_KEY, opened);
+  client.setQueryData(MOVES_KEY, []);
+  client.setQueryData(EXPENSES_KEY, []);
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -234,7 +238,7 @@ function setup(payment: Row, rest: { current?: Row; personIds?: string[] } = {})
   );
   return {
     listed: () => [client.getQueryData<Row[]>(LIST_KEY)?.[0], client.getQueryData<Row>(BY_ID_KEY)],
-    willReload: () => client.getQueryState(LIST_KEY)?.isInvalidated,
+    willReload: (key: unknown[] = LIST_KEY) => client.getQueryState(key)?.isInvalidated,
     pay: (typed: Partial<MarkPaymentPaidInput> = {}) =>
       act(() => result.current.pay.mutateAsync({ id: "bill", dueDate: DUE_DATE, ...typed })),
     skip: () =>
@@ -364,12 +368,14 @@ describe("paying, skipping and undoing a bill", () => {
   });
 
   it.each(["pay", "skip", "undo"] as const)(
-    "shows the bill anew after a %s whose answer got lost",
+    "shows the bill, its move and its expense anew after a %s whose answer got lost",
     async (action) => {
       db.rpc.mockResolvedValue({ data: null, error: { message: "Failed to fetch" } });
       const hooks = setup(MONTHLY);
       await expect(hooks[action]()).rejects.toThrow("Failed to fetch");
       expect(hooks.willReload()).toBe(true);
+      expect(hooks.willReload(MOVES_KEY)).toBe(true);
+      expect(hooks.willReload(EXPENSES_KEY)).toBe(true);
     },
   );
 });
