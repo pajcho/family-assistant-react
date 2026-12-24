@@ -41,6 +41,13 @@ async function open() {
   };
 }
 
+/** Keeps the next check waiting until its answer is given. */
+function holdAnswer() {
+  let give: (outage: Outage | null) => void = () => {};
+  h.findOutage.mockReturnValueOnce(new Promise((resolve) => (give = resolve)));
+  return (outage: Outage | null) => act(async () => give(outage));
+}
+
 const heading = () => screen.getByRole("heading").textContent;
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -54,12 +61,12 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
 });
 
 describe("OutageGate", () => {
   it("shows the app while the first check is still running", async () => {
-    h.findOutage.mockReturnValue(new Promise(() => {}));
+    holdAnswer();
     await open();
     expect(screen.getByText("the app")).toBeInTheDocument();
   });
@@ -97,24 +104,39 @@ describe("OutageGate", () => {
   });
 
   it("ignores an answer that comes once the QR link is open", async () => {
-    let answer: (outage: Outage | null) => void = () => {};
-    h.findOutage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const answer = holdAnswer();
     h.pathname = "/kid/login";
     const goTo = await open();
     await goTo("/kid/link");
-    await act(async () => answer("internet"));
+    await answer("internet");
     expect(screen.getByText("the app")).toBeInTheDocument();
   });
 
-  it("keeps asking by itself and reloads once the backend answers", async () => {
+  it("asks after 3, 5 and 10 seconds, then every 30, until the backend answers", async () => {
     await open();
-    await pass(31_000);
-    expect(h.findOutage).toHaveBeenCalledTimes(2);
+    let asked = 1;
+    for (const seconds of [3, 5, 10, 30, 30]) {
+      await pass(seconds * 1000 - 1);
+      expect(h.findOutage).toHaveBeenCalledTimes(asked);
+      await pass(1);
+      asked += 1;
+      expect(h.findOutage).toHaveBeenCalledTimes(asked);
+    }
     expect(h.reload).not.toHaveBeenCalled();
 
     h.findOutage.mockResolvedValue(null);
     await pass(30_000);
     expect(h.reload).toHaveBeenCalledTimes(1);
+    await pass(60_000);
+    expect(h.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the button ready while it asks by itself", async () => {
+    await open();
+    holdAnswer();
+    await pass(3_000);
+    expect(h.findOutage).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Pokušaj ponovo" })).toBeEnabled();
   });
 
   it.each([
@@ -140,12 +162,11 @@ describe("OutageGate", () => {
 
   it("asks on the button and says so while it does", async () => {
     await open();
-    let answer: (outage: Outage | null) => void = () => {};
-    h.findOutage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const answer = holdAnswer();
     fireEvent.click(screen.getByRole("button", { name: "Pokušaj ponovo" }));
     expect(screen.getByRole("button", { name: "Proveravam…" })).toBeDisabled();
 
-    await act(async () => answer("internet"));
+    await answer("internet");
     expect(screen.getByRole("button", { name: "Pokušaj ponovo" })).toBeEnabled();
     expect(h.reload).not.toHaveBeenCalled();
   });

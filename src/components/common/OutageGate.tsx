@@ -9,8 +9,12 @@ import { findOutage } from "@/lib/outage";
 import type { Outage } from "@/lib/outage";
 import { isKidLinkPath, isKidShellPath } from "@/types/kid";
 
-/** How often the outage screen asks again by itself. */
-const RECHECK_MS = 30_000;
+/**
+ * The waits between the checks the outage screen makes by itself. The last one
+ * repeats. Short at first, so a gap of a few seconds does not become half a
+ * minute.
+ */
+const RECHECK_AFTER_MS = [3_000, 5_000, 10_000, 30_000];
 
 const COPY: Record<
   Outage,
@@ -63,11 +67,11 @@ export function OutageGate({ children }: { children: ReactNode }) {
 }
 
 /**
- * Asks again every RECHECK_MS, when the phone gets back online, when the app
- * returns to the foreground, and on the button. The reason can change: the
- * internet comes back and the backend is still down. Once the backend answers,
- * a reload starts the app over: what failed while it was opening, the session
- * included, is read again.
+ * Asks again after every wait in RECHECK_AFTER_MS, when the phone gets back
+ * online, when the app returns to the foreground, and on the button. The reason
+ * can change: the internet comes back and the backend is still down. Once the
+ * backend answers, a reload starts the app over: what failed while it was
+ * opening, the session included, is read again.
  */
 function OutageScreen({
   outage,
@@ -77,33 +81,43 @@ function OutageScreen({
   onChange: (outage: Outage) => void;
 }) {
   const isKid = useRouterState({ select: (state) => isKidShellPath(state.location.pathname) });
-  const [isChecking, setIsChecking] = useState(false);
+  const [round, setRound] = useState(0);
+  const [isRetrying, setIsRetrying] = useState(false);
 
   const recheck = useCallback(async () => {
-    setIsChecking(true);
     const found = await findOutage();
-    if (found) {
-      onChange(found);
-      setIsChecking(false);
-    } else {
-      window.location.reload();
-    }
+    if (found) onChange(found);
+    else window.location.reload();
+    return found;
   }, [onChange]);
+
+  useEffect(() => {
+    const wait = RECHECK_AFTER_MS[Math.min(round, RECHECK_AFTER_MS.length - 1)];
+    const timer = window.setTimeout(async () => {
+      if (await recheck()) setRound(round + 1);
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [recheck, round]);
 
   useEffect(() => {
     const check = () => void recheck();
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") check();
     };
-    const interval = window.setInterval(check, RECHECK_MS);
     window.addEventListener("online", check);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      window.clearInterval(interval);
       window.removeEventListener("online", check);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [recheck]);
+
+  // Only a tap shows on the button: the checks above are frequent, and on a
+  // Wi-Fi without internet so slow that it could hardly ever be tapped.
+  async function retry() {
+    setIsRetrying(true);
+    if (await recheck()) setIsRetrying(false);
+  }
 
   const copy = COPY[outage];
 
@@ -113,11 +127,11 @@ function OutageScreen({
         <KidAuthMessage>{copy.kid.text}</KidAuthMessage>
         <button
           type="button"
-          onClick={() => void recheck()}
-          disabled={isChecking}
+          onClick={() => void retry()}
+          disabled={isRetrying}
           className="kid-on-gradient mt-5 w-full max-w-[300px] rounded-[18px] bg-white px-4 py-3.5 text-[16.5px] font-bold text-[var(--k-accent-strong)] shadow-lg transition-transform duration-100 active:scale-[0.96] disabled:opacity-70"
         >
-          {isChecking ? "Proveravam…" : "Probaj ponovo"}
+          {isRetrying ? "Proveravam…" : "Probaj ponovo"}
         </button>
       </KidAuthScreen>
     );
@@ -128,10 +142,10 @@ function OutageScreen({
       <p className="mt-6 text-[15px] leading-relaxed font-normal">{copy.text}</p>
       <Button
         className="mt-6 h-12 w-full bg-blue-600 text-base font-bold text-white hover:bg-blue-700"
-        disabled={isChecking}
-        onClick={() => void recheck()}
+        disabled={isRetrying}
+        onClick={() => void retry()}
       >
-        {isChecking ? "Proveravam…" : "Pokušaj ponovo"}
+        {isRetrying ? "Proveravam…" : "Pokušaj ponovo"}
       </Button>
     </BrandScreen>
   );
