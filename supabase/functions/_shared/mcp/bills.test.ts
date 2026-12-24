@@ -329,6 +329,12 @@ describe("change_payment", () => {
     const saved = { ...ONE_TIME, due_date: "2026-12-26", remind_days_before: 7 };
     expect(change(same, saved).patch).toEqual({ name: "Net" });
     expect(change(same, { ...saved, ...PAID }).patch).toEqual({ name: "Net" });
+    const money = { new_amount: INTERNET.amount, new_currency: "RSD" as const };
+    expect(change({ ...same, ...money }, { ...saved, ...PAID }).patch).toEqual({ name: "Net" });
+    // The app keeps two spaces inside a name.
+    const spaced = { ...saved, name: "Internet  i TV" };
+    const args = { new_name: "Internet i TV", new_category: "Deca" };
+    expect(Object.keys(change(args, spaced).patch)).toEqual(["category_id"]);
   });
 
   it("adds only members who are not there yet, and says when they were not saved", () => {

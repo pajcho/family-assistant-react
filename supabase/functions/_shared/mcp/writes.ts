@@ -113,6 +113,14 @@ export function changedText(
   return text === clean(now) ? now : text;
 }
 
+/** The name of a bill or an income, by the same rule, except that a name is never taken off. */
+export function changedName(given: string | undefined, now: string): string {
+  if (given === undefined) return now;
+  const name = oneLine(given);
+  if (!name) throw new ToolError("new_name is empty.");
+  return name === oneLine(now) ? now : name;
+}
+
 /** The refusal of a call that sets a field and takes it off with `remove` at once. */
 export function removeClash(): ToolError {
   return new ToolError("remove names something this call also sets. Pass one of the two.");

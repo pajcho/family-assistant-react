@@ -55,6 +55,7 @@ import {
 import { because, PUSHED, quoted, sentence, srCount, srDate, srOnDate, wasNow } from "./serbian.ts";
 import {
   assertAmount,
+  changedName,
   changedText,
   cleanText,
   type Currency,
@@ -382,7 +383,7 @@ export interface PlannedBillChange {
 
 /**
  * A paid bill keeps its amount, because what was paid is in its history and in
- * the expense. Its reminder and its pause stay as they are too: nothing waits.
+ * the expense. It gets no new reminder and no pause either: nothing waits.
  */
 function fixedWhilePaid(bill: BillRow): MemberRefusal {
   const undo = bill.paid_date
@@ -435,11 +436,16 @@ export function planChangeBill(
   const days =
     args.remind_days_before === bill.remind_days_before ? undefined : args.remind_days_before;
   const paused = args.paused === bill.is_paused ? undefined : args.paused;
-  if (bill.is_paid && (asked || days !== undefined || paused !== undefined)) {
+  const columns =
+    asked && billMoney(asked, asked.currency === "RSD" ? null : (rate ?? bill.exchange_rate));
+  const amounts = moneyPatch(bill, columns);
+  if (
+    bill.is_paid &&
+    (Object.keys(amounts).length > 0 || days !== undefined || paused !== undefined)
+  ) {
     throw fixedWhilePaid(bill);
   }
-  const name = args.new_name === undefined ? bill.name : oneLine(args.new_name);
-  if (!name) throw new ToolError("new_name is empty.");
+  const name = changedName(args.new_name, bill.name);
   if (days !== undefined && cancelled) {
     throw new MemberRefusal(
       `Plaćanje „${bill.name}" je otkazano, pa podsetnik ne bi stigao. Otkazano plaćanje se vraća u aplikaciji.`,
@@ -467,11 +473,9 @@ export function planChangeBill(
   const before: BillPatch = { ...bill, description };
   const differs = ([column, value]: [string, unknown]) =>
     before[column as keyof BillPatch] !== value;
-  const columns =
-    asked && billMoney(asked, asked.currency === "RSD" ? null : (rate ?? bill.exchange_rate));
   const patch: BillPatch = {
     ...Object.fromEntries(Object.entries(after).filter(differs)),
-    ...moneyPatch(bill, columns),
+    ...amounts,
   };
 
   const { added, narrowed } = membersToAdd(args.add_for_members, ctx.people, ctx.members);
@@ -773,7 +777,7 @@ export function billHistoryAnswer(input: {
   appUrl: string;
   from: string;
   to: string;
-  /** Every row due in the range, newest first. */
+  /** Every row with its due date, or its usual one from before a move, in the range, newest first. */
   rows: BillHistoryRow[];
 }) {
   const { rows } = input;

@@ -263,6 +263,10 @@ describe("change_income", () => {
     // The name and the member it has already are not a change.
     const same = { new_name: "Plata", new_person: "Nikola" };
     expect(change({ new_amount: 178000, ...same }, regular).patch).toEqual({ amount: 178000 });
+    // Nor a day still ahead, which the app can save, or two spaces inside the name.
+    const ahead = { ...regular, name: "Plata  firma", received_on: "2027-01-10" };
+    const again = { new_name: "Plata firma", new_received_on: "2027-01-10" };
+    expect(change({ new_amount: 178000, ...again }, ahead).patch).toEqual({ amount: 178000 });
     for (const args of [
       { new_name: "x" },
       { new_person: "Jelena" },
