@@ -1,8 +1,9 @@
 # 019 - MCP server for AI apps, scoped to the signed-in family
 
-**Status:** all three releases DONE (live 2026-12-20 with PR #164, 2026-12-21 with PR #165 and #166, and 2026-12-23
-with PR #174). Release 3, the rest of the everyday work, is section 7.5. Sections 1 to 7.4 are the plan of the first two
-releases: where 7.5 or `supabase/functions/_shared/mcp/texts.ts` says something else, those are right.
+**Status:** three releases DONE (live 2026-12-20 with PR #164, 2026-12-21 with PR #165 and #166, and 2026-12-23
+with PR #174). Release 3, the rest of the everyday work, is section 7.5. Release 4, the small gaps, is section 7.6:
+built on 2026-12-24, not live. Sections 1 to 7.4 are the plan of the first two releases: where 7.5, 7.6 or
+`supabase/functions/_shared/mcp/texts.ts` says something else, those are right.
 **Priority:** P2 (feature)
 **Effort:** L (about 2.5 to 3 weeks of agent work plus the owner's release steps, see section 12)
 **Depends on:** nothing (branches from `main`, which runs on the new API keys since PR #161 and #162)
@@ -76,8 +77,9 @@ sees more than the member sees in the app.
 - **Tools.** Release 2: 7 reads, and 8 writes: add an event; move, cancel or
   restore an event; move or cancel one termin for one person; add tasks and
   shopping items; add an expense (6.6, 7.3). Release 3 adds 2 reads and 9
-  writes, 26 tools in all (7.5): new lists, ticks, changes to a task or an
-  expense, paying a bill, fiscal receipts and school.
+  writes (7.5): new lists, ticks, changes to a task or an expense, paying a
+  bill, fiscal receipts and school. Release 4 adds 1 write, 27 tools in all
+  (7.6): the rest of an event, next to the texts and reminders in every read.
 - **Never:** a delete, a new expense category, a new or changed bill, activity
   or birthday.
 - **Off until asked.** Connected apps are off for every family until a family
@@ -92,7 +94,7 @@ Out of scope, on purpose:
 
 - Delete tools, ever. Removing what an AI app added is the member's, in the app.
 - Waiting for real demand: add an activity with its weekly schedule, add a
-  birthday or a bill, and what 7.5 lists as staying in the app.
+  birthday or a bill, and what 7.5 and 7.6 list as staying in the app.
 - A REST API with API keys for scripts and iOS Shortcuts (the 2026-12-09
   draft's step 3). It waits for a real client without a browser; that draft is
   in `plan-019-original.md`, section 7.
@@ -879,7 +881,7 @@ The server:
 
 - Name `family-assistant`, title "Porodični asistent", and the `instructions`
   in 6.6.
-- 26 tools (6.6, 7.3 and 7.5), each with its Serbian `title` (approval cards
+- 27 tools (6.6, 7.3, 7.5 and 7.6), each with its Serbian `title` (approval cards
   show it), the settled description and arguments, a zod input schema, the
   annotations below, and `_meta: { securitySchemes: [{ type: 'oauth2', scopes: [] }] }`
   (OpenAI's other half of the "Update access" trigger; unknown top-level keys
@@ -1386,8 +1388,9 @@ one PR, branch `feat/mcp-full-support`.
   have is refused with the next ones it has; no row is written for a repeat that
   does not exist.
 - An expense made by a bill or a receipt is refused and points to the app, as
-  the app opens it there. An extra next to a receipt takes only a new amount or
-  note. The saved rate stays unless the currency itself changes.
+  the app opens it there (7.6 lets in a receipt's category, person and note). An
+  extra next to a receipt takes only a new amount or note. The saved rate stays
+  unless the currency itself changes.
 - `mark_payment_paid` names the due date it pays. A call repeated after a
   timeout therefore pays nothing, and hears that this date is already paid
   (`payment_history` has it). A bill whose amount changes needs the amount from
@@ -1406,8 +1409,8 @@ one PR, branch `feat/mcp-full-support`.
 **What stays in the app,** because it deletes a row or has no safe form yet:
 every delete, undoing a payment, unticking a repeat, bringing back a skipped or
 moved one, changing how a task repeats or who does it, adding or changing a bill
-or an activity, changing the reminder of an existing event, and splitting a
-receipt.
+or an activity, and splitting a receipt. The reminder of an existing event was
+on this list too, until 7.6.
 
 **A photo of a receipt.** The first version takes the link, not the picture.
 Claude hands files only to connectors in its own directory, not to one added by
@@ -1459,6 +1462,67 @@ of a moved last instalment to the right month.
 `supabase/tests/bill_payments_verification.sql` checks all three as the app calls
 them.
 
+### 7.6 Release 4: the small gaps
+
+On 2026-12-24 the owner asked why an AI app cannot change the description of a
+task. A scan of every tool against the app's forms found more gaps of that size
+(ticket 25). This release closes the ones that need no migration: 1 new tool,
+27 in all. It is one PR, branch `feat/mcp-small-gaps`.
+
+**The new tool.**
+
+| Tool           | Kind   | What it does                                                               | The app code it mirrors                |
+| -------------- | ------ | -------------------------------------------------------------------------- | -------------------------------------- |
+| `change_event` | change | Title, note, description and reminder of an event, and members added to it | `EventFormDialog` and `useUpdateEvent` |
+
+**What changed in the older tools.**
+
+- The reads return the texts and reminders the app shows, as `description`,
+  `note`, `remind_minutes_before` and `remind_days_before`. Only what is set is
+  there, and a text is never cut, since a change starts from the whole old one.
+  An activity's are in `get_family` only. 31 days of the demo family's agenda
+  grew by 4%.
+- `add_tasks` takes a description. `change_task` changes it or takes it off, for
+  all the repeats of a repeating task.
+- `change_expense` changes the category, person and note of an expense from a
+  fiscal receipt. Its amount and date stay the receipt's, as in the app. The
+  extras next to it follow through the app's own trigger
+  (`trg_expense_extra_follow_parent`).
+- `add_event` tells the AI app to look at that day first, and `add_tasks` at the
+  list, so more about something that is there becomes a change and not a second
+  event or item (11.7).
+
+**Rules, on top of 7.5's.**
+
+- A new text replaces the whole old one, so the AI app sends the old text with
+  the addition. `done` says what it was and what it is now, up to 200 characters
+  of each, and the change history keeps both.
+- `change_event` touches neither the date nor the times: `move_event` does. A
+  cancelled event can change and stays cancelled, but takes no reminder.
+- An event's reminder has the choices of the app's form, 5, 15 or 30 minutes,
+  and needs a start time. One whose minute has passed is refused.
+- Members are only added. An event with nobody chosen is for the whole family,
+  as in the app, so the first member added makes it theirs alone: `done` says
+  that too.
+- The event is changed first, then the members are added. When only the second
+  half fails, `done` says so instead of an error, which would be sent again.
+
+**What stays in the app,** next to 7.5's list: taking a member off an event,
+which deletes a row. Adding or changing a bill or an income is the next step the
+owner knows about: it needs a migration.
+
+**A changed event reminder goes out again.** 7.5 fixed this for tasks.
+`send-due-pushes` remembered a sent event reminder by the event alone, so an
+event that was moved, or got another reminder, after its first push sent
+nothing, in the app too. The date, the start time and the offset are part of the
+key now (`planEventReminders` in `send-due-pushes/plan.ts`).
+
+**Not marked in the history.** Members of an event are outside the change history
+for every member (`event_participants` has no audit trigger), so one an AI app
+added has no mark either.
+
+**No migration.** 7.1 and 7.5 opened every insert and update used here.
+
 ## 8. Risks and where this plan answers them
 
 | Risk                                                                    | Answer                                                                                                                                                                                                                                       |
@@ -1495,6 +1559,7 @@ ladder back.
 | 2   | `feat/mcp-read`         | 6.1 local config, 6.2 the switch, 6.3 consent, 6.4 settings, 6.5 `mcp`, 6.6 the read tools, 6.7 docs | Release 2 (9.4), merged first                  |
 | 3   | `feat/mcp-write`        | 7.1 migration B, 7.2 the mark in the app, 7.3 the write tools, the final consent copy                | Release 2, rebased on `main` after PR 2 merges |
 | 4   | `feat/mcp-full-support` | 7.5 the migration, 11 more tools, reminders and repeats, the wider consent copy                      | Release 3 (9.7)                                |
+| 5   | `feat/mcp-small-gaps`   | 7.6 `change_event`, texts and reminders in the reads, the event reminder's key                       | Release 4 (9.8)                                |
 
 PR 2 and PR 3 stay two PRs: `main` keeps PR 2's squash commit, the read-only
 `mcp` that the rollback ladder redeploys. A migration whose columns the app
@@ -1656,8 +1721,10 @@ Go-live:
 
 - **One family:** its switch off. Nothing is deleted; the same connections work
   again when it is back on.
-- **Release 3's tools:** redeploy `mcp` from `2a0ef54`, `main` before PR 4,
-  with the `git archive` recipe in 9.2. Release 2's 15 tools stay.
+- **Release 4's changes:** redeploy `mcp` from `0fd3e76`, `main` before PR 5,
+  with the `git archive` recipe in 9.2. Release 3's 26 tools stay.
+- **Release 3's tools:** redeploy `mcp` from `2a0ef54`, `main` before PR 4, the
+  same way. Release 2's 15 tools stay.
 - **Writes for everyone:** redeploy `mcp` from PR 2's squash commit the same
   way. Reads stay.
 - **The app's receipt scan:** redeploy `receipt-import` from `2a0ef54`. AI apps
@@ -1667,6 +1734,7 @@ Go-live:
   itself is untouched. When it goes back on, an AI app that tried to refresh in
   between needs a reconnect (Disconnect, then Connect in ChatGPT; `/mcp` in
   Claude Code).
+- **The event reminders:** redeploy `send-due-pushes` from `0fd3e76`.
 - **The digest or termin reminders:** redeploy `send-due-pushes` as it was
   before PR 2 (`main` before the merge, then the commit before PR 2's squash
   commit) with the `git archive` recipe in 9.2. AI apps are not touched.
@@ -1705,6 +1773,20 @@ on a scratch stack with the final migration, and the gap in 9.6 has not begun
    already connected gets the new tools without asking again (ticket 18).
 7. Watch the logs of the three functions for a day, and the first real receipt
    from an AI app and from the app's own scan.
+
+### 9.8 Release 4: PR 5, the small gaps [one batch, on the owner's OK]
+
+Before: the review is done, CI is green, and the gap in 9.6 is over (about
+2026-12-29). There is no migration.
+
+1. Deploy `mcp` and `send-due-pushes` from the PR's head with `--use-api`. A POST
+   to `mcp` with no token answers 401. `send-due-pushes` runs every minute, so
+   its next run shows in the logs. Neither logs an error.
+2. Merge, and confirm the live bundle the house way, by a string of the new
+   consent text ("menja, pomera ili otkazuje događaje").
+3. ChatGPT members reload the tools (README). Claude reads them by itself.
+4. From an AI app on a real event: add a note, read it back, and take it off.
+5. Watch the logs of both functions for a day.
 
 ## 10. STOP conditions
 
@@ -2055,6 +2137,50 @@ Worth keeping in mind for the next round:
 
 After a change to a text, run the sentences it touches again on both models.
 
+### 11.7 The sentence round of release 4 (2026-12-24)
+
+Done as in 11.6: first 36 sentences, 28 for what 7.6 adds and 8 older ones whose
+tools changed. Opus 5.6 did what was expected in all 36, Haiku 5.5 in 33. After
+the text fixes below, the sentences they touch ran again on both models, with 16
+new ones and the rest of release 3's. One was still not as expected: "Za Avalu
+se nalazimo ispred škole" makes Haiku take Avala for a person and ask who that
+is. The sentences with their expected calls and results are in
+`research/25-the-small-gaps.md` next to the map.
+
+What the round changed:
+
+- "Zubar u subotu je kod doktorke Ilić, upiši to", with the dentist already in
+  the calendar: Haiku added a second event, which also notifies the family. A
+  line in `add_event` about telling more did not help, an order to look at that
+  day first did, 4 times out of 4. A second dentist on the same day is still
+  added.
+- "Kafa na spisku za kupovinu, piši da treba mlevena": Haiku added a second
+  coffee, and with a line about telling more only 5 of 9 runs of sentences like it
+  came out right. `add_tasks` now says to look at the list first, and all 9 did.
+  "Dodaj kafu" now also hears that it is on the list already.
+- "Roditeljski večeras je u učionici 14, a ne 12": Haiku put 14 in the note and
+  left 12 in the description. `new_description` now takes a correction of what
+  the description says, not only the word "opis".
+- "Račun iz Lidla je bio 900, a ne 1000": Haiku sent the member to the app to
+  change the amount, which the app does not do either. `change_expense` says so.
+- "Račun iz Maxija od subote prebaci u Izlaske", with one more from Maxi on
+  Wednesday: Haiku read it as since Saturday, and in 3 of 8 runs moved both. It is
+  the only time a record nobody meant was changed. `change_expense` now says which
+  one that is and never to change them all: 7 of 7 after it.
+- "Kupila sam kafu, jaja i čokoladu", with no chocolate on the list: in 2 of 8
+  runs Haiku added it only to mark it. `complete_tasks` now forbids that: 6 of 6
+  after it.
+
+Worth keeping in mind for the next round:
+
+- "Look there first" works where "never add a second one" does not. It costs one
+  read.
+- One run per sentence hides a mistake that comes up once in four: the last two
+  above showed only when the sentences ran again. Run a sentence that writes a few
+  times on Haiku.
+- "Podseti nas sat vremena pre zubara": 60 minutes is not a choice for an event.
+  Both models say so and offer 30 minutes, or a task with a reminder.
+
 ## 12. Effort
 
 | Piece     | Effort                       | Biggest part                                                               |
@@ -2095,3 +2221,4 @@ Tickets and research notes in
 | 22 Fixing an expense                         | Only one that stands on its own; the saved rate stays                                               | 7.5                |
 | 23 School                                    | Finished days in a tool of its own, never raw timetable rows                                        | 7.5                |
 | 24 Paying a bill                             | One transaction that names the due date; undo stays in the app                                      | 7.5, 8             |
+| 25 The small gaps                            | Every text and reminder in the reads; the rest of an event; members only added, never taken off     | 7.6, 9.8, 11.7     |
