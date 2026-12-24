@@ -357,7 +357,7 @@ describe("move_payment", () => {
     const bill = { ...INTERNET, ...over };
     const asked = { due_date: INTERNET.due_date, new_date: "2027-01-05", ...args };
     const planned = planMoveBill(bill, overrides, asked, NOW.date);
-    const said = { bill, move: planned, reason: asked.reason, today: NOW.date, appUrl: APP };
+    const said = { bill, move: planned, reason: asked.reason, now: NOW, appUrl: APP };
     return { ...planned, done: moveBillResult(said).done };
   }
 
@@ -408,6 +408,18 @@ describe("move_payment", () => {
     expect(move({ new_date: "2026-12-20" }, ONE_TIME).done).toContain(
       "Pažnja: rok je u prošlosti.",
     );
+  });
+
+  it("says when the new date is too close for the reminder", () => {
+    const late = " Podsetnik za novi rok neće stići, jer je njegovo vreme već prošlo.";
+    const to = (new_date: string, remind_days_before: number, over: Partial<BillRow> = {}) =>
+      move({ new_date }, { remind_days_before, ...over }).done;
+    // This morning's reminder is gone, tomorrow's is not.
+    expect(to("2026-12-27", 3)).toContain(late);
+    expect(to("2026-12-24", 0, ONE_TIME)).toContain(late);
+    expect(to("2026-12-29", 3)).not.toContain("Podsetnik");
+    // A date that is gone itself is said instead.
+    expect(to("2026-12-20", 3)).not.toContain("Podsetnik");
   });
 
   it("refuses the date it has, another instalment's, and a bill that does not wait", () => {
