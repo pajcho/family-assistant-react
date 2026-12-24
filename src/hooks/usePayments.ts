@@ -4,15 +4,8 @@ import type { Payment, PaymentHistory, RecurrencePeriod } from "@/types/database
 import { supabase } from "@/lib/supabase";
 import { useProfile } from "@/hooks/useProfile";
 import { changePaymentParticipants, type AssigneeChanges } from "@/hooks/usePaymentParticipants";
-import {
-  addMonthAnchored,
-  addWeek,
-  dayOfMonth,
-  dueDateInCurrentMonth,
-  isDateBeforeToday,
-  subtractMonthAnchored,
-  subtractWeek,
-} from "@/utils/date";
+import { dayOfMonth, dueDateInCurrentMonth, isDateBeforeToday } from "@/utils/date";
+import { nextPaymentOccurrenceDate } from "@/utils/payment";
 
 /**
  * Payments data hooks - direct port of `composables/usePayments.ts` from the
@@ -26,16 +19,15 @@ import {
  *   - `useCreatePayment()`                           - insert mutation
  *   - `useUpdatePayment()`                           - update mutation
  *   - `useDeletePayment()`                           - delete mutation
- *   - `useMarkPaymentPaid()`                         - multi-step "mark paid"
+ *   - `useMarkPaymentPaid()`                         - pay one instalment
+ *   - `useCancelPaymentOccurrence()`                 - skip one instalment
  *   - `useSetPaymentPaused()`                        - pause or resume
- *   - `useUndoLastPayment()`                         - multi-step revert
+ *   - `useUndoLastPayment()`                         - undo the last pay or skip
  *   - `hasPaymentHistory(paymentId)`                 - imperative async helper
- *   - `getLastHistoryEntry(paymentId)`               - imperative async helper
  *   - `assertPaymentUnpaid(paymentId, dueDate)`      - imperative async helper
  *
- * The recurrence-period branching inside `markAsPaid` / `undoLastPayment`
- * mirrors the Vue source line-for-line. Do not paraphrase - getting it wrong
- * desyncs the DB.
+ * Paying, skipping and undoing each touch several rows, so each runs as one
+ * database function that writes all of them or none, see `callBillFunction`.
  *
  * Realtime: `useFamilyChannel` maps BOTH `payments` and `payment_history`
  * changes onto both query trees, so the per-payment history query (keyed by
@@ -138,17 +130,6 @@ function changedColumns(payment: Payment, columns: PaymentColumns): PaymentColum
   return Object.fromEntries(changed.map((key) => [key, columns[key]])) as PaymentColumns;
 }
 
-/**
- * The day of the month a series is anchored to: the stored `due_anchor_day`,
- * else the day the live `due_date` sits on. Every monthly advance / revert
- * below steps from THIS, not from the previous result - otherwise a bill due on
- * the 31st is rewritten to the 28th by its first February and stays there
- * (`addMonth("2026-02-28")` is "2026-03-28", and undo could never restore it).
- */
-function anchorDayOf(row: { due_date: string; due_anchor_day?: number | null }): number {
-  return row.due_anchor_day ?? dayOfMonth(row.due_date);
-}
-
 async function fetchPayments(familyId: string, hidePaid: boolean): Promise<Payment[]> {
   let q = supabase
     .from("payments")
@@ -211,25 +192,13 @@ export async function hasPaymentHistory(paymentId: string): Promise<boolean> {
   return (count ?? 0) > 0;
 }
 
-/**
- * Imperative helper - used by `undoLastPayment` to fetch the latest history
- * row for idempotency checks. Returns `null` when no history exists.
- */
-export async function getLastHistoryEntry(paymentId: string): Promise<PaymentHistory | null> {
-  const { data, error } = await supabase
-    .from("payment_history")
-    .select("*")
-    .eq("payment_id", paymentId)
-    // created_at so a canceled entry (no paid_date) is correctly "the last".
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .single();
-  if (error || !data) return null;
-  return data as PaymentHistory;
-}
-
 const ALREADY_PAID = "Ovo plaćanje je već plaćeno";
 const MOVED_ON = "Ovo plaćanje je u međuvremenu plaćeno ili izmenjeno";
+// Two instalments were moved to one day, or an older version of the app was cut off
+// while paying this one. Only the member knows which. The sheet of a moved
+// instalment offers "Vrati datum" and no other day, so that is what this says.
+const ALREADY_BOOKED =
+  "Ovo plaćanje već ima uplatu za taj dan. Ako je to ova rata, poništi je u istoriji plaćanja, pa označi ponovo. Ako su dve rate pomerene na isti dan, vrati ovoj prvobitni datum, pa je označi.";
 
 /**
  * Throws if the bill is already paid. Paying, moving, skipping, pausing and
@@ -281,14 +250,13 @@ export function usePaymentsList(filters: PaymentListFilters = {}) {
 /**
  * One payment, fetched by id.
  *
- * For surfaces that hold a payment REFERENCE rather than a list row - a global
- * search hit, a "Povezano sa" chip - where no warm `usePaymentsList` cache is
- * guaranteed to contain it (`hidePaid` alone forks that cache in two). Also for
- * `LinkedMoneyViewer`, whose list row may be older than the bill.
+ * For a global search hit, which holds a payment REFERENCE rather than a list
+ * row: no warm `usePaymentsList` cache is guaranteed to contain it (`hidePaid`
+ * alone forks that cache in two).
  *
  * Keyed under the `["payments", familyId]` prefix on purpose: `invalidateAll`
- * and the realtime broadcast both invalidate that prefix, so an edit made from
- * the detail sheet is reflected the moment it lands.
+ * and the realtime broadcast both invalidate that prefix, so a changed bill is
+ * loaded again the next time it is opened.
  */
 export function usePaymentById(id: string | null | undefined) {
   const { familyId } = useProfile();
@@ -328,11 +296,14 @@ export function usePaymentHistoryByPaymentId(paymentId: string | null | undefine
 }
 
 /**
- * Invalidate every query produced by this hook family. Mutations call this
- * on success so the list, family-wide history, and per-payment history all
- * refresh - the partial-key form for `payment_history` covers both shapes.
- * The ones that can be refused call it on an error too: a refusal means that
- * the list is outdated.
+ * Invalidate every query that a change of a bill touches: the lists, the
+ * family-wide and per-payment history (the partial-key form for
+ * `payment_history` covers both shapes), and also the moves and the expenses,
+ * because paying deletes the row that moved the instalment and books an expense.
+ *
+ * Mutations call this on success. The ones that can be refused call it on an
+ * error too: a refusal means that the screen is outdated, and after a lost answer
+ * it may be.
  */
 function invalidateAll(
   queryClient: ReturnType<typeof useQueryClient>,
@@ -341,6 +312,8 @@ function invalidateAll(
   void queryClient.invalidateQueries({ queryKey: ["payments", familyId] });
   void queryClient.invalidateQueries({ queryKey: ["payment_history"] });
   void queryClient.invalidateQueries({ queryKey: ["payment_participants", familyId] });
+  void queryClient.invalidateQueries({ queryKey: ["payment_overrides", familyId] });
+  void queryClient.invalidateQueries({ queryKey: ["expenses", familyId] });
 }
 
 /**
@@ -493,28 +466,53 @@ export function useDeletePayment() {
 }
 
 /**
- * Multi-step "mark as paid":
- *   1. Read the live `payments` row. Refuse if it is paid or has moved on from
- *      `dueDate`: this would pay the next instalment.
- *   2. Insert a `payment_history` row capturing the snapshot. For a variable-
- *      amount bill the caller passes the actual paid `amount`; otherwise the
- *      live `amount` is snapshotted. Either way the auto-expense trigger picks
- *      up whatever lands in `payment_history.amount`.
- *   3. Update the live row based on `recurrence_period` + `recurrence_interval`:
- *      - one-time / non-recurring → `is_paid: true, paid_date: today`.
- *      - monthly → roll `due_date` forward `interval` months.
- *      - weekly → roll `due_date` forward `interval * 7` days.
- *      - limited → decrement `remaining_occurrences`; if it hits 0, finalize
- *        with `is_paid: true, paid_date: today, remaining_occurrences: 0`
- *        (do NOT advance `due_date`); otherwise advance `due_date` by one
- *        month and keep `is_paid: false`. Limited ignores `recurrence_interval`.
- *
- * The live `amount` is never overwritten - for a variable bill it stays as the
- * rough default that drives next-month projections.
- *
- * Not transactional - supabase-js doesn't expose Postgres transactions.
- * If any step fails the toast surfaces it and realtime re-syncs state.
+ * The bill as it is now, and the date it moves on to after the instalment due on
+ * `dueDate`: null when paying or skipping that one closes it. The sheet's own
+ * copy may be older than the bill. Refuses like `assertUnpaid`, and a bill that
+ * was deleted on another phone too.
  */
+async function readInstalment(
+  paymentId: string,
+  dueDate: string,
+): Promise<{ bill: Payment; nextDueDate: string | null }> {
+  const { data, error } = await supabase
+    .from("payments")
+    .select("*")
+    .eq("id", paymentId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error(MOVED_ON);
+  const bill = data as Payment;
+  assertUnpaid(bill, dueDate);
+  return { bill, nextDueDate: bill.is_recurring ? nextPaymentOccurrenceDate(bill) : null };
+}
+
+/** What the functions below answer. Undoing also gives the bill as it is after it. */
+type BillAnswer = { status: string; bill?: Payment };
+
+/**
+ * Runs one of the functions that pay, skip and undo in the database. It locks the
+ * bill, looks at it again, and then writes everything or nothing: a dropped
+ * connection leaves nothing half done, and of two phones paying in the same
+ * second one gets `MOVED_ON`.
+ *
+ * `done` is the status that says it did the job. Throws on any other one.
+ */
+async function callBillFunction(
+  name: "pay_bill" | "skip_bill" | "undo_bill_entry",
+  args: Record<string, unknown>,
+  done: "paid" | "skipped" | "undone",
+): Promise<BillAnswer> {
+  const { data, error } = await supabase.rpc(name, args);
+  if (error) throw new Error(error.message);
+  const answer = data as BillAnswer | null;
+  if (answer?.status === done) return answer;
+  if (answer?.status === "changed") throw new Error(MOVED_ON);
+  if (answer?.status === "booked") throw new Error(ALREADY_BOOKED);
+  // An answer nobody expects: the mutation's own error text is shown.
+  throw new Error("");
+}
+
 export type MarkPaymentPaidInput = {
   id: string;
   /** Due date of the instalment the sheet shows, not the date it was moved to. */
@@ -529,6 +527,15 @@ export type MarkPaymentPaidInput = {
   exchange_rate?: number | null;
 };
 
+/**
+ * Pay one instalment. `pay_bill` adds the history entry (whose trigger books the
+ * expense) on the instalment's date, or on the one it was moved to, and moves the
+ * bill on to its next date. A one-time bill and the last instalment of a limited
+ * one close instead, on the date they have.
+ *
+ * The live `amount` is never overwritten - for a variable bill it stays as the
+ * rough default that drives next-month projections.
+ */
 export function useMarkPaymentPaid() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -542,133 +549,28 @@ export function useMarkPaymentPaid() {
       original_amount,
       exchange_rate,
     }: MarkPaymentPaidInput): Promise<void> => {
-      const { data: row, error: fetchErr } = await supabase
-        .from("payments")
-        .select("*")
-        .eq("id", id)
-        .single();
-      if (fetchErr || !row) throw new Error(fetchErr?.message ?? "Nije pronađeno");
-      assertUnpaid(row, dueDate);
-
-      const now = new Date().toISOString();
-      const period = row.recurrence_period as RecurrencePeriod | null;
-      const isRecurring = row.is_recurring === true;
-      const interval = Math.max(1, Number(row.recurrence_interval ?? 1));
-      const anchorDay = anchorDayOf(row);
-
-      // If this occurrence was rescheduled, log the payment under the moved
-      // date (and clear the now-resolved override). The series anchor
-      // (`row.due_date`) still drives the advance below, so the rest of the
-      // series stays put.
-      const { data: rescheduleOverride } = await supabase
-        .from("payment_overrides")
-        .select("override_date")
-        .eq("payment_id", id)
-        .eq("occurrence_date", row.due_date)
-        .eq("action", "reschedule")
-        .maybeSingle();
-      const historyDueDate =
-        (rescheduleOverride?.override_date as string | undefined) ?? row.due_date;
-
-      // Insert into payment_history before updating. `name` + `amount` are
-      // snapshotted here so a later rename / re-price on the live payment never
-      // rewrites this occurrence's history.
-      // Variable bills pass the actual paid amount; fixed ones snapshot the
-      // live amount. A non-positive override would trip the expenses CHECK
-      // (amount > 0) in the auto-expense trigger, so the UI validates first -
-      // guard here too as a backstop.
-      const historyAmount = amount != null && amount > 0 ? amount : row.amount;
-
-      const { error: historyErr } = await supabase.from("payment_history").insert({
-        payment_id: id,
-        family_id: row.family_id,
-        name: row.name,
-        amount: historyAmount,
-        // Foreign occurrences freeze THEIR OWN conversion (amount + rate
-        // confirmed at pay time); the auto-expense trigger copies these.
-        currency: currency ?? "RSD",
-        original_amount: original_amount ?? null,
-        exchange_rate: exchange_rate ?? null,
-        due_date: historyDueDate,
-        paid_date: now,
-      });
-      if (historyErr) throw new Error(historyErr.message);
-
-      if (rescheduleOverride) {
-        await supabase
-          .from("payment_overrides")
-          .delete()
-          .eq("payment_id", id)
-          .eq("occurrence_date", row.due_date);
-      }
-
-      if (!isRecurring || period === "one-time") {
-        const { error } = await supabase
-          .from("payments")
-          .update({ is_paid: true, paid_date: now })
-          .eq("id", id);
-        if (error) throw new Error(error.message);
-        return;
-      }
-
-      if (period === "monthly") {
-        const { error } = await supabase
-          .from("payments")
-          .update({
-            is_paid: false,
-            paid_date: null,
-            due_date: addMonthAnchored(row.due_date, anchorDay, interval),
-          })
-          .eq("id", id);
-        if (error) throw new Error(error.message);
-        return;
-      }
-
-      if (period === "weekly") {
-        const { error } = await supabase
-          .from("payments")
-          .update({
-            is_paid: false,
-            paid_date: null,
-            due_date: addWeek(row.due_date, interval),
-          })
-          .eq("id", id);
-        if (error) throw new Error(error.message);
-        return;
-      }
-
-      if (period === "limited") {
-        const remaining = (row.remaining_occurrences ?? 1) - 1;
-        if (remaining <= 0) {
-          const { error } = await supabase
-            .from("payments")
-            .update({ is_paid: true, paid_date: now, remaining_occurrences: 0 })
-            .eq("id", id);
-          if (error) throw new Error(error.message);
-          return;
-        }
-        const { error } = await supabase
-          .from("payments")
-          .update({
-            is_paid: false,
-            paid_date: null,
-            due_date: addMonthAnchored(row.due_date, anchorDay),
-            remaining_occurrences: remaining,
-          })
-          .eq("id", id);
-        if (error) throw new Error(error.message);
-        return;
-      }
-
-      // Fallback: treat as one-time (matches Vue source's tail behaviour).
-      const { error } = await supabase
-        .from("payments")
-        .update({ is_paid: true, paid_date: now })
-        .eq("id", id);
-      if (error) throw new Error(error.message);
+      const { bill, nextDueDate } = await readInstalment(id, dueDate);
+      await callBillFunction(
+        "pay_bill",
+        {
+          p_payment_id: id,
+          p_due_date: dueDate,
+          p_next_due_date: nextDueDate,
+          // The expense CHECK wants an amount above 0. The UI validates first,
+          // this is the backstop.
+          p_amount: amount != null && amount > 0 ? amount : bill.amount,
+          p_currency: currency ?? "RSD",
+          p_original_amount: original_amount ?? null,
+          p_exchange_rate: exchange_rate ?? null,
+        },
+        "paid",
+      );
     },
     onError: (error: Error) => {
-      toast.error(error.message || "Greška pri označavanju plaćanja");
+      toast.error(error.message || "Greška pri označavanju plaćanja", {
+        // Three sentences that say what to do next need more than the usual 4 s.
+        duration: error.message === ALREADY_BOOKED ? 12_000 : undefined,
+      });
     },
     onSettled: () => {
       invalidateAll(queryClient, familyId);
@@ -677,11 +579,10 @@ export function useMarkPaymentPaid() {
 }
 
 /**
- * Cancel (skip) the current occurrence of a RECURRING payment: record a
- * `status: 'canceled'` row in `payment_history` (with optional reason) and
- * advance the live `due_date` to the next occurrence - so the next one becomes
- * active and the skip stays visible in history. The advance branches mirror
- * `useMarkPaymentPaid`. One-time payments don't use this (they keep a
+ * Cancel (skip) the current occurrence of a RECURRING payment: `skip_bill` adds
+ * a `status: 'canceled'` row to `payment_history` (with optional reason) and
+ * moves the bill on like a payment does, so the next one becomes active and the
+ * skip stays visible in history. One-time payments don't use this (they keep a
  * display-only cancel override). "Undo" of a canceled entry goes through the
  * same `useUndoLastPayment` as a paid one.
  *
@@ -700,82 +601,17 @@ export function useCancelPaymentOccurrence() {
       dueDate: string;
       reason: string | null;
     }): Promise<void> => {
-      const { data: row, error: fetchErr } = await supabase
-        .from("payments")
-        .select("*")
-        .eq("id", args.id)
-        .single();
-      if (fetchErr || !row) throw new Error(fetchErr?.message ?? "Nije pronađeno");
-      assertUnpaid(row, args.dueDate);
-
-      const period = row.recurrence_period as RecurrencePeriod | null;
-      const interval = Math.max(1, Number(row.recurrence_interval ?? 1));
-      const anchorDay = anchorDayOf(row);
-
-      // If this occurrence was rescheduled, log the cancellation under the
-      // moved date and clear the now-resolved override.
-      const { data: rescheduleOverride } = await supabase
-        .from("payment_overrides")
-        .select("override_date")
-        .eq("payment_id", args.id)
-        .eq("occurrence_date", row.due_date)
-        .eq("action", "reschedule")
-        .maybeSingle();
-      const occurrenceDate =
-        (rescheduleOverride?.override_date as string | undefined) ?? row.due_date;
-
-      const { error: histErr } = await supabase.from("payment_history").insert({
-        payment_id: args.id,
-        family_id: row.family_id,
-        name: row.name,
-        amount: row.amount,
-        due_date: occurrenceDate,
-        paid_date: null,
-        status: "canceled",
-        note: args.reason,
-      });
-      if (histErr) throw new Error(histErr.message);
-
-      if (rescheduleOverride) {
-        await supabase
-          .from("payment_overrides")
-          .delete()
-          .eq("payment_id", args.id)
-          .eq("occurrence_date", row.due_date);
-      }
-
-      // Advance the series to the next occurrence (mirrors mark-paid).
-      if (period === "monthly") {
-        const { error } = await supabase
-          .from("payments")
-          .update({ due_date: addMonthAnchored(row.due_date, anchorDay, interval) })
-          .eq("id", args.id);
-        if (error) throw new Error(error.message);
-      } else if (period === "weekly") {
-        const { error } = await supabase
-          .from("payments")
-          .update({ due_date: addWeek(row.due_date, interval) })
-          .eq("id", args.id);
-        if (error) throw new Error(error.message);
-      } else if (period === "limited") {
-        const remaining = (row.remaining_occurrences ?? 1) - 1;
-        if (remaining <= 0) {
-          const { error } = await supabase
-            .from("payments")
-            .update({ is_paid: true, remaining_occurrences: 0 })
-            .eq("id", args.id);
-          if (error) throw new Error(error.message);
-        } else {
-          const { error } = await supabase
-            .from("payments")
-            .update({
-              due_date: addMonthAnchored(row.due_date, anchorDay),
-              remaining_occurrences: remaining,
-            })
-            .eq("id", args.id);
-          if (error) throw new Error(error.message);
-        }
-      }
+      const { nextDueDate } = await readInstalment(args.id, args.dueDate);
+      await callBillFunction(
+        "skip_bill",
+        {
+          p_payment_id: args.id,
+          p_due_date: args.dueDate,
+          p_next_due_date: nextDueDate,
+          p_reason: args.reason,
+        },
+        "skipped",
+      );
     },
     onError: (error: Error) => {
       toast.error(error.message || "Greška pri otkazivanju rate");
@@ -839,27 +675,16 @@ export function useSetPaymentPaused() {
 }
 
 /** The history entry an undo is meant for - a history row, or its list item. */
-export type UndoEntry = Pick<PaymentHistory, "id" | "payment_id">;
+export type UndoEntry = Pick<PaymentHistory, "id">;
 
 /**
- * Multi-step "undo last payment":
- *   1. Read the live `payments` row.
- *   2. Read the last `payment_history` row for this payment. Refuse if it is not
- *      `entry`, the one the sheet shows: that one was undone on another phone, or
- *      a newer one was recorded, so this would undo a different payment.
- *   3. Delete that history row.
- *   4. Put the live row back to what it was before that entry.
+ * Undo the last payment or skip of a bill: `undo_bill_entry` deletes the entry
+ * (a trigger deletes a payment's expense) and opens the bill again on the
+ * instalment it settled. A closed bill that was given another date since keeps
+ * that one.
  *
- * Revert rules, first match wins:
- *   - `is_paid` → the entry closed the bill: a one-time one, or the last
- *     instalment of a limited one. Closing never moves `due_date`, so it reopens
- *     on the same date (a limited one also gets its instalment back).
- *   - the entry carries the live `due_date` → its payment stopped before the
- *     bill moved on, so there is nothing to roll back.
- *   - monthly → roll `due_date` back by the interval via `subtractMonthAnchored`,
- *     so an instalment undone out of March returns to the 31st, not the 28th.
- *   - weekly → roll `due_date` back by the interval.
- *   - limited → roll `due_date` back one month, increment `remaining_occurrences`.
+ * Refuses if `entry`, the one the sheet shows, is no longer the bill's newest:
+ * it was undone on another phone, or a newer one was recorded.
  */
 export function useUndoLastPayment() {
   const { familyId } = useProfile();
@@ -867,62 +692,9 @@ export function useUndoLastPayment() {
 
   return useMutation({
     mutationFn: async (entry: UndoEntry): Promise<Payment> => {
-      // 1. Get payment details
-      const { data: payment, error: paymentErr } = await supabase
-        .from("payments")
-        .select("*")
-        .eq("id", entry.payment_id)
-        .single();
-      if (paymentErr || !payment) {
-        throw new Error(paymentErr?.message ?? "Plaćanje nije pronađeno");
-      }
-
-      // 2. Get the last history entry
-      const lastHistory = await getLastHistoryEntry(entry.payment_id);
-      if (lastHistory?.id !== entry.id) throw new Error(MOVED_ON);
-
-      // 3. Delete the history entry
-      const { error: deleteErr } = await supabase
-        .from("payment_history")
-        .delete()
-        .eq("id", lastHistory.id);
-      if (deleteErr) throw new Error(deleteErr.message);
-
-      // 4. Revert the live row (see the rules above)
-      const period: RecurrencePeriod | null = payment.is_recurring
-        ? payment.recurrence_period
-        : "one-time";
-      const interval = Math.max(1, Number(payment.recurrence_interval ?? 1));
-      const anchorDay = anchorDayOf(payment);
-      const remaining = (payment.remaining_occurrences ?? 0) + 1;
-
-      let revert: Partial<Payment>;
-      if (payment.is_paid) {
-        revert = { is_paid: false, paid_date: null };
-        if (period === "limited") revert.remaining_occurrences = remaining;
-      } else if (lastHistory.due_date === payment.due_date) {
-        return payment as Payment;
-      } else if (period === "monthly") {
-        revert = { due_date: subtractMonthAnchored(payment.due_date, anchorDay, interval) };
-      } else if (period === "weekly") {
-        revert = { due_date: subtractWeek(payment.due_date, interval) };
-      } else if (period === "limited") {
-        revert = {
-          due_date: subtractMonthAnchored(payment.due_date, anchorDay),
-          remaining_occurrences: remaining,
-        };
-      } else {
-        return payment as Payment; // one-time and still open
-      }
-
-      const { data, error } = await supabase
-        .from("payments")
-        .update(revert)
-        .eq("id", entry.payment_id)
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
-      return data as Payment;
+      const args = { p_history_id: entry.id };
+      const { bill } = await callBillFunction("undo_bill_entry", args, "undone");
+      return bill as Payment;
     },
     onSuccess: (saved) => {
       showSavedPayment(queryClient, familyId, saved);

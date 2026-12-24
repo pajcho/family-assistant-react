@@ -64,8 +64,8 @@ export function dayOfMonth(dateStr: string): number {
 
 /**
  * The anchor day to step by: `anchorDay` when it is a whole 1-31, otherwise
- * the day of `dateStr` - which makes the anchored helpers degrade to exactly
- * `addMonth` / `subtractMonth` for rows that have no anchor.
+ * the day of `dateStr` - which makes `addMonthAnchored` degrade to exactly
+ * `addMonth` for rows that have no anchor.
  */
 function resolveAnchorDay(anchorDay: number | null | undefined, dateStr: string): number {
   if (anchorDay != null && Number.isInteger(anchorDay) && anchorDay >= 1 && anchorDay <= 31) {
@@ -93,22 +93,6 @@ export function addMonthAnchored(
   const lastDay = getDate(lastDayOfMonth(next));
   next.setDate(Math.min(resolveAnchorDay(anchorDay, dateStr), lastDay));
   return format(next, "yyyy-MM-dd");
-}
-
-/**
- * The symmetric step back - undo of `addMonthAnchored`. Plain `subtractMonth`
- * cannot restore a clamped day (`subtractMonth("2026-02-28")` -> "2026-01-28"),
- * so an undone instalment used to come back on the wrong day.
- */
-export function subtractMonthAnchored(
-  dateStr: string,
-  anchorDay: number | null | undefined,
-  count = 1,
-): string {
-  const prev = subMonths(parseISO(dateStr + "T12:00:00"), count);
-  const lastDay = getDate(lastDayOfMonth(prev));
-  prev.setDate(Math.min(resolveAnchorDay(anchorDay, dateStr), lastDay));
-  return format(prev, "yyyy-MM-dd");
 }
 
 /** Subtract `count` months. Day is capped to the last day of the target month. */

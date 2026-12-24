@@ -255,7 +255,15 @@ export interface PaymentHistory {
    *  Each occurrence freezes its own conversion - not the definition-time one. */
   original_amount: number | null;
   exchange_rate: number | null;
+  /** The day it was due - the one it was moved to, if it was moved. */
   due_date: string;
+  /**
+   * The bill's own `due_date` when this occurrence was paid or canceled, before
+   * any move. Undoing the entry puts the bill back on it, unless the entry closed
+   * the bill and the bill was given another date since. NULL when the entry is
+   * older than this column, or written by an older version of the app.
+   */
+  occurrence_date: string | null;
   /** When it was actually paid. NULL for canceled occurrences. */
   paid_date: string | null;
   /** Whether this occurrence was paid or canceled (skipped). */

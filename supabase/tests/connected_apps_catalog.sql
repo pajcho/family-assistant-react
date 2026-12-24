@@ -41,6 +41,10 @@
 --   - `pay_bill` and `bump_ai_receipt_rate` exist, `authenticated` can run
 --     them and `anon` cannot, and `pay_bill` has the caller's rights, so RLS
 --     keeps it to the family.
+-- 20261223203746_bills_in_one_call.sql:
+--   - `payment_history.occurrence_date` exists;
+--   - `skip_bill` and `undo_bill_entry` have the same rights as `pay_bill`, and
+--     refuse connected apps.
 
 WITH rls_tables AS (
   SELECT c.oid, c.relname
@@ -217,7 +221,8 @@ SELECT 'column ' || x.tab || '.' || x.col || ' is missing'
 FROM (VALUES ('audit_log', 'via_client_id'),
              ('activity_overrides', 'created_by_id'),
              ('activity_overrides', 'updated_by_id'),
-             ('activity_overrides', 'via_client_id')) AS x (tab, col)
+             ('activity_overrides', 'via_client_id'),
+             ('payment_history', 'occurrence_date')) AS x (tab, col)
 WHERE NOT EXISTS (
   SELECT 1 FROM pg_attribute a
   WHERE a.attrelid = to_regclass('public.' || x.tab)
@@ -256,6 +261,8 @@ WHERE NOT EXISTS (
 UNION ALL
 SELECT 'function ' || x.fn || ' is missing or has the wrong rights'
 FROM (VALUES ('public.pay_bill(uuid,date,date,numeric,text,numeric,numeric)', false),
+             ('public.skip_bill(uuid,date,date,text)', false),
+             ('public.undo_bill_entry(uuid)', false),
              ('public.bump_ai_receipt_rate()', true)) AS x (fn, definer)
 WHERE NOT EXISTS (
   SELECT 1 FROM pg_proc p
@@ -264,5 +271,12 @@ WHERE NOT EXISTS (
     AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
     AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
 )
+
+UNION ALL
+SELECT 'function ' || p.oid::regprocedure::text || ' does not refuse connected apps'
+FROM pg_proc p
+WHERE p.oid IN (to_regprocedure('public.skip_bill(uuid,date,date,text)'),
+                to_regprocedure('public.undo_bill_entry(uuid)'))
+  AND p.prosrc NOT LIKE '%is_oauth_client%'
 
 ORDER BY 1;

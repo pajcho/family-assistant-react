@@ -90,9 +90,9 @@ function walkOccurrenceDates(payment: PaymentSeries, to: string): string[] {
 
 /**
  * Where a payment's `due_date` goes once its live occurrence is paid, or null
- * when nothing is left and the payment closes. Mirrors the update in
- * `useMarkPaymentPaid` (src/hooks/usePayments.ts), and is by construction the
- * next date `expandPaymentOccurrences` already shows.
+ * when nothing is left and the payment closes. Mirrors
+ * `nextPaymentOccurrenceDate` (src/utils/payment.ts), which the app pays with,
+ * and is by construction the next date `expandPaymentOccurrences` already shows.
  */
 export function nextDueDateAfterPaying(payment: PaymentSeries): string | null {
   return occurrencesLeft(payment) > 1 ? stepOccurrence(payment, payment.due_date) : null;

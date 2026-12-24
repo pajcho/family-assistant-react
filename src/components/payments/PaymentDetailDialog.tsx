@@ -85,11 +85,16 @@ import { nextPaymentOccurrenceDate, paymentCancelCopy, recurrenceLabel } from "@
  *     next occurrence; one-time → display-only cancel override.
  * "Izmeni" delegates the full form to the caller via `onEdit` when provided;
  * without it the sheet hides itself and opens the form in place
- * (`LinkedEntityEditor`), returning here on close.
+ * (`LinkedEntityEditor`), returning here on close with the bill it saved.
  */
 export type PaymentDetailDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * The bill as it was opened, not one that follows its changes. Once the
+   * instalment on screen is paid, by a tap whose answer got lost or on another
+   * phone, the bill has the next one, and the same button would pay that too.
+   */
   payment: Payment | null;
   /** Family members the payment is for (from the parent's participants query). */
   personIds?: string[];
@@ -125,11 +130,14 @@ function paymentSubtitle(payment: Payment): string {
 export function PaymentDetailDialog({
   open,
   onOpenChange,
-  payment,
+  payment: opened,
   personIds = [],
   onEdit,
   variant = "full",
 }: PaymentDetailDialogProps) {
+  // What the form that opens in place saved, for as long as this bill is open.
+  const [edited, setEdited] = useState<{ from: Payment | null; to: Payment } | null>(null);
+  const payment = edited?.from === opened ? edited.to : opened;
   const stack = useSheetStack<View>(open, onOpenChange, "detail");
   const { push, pop, reset } = stack;
   const [newDate, setNewDate] = useState<string | null>(null);
@@ -204,7 +212,7 @@ export function PaymentDetailDialog({
       onEdit(payment);
       return;
     }
-    setLinkEditTarget({ kind: "payment", id: payment.id });
+    setLinkEditTarget({ kind: "payment", payment });
   };
 
   // "Povezano sa" tap - same hide trick, showing the linked entity's DETAIL
@@ -819,7 +827,11 @@ export function PaymentDetailDialog({
           }}
         />
       </Suspense>
-      <LinkedEntityEditor target={linkEditTarget} onClose={() => setLinkEditTarget(null)} />
+      <LinkedEntityEditor
+        target={linkEditTarget}
+        onClose={() => setLinkEditTarget(null)}
+        onPaymentSaved={(saved) => setEdited({ from: opened, to: saved })}
+      />
     </>
   );
 }

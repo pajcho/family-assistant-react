@@ -1356,7 +1356,7 @@ one PR, branch `feat/mcp-full-support`.
 | `skip_task_repeat`   | change | Skips one repeat                                                                                           | `useUpsertOccurrenceOverride`                           |
 | `add_receipt`        | add    | Saves a fiscal receipt from the link in its QR code: one expense with every item                           | The scan dialog and `useSaveReceiptExpense`             |
 | `change_expense`     | change | Amount, currency, date, category, person or note of an expense that stands on its own                      | `useUpdateExpense`                                      |
-| `mark_payment_paid`  | change | Marks the unpaid instalment of a bill as paid. The expense follows by itself                               | `useMarkPaymentPaid`, in one transaction                |
+| `mark_payment_paid`  | change | Marks the unpaid instalment of a bill as paid. The expense follows by itself                               | `useMarkPaymentPaid`                                    |
 
 **What changed in the older tools.**
 
@@ -1424,11 +1424,11 @@ itself or says it cannot, and the tool text forbids guessing the link.
 2. `pay_bill()`: one instalment paid in one transaction, SECURITY INVOKER. It
    locks the bill and answers `changed`, with nothing written, when that
    instalment no longer waits, or `booked` when the bill already has an expense
-   on that day: two instalments moved together, or a payment in the app that was
-   cut off half way. The member says which. A row that moved the instalment
-   stays, since no AI token deletes; the app no longer shows it. The next due
-   date comes from TypeScript (`nextDueDateAfterPaying` in `_shared/money.ts`,
-   with a parity test).
+   on that day: two instalments moved together, or a payment in an older version
+   of the app that was cut off half way. The member says which. A row that moved
+   the instalment stays, since no AI token deletes; the app no longer shows it.
+   The next due date comes from TypeScript (`nextDueDateAfterPaying` in
+   `_shared/money.ts`, with a parity test).
 3. A paid bill's expense stays inside the family. The triggers that make and
    undo it, `budget_expense_from_payment()` and `budget_expense_undo_payment()`,
    run with their owner's rights and went by the bill's id alone, and so did the
@@ -1448,9 +1448,16 @@ went out sent nothing. The time and the offset are part of the key now
 change history for every member, on purpose (`audit_columns` and the note in
 `20260814150000_audit_log.sql`), so an AI app's tick has no mark either.
 
-**Left for later:** the app itself still pays a bill in separate requests.
-Moving `useMarkPaymentPaid` onto `pay_bill()`, and doing the same for skipping
-and undoing, waits for PR #172, which changes the same code.
+**The app pays the same way since** `20261223203746_bills_in_one_call.sql`. It
+used to pay, skip and undo a bill in separate requests. `useMarkPaymentPaid` now
+calls `pay_bill()`, which leaves two things to the app alone: it deletes the row
+that moved the instalment, and a one-time bill keeps its own amount. Skipping and
+undoing got `skip_bill()` and `undo_bill_entry()`. Both refuse connected apps: no
+tool skips a bill, and undoing deletes. An entry now says which instalment it
+settled (`payment_history.occurrence_date`), so the app undoes an AI app's payment
+of a moved last instalment to the right month.
+`supabase/tests/bill_payments_verification.sql` checks all three as the app calls
+them.
 
 ## 8. Risks and where this plan answers them
 
@@ -1791,6 +1798,8 @@ before trusting a result. Assert:
   pays an instalment once, whoever asks twice; `bump_ai_receipt_rate()` allows 20
   and refuses every other caller; the catalog query compares each "Connected
   apps" policy whole, so a guard that is only partly right is a row too.
+- `20261223203746_bills_in_one_call.sql`, after release 3: `skip_bill()` and
+  `undo_bill_entry()` refuse an AI token, with the header and without it.
 
 **`connected_apps_catalog.sql`**: one read-only query with no psql commands, so
 it also runs in the SQL editor. It answers one row per problem and no rows when

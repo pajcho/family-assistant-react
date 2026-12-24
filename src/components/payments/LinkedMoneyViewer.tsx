@@ -8,7 +8,6 @@ import { ReceiptScanDialog } from "@/components/budget/receipt/lazyReceiptScanDi
 import { PaymentDetailDialog } from "@/components/payments/PaymentDetailDialog";
 import { useDeleteExpense, useUpdateExpense } from "@/hooks/useExpenses";
 import { usePaymentParticipants } from "@/hooks/usePaymentParticipants";
-import { usePaymentById } from "@/hooks/usePayments";
 import type { Expense, Payment } from "@/types/database";
 
 export type LinkedMoneyTarget =
@@ -35,7 +34,6 @@ export type LinkedMoneyViewerProps = {
  */
 export function LinkedMoneyViewer({ target, onClose }: LinkedMoneyViewerProps) {
   const { byPayment } = usePaymentParticipants();
-  const livePayment = usePaymentById(target?.kind === "payment" ? target.payment.id : null).data;
   const updateExpense = useUpdateExpense();
   const deleteExpense = useDeleteExpense();
   const [expenseError, setExpenseError] = useState<string | null>(null);
@@ -59,16 +57,11 @@ export function LinkedMoneyViewer({ target, onClose }: LinkedMoneyViewerProps) {
   if (!target) return null;
 
   if (target.kind === "payment") {
-    // The target is the bill as it was when tapped, and "Izmeni" comes back to
-    // this sheet: show a newer version once there is one, or paying, moving and
-    // skipping would be refused for the old due date. The tapped bill stays
-    // otherwise, because the sheet goes back to its first view on a new object.
-    const isNewer = !!livePayment && livePayment.updated_at > target.payment.updated_at;
     return (
       <PaymentDetailDialog
         open
         onOpenChange={handleDismiss}
-        payment={isNewer ? livePayment : target.payment}
+        payment={target.payment}
         personIds={byPayment.get(target.payment.id) ?? []}
       />
     );

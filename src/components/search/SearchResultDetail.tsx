@@ -21,6 +21,7 @@ import { useTaskAssignees } from "@/hooks/useTaskAssignees";
 import { useTaskOccurrenceRows } from "@/hooks/useTaskOccurrences";
 import { useTasksList } from "@/hooks/useTasks";
 import { useToday } from "@/hooks/useToday";
+import type { Payment } from "@/types/database";
 
 /**
  * What a global-search hit opens: the entity's own detail sheet, mounted right
@@ -85,7 +86,9 @@ export function SearchResultDetail({ target, onClose }: SearchResultDetailProps)
       ) : null}
       <LinkedEntityEditor target={editTarget} onClose={() => setEditTarget(null)} />
 
-      {target?.kind === "payment" ? <PaymentHit id={target.id} onClose={onClose} /> : null}
+      {target?.kind === "payment" ? (
+        <PaymentHit key={target.id} id={target.id} onClose={onClose} />
+      ) : null}
       {target?.kind === "task" ? <TaskHit id={target.id} onClose={onClose} /> : null}
       {target?.kind === "external" ? <ExternalHit id={target.id} onClose={onClose} /> : null}
     </>
@@ -95,16 +98,20 @@ export function SearchResultDetail({ target, onClose }: SearchResultDetailProps)
 type HitProps = { id: string; onClose: () => void };
 
 function PaymentHit({ id, onClose }: HitProps) {
-  const payment = usePaymentById(id).data ?? null;
+  const { data, isFetching } = usePaymentById(id);
   const { byPayment } = usePaymentParticipants();
+  // The sheet keeps the bill it opens with, so a copy from an earlier visit, which
+  // may be old, first waits for its reload.
+  const [opened, setOpened] = useState<Payment | null>(null);
+  if (!opened && data && !isFetching) setOpened(data);
 
   return (
     <PaymentDetailDialog
-      open={!!payment}
+      open={!!opened}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      payment={payment}
+      payment={opened}
       personIds={byPayment.get(id) ?? []}
       // No `onEdit`: the sheet hides itself and opens the form in place,
       // returning here on close.
