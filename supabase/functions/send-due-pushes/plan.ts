@@ -279,9 +279,7 @@ interface Index {
  */
 export interface TaskInstance {
   task: TaskRow;
-  /** The series date this instance keys on - stable across a move. */
-  occurrenceDate: string;
-  /** Where it shows: `occurrenceDate` unless an override relocated it. */
+  /** Where it shows: its series date unless an override relocated it. */
   effectiveDate: string;
 }
 
@@ -353,11 +351,7 @@ function buildIndex(input: DispatchInput): Index {
       // done, and 'skipped' means "not needed this time" - the agenda drops it
       // too. Everything else counts, including one nobody has got to yet.
       if (inst.isDone || inst.isSkipped) continue;
-      const instance: TaskInstance = {
-        task: t,
-        occurrenceDate: inst.occurrenceDate,
-        effectiveDate: inst.effectiveDate,
-      };
+      const instance: TaskInstance = { task: t, effectiveDate: inst.effectiveDate };
       taskInstances.push(instance);
       pushInto(taskInstancesByFamilyDate, `${t.family_id}|${inst.effectiveDate}`, instance);
     }
@@ -830,11 +824,12 @@ function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[]
 // about it (a child usually has no login at all). The one narrowing is
 // `taskVisibleTo`: a personal task never leaves its owner.
 //
-// The idempotency key is `<task_id>:<occurrence_date>:<offset>`. It holds the
-// SERIES date rather than the effective one, so moving an occurrence does not
-// hand it a fresh slot and a second push. It holds the time and the offset
-// ("18:00-30m", or "2d" for an all-day task), so a reminder the family sets
-// anew after the first one went out still goes out.
+// The idempotency key is `<task_id>:<date>:<offset>`. The date is the day the
+// occurrence shows on, so one that is moved after its push went out reminds
+// again there, and two of one task on the same day remind once: both pushes
+// would say the same. It holds the time and the offset ("18:00-30m", or "2d"
+// for an all-day task), so a reminder the family sets anew after the first one
+// went out still goes out.
 
 function planTaskReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const out: PlannedClaim[] = [];
@@ -849,7 +844,7 @@ function planTaskReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
     if (members.length === 0) continue;
 
     const offset = timed ? `${task.due_time?.slice(0, 5)}-${remindMinutes}m` : `${remindDays}d`;
-    const refId = `${task.id}:${inst.occurrenceDate}:${offset}`;
+    const refId = `${task.id}:${inst.effectiveDate}:${offset}`;
     // A timed task has a wall clock to count back from; an all-day one lands on
     // whatever morning time the recipient set, so its fire time is per member.
     const timedFire =

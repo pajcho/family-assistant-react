@@ -1405,33 +1405,48 @@ describe("task reminders", () => {
     expect(new Set(keys).size).toBe(3);
   });
 
-  it("fires a moved occurrence on its new date, still keyed on the old one", () => {
+  it("reminds again after an occurrence moves to another day", () => {
+    const weekly = { id: "t-1", due_date: "2026-07-01", recurrence_period: "weekly" } as const;
+    const moved = taskOcc({ task_id: "t-1", status: "moved", moved_to_date: "2026-07-30" });
+    const cases = [
+      [taskRow({ ...weekly, due_time: "18:00:00", remind_minutes_before: 30 }), "T15:30:00Z"],
+      [taskRow({ ...weekly, remind_days_before: 0 }), "T06:00:00Z"],
+    ] as const;
+    for (const [task, minute] of cases) {
+      const remind = (day: string, taskOccurrences: TaskOccurrenceRecord[]) =>
+        planDispatch(
+          input({ now: at(`${day}${minute}`), ...base, tasks: [task], taskOccurrences }),
+        ).map((c) => c.refId);
+      const [before] = remind("2026-07-29", []);
+      const after = remind("2026-07-30", [moved]);
+      expect(before).toBeDefined();
+      expect(remind("2026-07-29", [moved])).toEqual([]);
+      expect(after).toHaveLength(1);
+      expect(after).not.toContain(before);
+    }
+  });
+
+  it("reminds once when an occurrence moves onto a day that has its own", () => {
     const claims = planDispatch(
       input({
-        // The 29th's occurrence was pushed to the 30th, so nothing fires on the
-        // 29th and the 30th's push still claims the 29th's slot.
         now: at("2026-07-30T15:30:00Z"),
         ...base,
         tasks: [
           taskRow({
             id: "t-1",
-            due_date: "2026-07-01",
-            recurrence_period: "weekly",
+            recurrence_period: "daily",
             due_time: "18:00:00",
             remind_minutes_before: 30,
           }),
         ],
         taskOccurrences: [
-          taskOcc({
-            task_id: "t-1",
-            occurrence_date: "2026-07-29",
-            status: "moved",
-            moved_to_date: "2026-07-30",
-          }),
+          taskOcc({ task_id: "t-1", status: "moved", moved_to_date: "2026-07-30" }),
         ],
       }),
     );
-    expect(claims.map((c) => c.refId)).toEqual(["t-1:2026-07-29:18:00-30m"]);
+    // Both are planned, and one key means one push.
+    expect(claims).toHaveLength(2);
+    expect(new Set(claims.map((c) => c.refId)).size).toBe(1);
   });
 
   it("never nags about an occurrence already ticked off or skipped", () => {
