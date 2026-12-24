@@ -153,11 +153,13 @@ export function useAgendaEditForms(): AgendaEditForms {
       else await createBirthday.mutateAsync(payload);
       setBirthdayDialogOpen(false);
       setEditingBirthday(null);
+      return true;
     } catch (err) {
       const fallback = editingBirthday
         ? "Greška pri ažuriranju rođendana"
         : "Greška pri kreiranju rođendana";
       setBirthdayError(err instanceof Error && err.message ? err.message : fallback);
+      return false;
     }
   };
 
@@ -223,9 +225,7 @@ export function useAgendaEditForms(): AgendaEditForms {
         birthday={editingBirthday}
         error={birthdayError}
         saving={createBirthday.isPending || updateBirthday.isPending}
-        onSubmit={(payload) => {
-          void handleBirthdaySubmit(payload);
-        }}
+        onSubmit={handleBirthdaySubmit}
       />
     </>
   );

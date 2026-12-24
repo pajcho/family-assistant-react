@@ -11,7 +11,7 @@ import { useProfile } from "@/hooks/useProfile";
  *
  * Surface:
  *   - `useBirthdaysList()`     - list query
- *   - `useCreateBirthday()`    - insert mutation
+ *   - `useCreateBirthday()`    - add mutation
  *   - `useUpdateBirthday()`    - update mutation
  *   - `useDeleteBirthday()`    - delete mutation
  *
@@ -24,6 +24,8 @@ import { useProfile } from "@/hooks/useProfile";
  */
 
 export type CreateBirthdayInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreateBirthday`. */
+  id: string;
   name: string;
   description?: string | null;
   birth_date: string;
@@ -62,6 +64,10 @@ export function useBirthdaysList() {
  */
 export const useBirthdaysData = useBirthdaysList;
 
+/**
+ * Adds a birthday. When the answer gets lost, saving again sends the same `id`, so the
+ * row that got in is written over instead of doubled.
+ */
 export function useCreateBirthday() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -71,13 +77,14 @@ export function useCreateBirthday() {
       if (!familyId) throw new Error("Nema porodice");
       const { data, error } = await supabase
         .from("birthdays")
-        .insert({ family_id: familyId, ...payload })
+        .upsert({ family_id: familyId, ...payload })
         .select()
         .single();
       if (error) throw new Error(error.message);
       return data as Birthday;
     },
-    onSuccess: () => {
+    // Also after an error, because the birthday may have been added.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["birthdays", familyId] });
     },
     onError: (error: Error) => {

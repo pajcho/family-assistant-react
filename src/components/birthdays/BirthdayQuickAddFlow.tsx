@@ -32,10 +32,12 @@ export function BirthdayQuickAddFlow({ open, onOpenChange }: BirthdayQuickAddFlo
       // See `EventQuickAddFlow`: the flow stays put, so the toast is the only
       // confirmation the save happened.
       toast.success("Rođendan je dodat.");
+      return true;
     } catch (err) {
       setFormError(
         err instanceof Error && err.message ? err.message : "Greška pri kreiranju rođendana",
       );
+      return false;
     }
   };
 
@@ -46,9 +48,7 @@ export function BirthdayQuickAddFlow({ open, onOpenChange }: BirthdayQuickAddFlo
       birthday={null}
       error={formError}
       saving={createBirthday.isPending}
-      onSubmit={(payload) => {
-        void handleSubmit(payload);
-      }}
+      onSubmit={handleSubmit}
     />
   );
 }

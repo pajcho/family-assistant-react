@@ -32,11 +32,9 @@ import { getDisplayName } from "@/utils/identity";
  * the form for the same reason it does in `EventFormDialog`: the sub-view
  * opens over the form, and neither may lose what the other holds.
  *
- * The write is threaded in AFTER the caller's own save. Every surface owns the
- * birthday mutation itself and most of them fire it without handing the result
- * back, so the row's id is generated HERE on create and travels in the payload
- * into `insert()`; see `useSaveBirthdayVisibility` for how a write that
- * overtakes its birthday is retried.
+ * Who sees the birthday is written AFTER the caller has saved it. Every surface
+ * owns the birthday mutation itself and only tells whether it went well, so the
+ * id of a new row is made HERE and travels in the payload.
  */
 export type BirthdayFormDialogProps = {
   open: boolean;
@@ -45,18 +43,14 @@ export type BirthdayFormDialogProps = {
   /** Optional inline error from the parent (e.g. an update failure). */
   error?: string | null;
   saving?: boolean;
-  /** Awaited when it returns a promise, so the visibility write can follow it. */
-  onSubmit: (payload: BirthdayFormPayload) => void | Promise<unknown>;
+  /** Resolves to whether the birthday was saved, which is when the visibility is written. */
+  onSubmit: (payload: BirthdayFormPayload) => Promise<boolean>;
 };
 
 type View = "form" | "visibility";
 
 /** person_id → note draft. Presence in the record IS "this child sees it". */
 type VisibilityDraft = Record<string, string>;
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return !!value && typeof (value as { then?: unknown }).then === "function";
-}
 
 export function BirthdayFormDialog({
   open,
@@ -74,6 +68,9 @@ export function BirthdayFormDialog({
   const { byBirthday } = useBirthdayVisibility();
   const saveVisibility = useSaveBirthdayVisibility();
   const [draft, setDraft] = useState<VisibilityDraft>({});
+  // Made at the first try to save a new birthday and kept, so that saving again after
+  // an error sends the same id.
+  const [newId, setNewId] = useState<string | null>(null);
 
   // Serialized (and key-sorted) so the draft reseeds when the stored rows
   // finish loading, but not on every fresh Map identity.
@@ -96,6 +93,7 @@ export function BirthdayFormDialog({
     setSeededFor(seedKey);
     if (open) {
       setDraft(Object.fromEntries(JSON.parse(storedSeed) as [string, string][]));
+      setNewId(null);
       resetStack();
     }
   }
@@ -118,14 +116,14 @@ export function BirthdayFormDialog({
     });
   };
 
-  const handleSubmit = (payload: BirthdayFormPayload) => {
+  const handleSubmit = async (payload: Omit<BirthdayFormPayload, "id">) => {
     // A saved form is still there while its sheet slides away, and Enter must not save it again.
     if (!open) return;
-    // Create needs the id up front - `birthday_visibility` has a foreign key
-    // to a row that does not exist yet, and no caller hands the created
-    // birthday back to us.
-    const birthdayId = birthday?.id ?? crypto.randomUUID();
-    const settled = onSubmit(birthday ? payload : { ...payload, id: birthdayId });
+    const id = birthday?.id ?? newId ?? crypto.randomUUID();
+    if (!birthday) setNewId(id);
+    // Not after an error: the birthday may be there, and the next try can hide it from a
+    // child that this one shows it to.
+    if (!(await onSubmit({ id, ...payload }))) return;
     // Nothing to write, and nothing to wipe: a family without kid mode never
     // sees the picker, so its draft can only be empty.
     if (!hasKidMode) return;
@@ -133,21 +131,11 @@ export function BirthdayFormDialog({
     const entries = children
       .filter((child) => child.id in draft)
       .map((child) => ({ personId: child.id, note: draft[child.id] }));
-
-    void (async () => {
-      if (isThenable(settled)) {
-        try {
-          await settled;
-        } catch {
-          // The caller already toasts and shows its own inline error.
-        }
-      }
-      try {
-        await saveVisibility.mutateAsync({ birthdayId, entries });
-      } catch {
-        // The mutation hook toasts; the birthday itself is already saved.
-      }
-    })();
+    try {
+      await saveVisibility.mutateAsync({ birthdayId: id, entries });
+    } catch {
+      // The mutation hook toasts; the birthday itself is already saved.
+    }
   };
 
   return (
