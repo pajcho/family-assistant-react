@@ -44,6 +44,8 @@ import { isRecurringTask, isTaskDoneOn } from "@/utils/task";
  */
 
 export type CreateListInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreateList`. */
+  id: string;
   name: string;
   scope: ListScope;
   /** Hours of retention for completed items; null = never auto-delete. */
@@ -282,6 +284,10 @@ export function useTasksList() {
 /* List mutations                                                             */
 /* ------------------------------------------------------------------------- */
 
+/**
+ * Adds a list. When the answer gets lost, saving again sends the same `id`, so the row
+ * that got in is written over instead of doubled.
+ */
 export function useCreateList() {
   const { familyId } = useProfile();
   const { user } = useAuth();
@@ -304,7 +310,8 @@ export function useCreateList() {
 
       const { data, error } = await supabase
         .from("lists")
-        .insert({
+        .upsert({
+          id: payload.id,
           family_id: familyId,
           owner_id: user.id,
           name: payload.name,
@@ -318,7 +325,8 @@ export function useCreateList() {
       if (error) throw new Error(error.message);
       return data as List;
     },
-    onSuccess: () => {
+    // Also after an error, because the list may have been added.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["lists", familyId] });
     },
     onError: (error: Error) => {

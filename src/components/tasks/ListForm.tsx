@@ -15,6 +15,8 @@ import { cn } from "@/lib/cn";
 import type { List, ListScope } from "@/types/database";
 
 export type ListFormPayload = {
+  /** Added by `ListFormDialog`. A new list has one too, see `CreateListInput`. */
+  id: string;
   name: string;
   scope: ListScope;
   /** Hours of retention for completed items; null = never auto-delete. */
@@ -44,7 +46,7 @@ export type ListFormProps = {
   /** Create mode only - pre-fills the name (from a starter chip). */
   initialName?: string;
   saving?: boolean;
-  onSubmit: (payload: ListFormPayload) => void;
+  onSubmit: (payload: Omit<ListFormPayload, "id">) => void;
   onCancel: () => void;
 };
 
