@@ -66,14 +66,22 @@ function capitalize(text: string): string {
 }
 
 /**
- * The `ilike` pattern for the words of a search. Serbian changes the ending of
- * a word, so the last vowel of a longer one is left out: "Avala" also finds
- * "Izlet na Avalu". A title the whole words match still matches.
+ * The `ilike` patterns for a search: `exact` is the one the app's own search
+ * uses. Serbian changes the ending of a word, so `loose` leaves out the last
+ * vowel of a longer one and lets other words stand in between: "Avala" also
+ * finds "Izlet na Avalu".
  */
-export function titlePattern(query: string): string {
+export function titlePatterns(query: string): { exact: string; loose: string } {
+  const literal = (text: string) => text.replace(/[\\%_]/g, "\\$&");
   const words = query
     .trim()
     .split(/\s+/)
     .map((word) => (word.length > 3 ? word.replace(/[aeiou]$/i, "") : word));
-  return `%${words.map((word) => word.replace(/[\\%_]/g, "\\$&")).join("%")}%`;
+  return { exact: `%${literal(query.trim())}%`, loose: `%${words.map(literal).join("%")}%` };
+}
+
+/** At most `limit` hits. The exact ones come first, so a loose one never pushes one out. */
+export function exactFirst<T extends { id: string }>(exact: T[], loose: T[], limit: number): T[] {
+  const ids = new Set(exact.map((hit) => hit.id));
+  return [...exact, ...loose.filter((hit) => !ids.has(hit.id))].slice(0, limit);
 }

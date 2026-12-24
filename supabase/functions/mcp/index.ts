@@ -64,7 +64,7 @@ import {
   type EventDetails,
   planChangeEvent,
 } from "../_shared/mcp/eventChanges.ts";
-import { resolveByName, titlePattern } from "../_shared/mcp/names.ts";
+import { exactFirst, type Named, resolveByName, titlePatterns } from "../_shared/mcp/names.ts";
 import {
   agendaAnswer,
   budgetAnswer,
@@ -140,6 +140,7 @@ import {
   loadLists,
   loadMembers,
   OCCURRENCE_COLUMNS,
+  type Result,
   row,
   rows,
   secondStep,
@@ -756,77 +757,105 @@ async function getAgenda(
   });
 }
 
-/** What useGlobalSearch does: `ilike` on titles, 5 hits per kind, no expenses. Word endings may differ. */
+/**
+ * What useGlobalSearch does: `ilike` on titles, 5 hits per kind, no expenses.
+ * Titles that only match loosely (`titlePatterns`) fill what is left of the 5.
+ */
 async function search({ db, callerId, appUrl }: Deps, familyId: string, query: string) {
   const term = query.trim();
   if (term.length < 2) throw new ToolError("query: give at least 2 characters.");
-  const pattern = titlePattern(term);
+  const { exact, loose } = titlePatterns(term);
   const PER_KIND = 5;
+  async function hits<T extends { id: string }>(
+    find: (pattern: string) => PromiseLike<Result<T[]>>,
+  ) {
+    const [first, more] = await Promise.all([find(exact), find(loose)]);
+    return exactFirst(rows(first), rows(more), PER_KIND);
+  }
 
-  const [events, activities, payments, birthdays, lists, tasks, external] = await Promise.all([
-    db
-      .from("events")
-      .select("id, name, description, notes, date, end_date, remind_minutes_before, canceled_at")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("date", { ascending: false })
-      .limit(PER_KIND),
-    db
-      .from("activities")
-      .select("id, name, description, notes, remind_minutes_before")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("name")
-      .limit(PER_KIND),
-    db
-      .from("payments")
-      .select(
-        "id, name, description, amount, due_date, is_paid, remind_days_before, payment_overrides(payment_id, occurrence_date, action, override_date)",
-      )
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("due_date", { ascending: false })
-      .limit(PER_KIND),
-    db
-      .from("birthdays")
-      .select("name, description, birth_date")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("name")
-      .limit(PER_KIND),
-    db
-      .from("lists")
-      .select("id, name, description, scope, owner_id")
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("updated_at", { ascending: false })
-      .limit(PER_KIND),
-    db
-      .from("tasks")
-      .select(
-        "id, name, description, scope, owner_id, due_date, recurrence_period, is_completed, remind_minutes_before, remind_days_before, lists(name)",
-      )
-      .eq("family_id", familyId)
-      .ilike("name", pattern)
-      .order("updated_at", { ascending: false })
-      .limit(PER_KIND),
-    db
-      .from("external_calendar_events")
-      .select("title, local_date, visibility, owner_user_id")
-      .eq("family_id", familyId)
-      .ilike("title", pattern)
-      .order("local_date", { ascending: false })
-      .limit(PER_KIND),
-  ]);
+  const [members, events, activities, payments, birthdays, lists, tasks, external] =
+    await Promise.all([
+      loadMembers(db, familyId),
+      hits((pattern) =>
+        db
+          .from("events")
+          .select(
+            "id, name, description, notes, date, end_date, remind_minutes_before, canceled_at, event_participants(person_id)",
+          )
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("date", { ascending: false })
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("activities")
+          .select("id, name, description, notes, remind_minutes_before")
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("name")
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("payments")
+          .select(
+            "id, name, description, amount, due_date, is_paid, remind_days_before, payment_overrides(payment_id, occurrence_date, action, override_date)",
+          )
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("due_date", { ascending: false })
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("birthdays")
+          .select("id, name, description, birth_date")
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("name")
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("lists")
+          .select("id, name, description, scope, owner_id")
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("updated_at", { ascending: false })
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("tasks")
+          .select(
+            "id, name, description, scope, owner_id, due_date, recurrence_period, is_completed, remind_minutes_before, remind_days_before, lists(name)",
+          )
+          .eq("family_id", familyId)
+          .ilike("name", pattern)
+          .order("updated_at", { ascending: false })
+          .limit(PER_KIND),
+      ),
+      hits((pattern) =>
+        db
+          .from("external_calendar_events")
+          .select("id, title, local_date, visibility, owner_user_id")
+          .eq("family_id", familyId)
+          .ilike("title", pattern)
+          .order("local_date", { ascending: false })
+          .limit(PER_KIND),
+      ),
+    ]);
 
   return searchAnswer({
     appUrl,
     callerId,
     query: term,
-    events: rows(events),
-    activities: rows(activities),
-    lists: rows(lists),
-    tasks: rows(tasks).map((t) => {
+    members,
+    events,
+    activities,
+    lists,
+    tasks: tasks.map((t) => {
       const parent = t.lists as { name: string } | { name: string }[] | null;
       const listName = Array.isArray(parent) ? (parent[0]?.name ?? null) : (parent?.name ?? null);
       return {
@@ -843,9 +872,9 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
         list_name: listName,
       };
     }),
-    payments: rows(payments),
-    birthdays: rows(birthdays),
-    external: rows(external),
+    payments,
+    birthdays,
+    external,
   });
 }
 

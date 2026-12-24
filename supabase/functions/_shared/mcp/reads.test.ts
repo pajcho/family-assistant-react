@@ -5,6 +5,7 @@ import {
   agendaAnswer,
   birthdayFallsOn,
   budgetAnswer,
+  type EventRow,
   expensesAnswer,
   type ExpenseRow,
   familyAnswer,
@@ -64,6 +65,21 @@ function payment(over: Partial<PaymentRow>): PaymentRow {
     is_paid: false,
     is_paused: false,
     is_variable_amount: false,
+    ...over,
+  };
+}
+
+function event(over: Partial<EventRow>): EventRow {
+  return {
+    id: "e",
+    name: "Event",
+    date: "2026-12-22",
+    end_date: null,
+    start_time: null,
+    end_time: null,
+    canceled_at: null,
+    cancel_reason: null,
+    reschedule_reason: null,
     ...over,
   };
 }
@@ -418,11 +434,12 @@ it("puts a Feb 29 birthday on Feb 28 in other years, as the app does", () => {
 });
 
 describe("search", () => {
-  it("links a cancelled event to the events list and the others to their day", () => {
+  it("says who an event is for, and links a cancelled one to the events list", () => {
     const answer = searchAnswer({
       appUrl: APP,
       callerId: "nikola",
       query: "sastanak",
+      members,
       events: [
         {
           id: "e1",
@@ -430,6 +447,7 @@ describe("search", () => {
           date: "2026-12-23",
           end_date: null,
           canceled_at: null,
+          event_participants: [{ person_id: "luka" }],
         },
         {
           id: "e2",
@@ -437,6 +455,7 @@ describe("search", () => {
           date: "2026-12-28",
           end_date: null,
           canceled_at: "2026-12-20T08:00:00Z",
+          event_participants: [],
         },
       ],
       activities: [],
@@ -451,12 +470,14 @@ describe("search", () => {
         event_id: "e1",
         title: "Roditeljski sastanak",
         date: "2026-12-23",
+        participants: ["Luka"],
         link: "https://app.example/family/calendar?day=2026-12-23",
       },
       {
         event_id: "e2",
         title: "Sastanak kod direktora",
         date: "2026-12-28",
+        participants: [],
         cancelled: true,
         link: "https://app.example/family/events",
       },
@@ -477,6 +498,7 @@ describe("search", () => {
       appUrl: APP,
       callerId: "nikola",
       query: "voda",
+      members,
       events: [],
       activities: [],
       lists: [],
@@ -829,17 +851,12 @@ describe("list_payments", () => {
 });
 
 describe("descriptions, notes and reminders", () => {
-  const event = {
+  const dentist = event({
     id: "e1",
     name: "Zubar",
     date: "2026-12-21",
-    end_date: null,
     start_time: "10:00:00",
-    end_time: null,
-    canceled_at: null,
-    cancel_reason: null,
-    reschedule_reason: null,
-  };
+  });
   const texts = { description: " Kontrola,\ndrugi sprat ", notes: "Poneti knjižicu" };
   const shown = { description: "Kontrola,\ndrugi sprat", note: "Poneti knjižicu" };
   const list = {
@@ -854,8 +871,8 @@ describe("descriptions, notes and reminders", () => {
     const answer = agendaAnswer(
       agendaInput({
         events: [
-          { ...event, ...texts, remind_minutes_before: 30 },
-          { ...event, id: "e2", description: " ", notes: null, remind_minutes_before: null },
+          { ...dentist, ...texts, remind_minutes_before: 30 },
+          { ...dentist, id: "e2", description: " ", notes: null, remind_minutes_before: null },
         ],
         // 0 is a reminder: that morning.
         tasks: [
@@ -927,7 +944,8 @@ describe("descriptions, notes and reminders", () => {
       appUrl: APP,
       callerId: "nikola",
       query: "zubar",
-      events: [{ ...event, ...texts, remind_minutes_before: 30 }],
+      members,
+      events: [{ ...dentist, ...texts, remind_minutes_before: 30, event_participants: [] }],
       activities: [{ id: "a1", name: "Zubar", ...texts, remind_minutes_before: 15 }],
       lists: [{ ...list, description: "Za selidbu" }],
       tasks: [{ ...task({ description: "Plava kanta", remind_days_before: 1 }), list_name: null }],

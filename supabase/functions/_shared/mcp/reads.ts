@@ -655,7 +655,9 @@ export interface SearchInput {
   appUrl: string;
   callerId: string;
   query: string;
-  events: (Pick<EventRow, "id" | "name" | "date" | "end_date" | "canceled_at"> & DetailColumns)[];
+  members: MemberRow[];
+  events: (Pick<EventRow, "id" | "name" | "date" | "end_date" | "canceled_at"> &
+    DetailColumns & { event_participants: { person_id: string }[] })[];
   activities: ({ id: string; name: string } & DetailColumns)[];
   lists: (Pick<ListRow, "id" | "name" | "scope" | "owner_id"> & DetailColumns)[];
   tasks: (Pick<
@@ -677,6 +679,7 @@ export interface SearchInput {
 }
 
 export function searchAnswer(input: SearchInput) {
+  const names = namesById(input.members);
   const links = appLinks(input.appUrl);
   return {
     query: input.query,
@@ -686,6 +689,10 @@ export function searchAnswer(input: SearchInput) {
       ...details(e),
       date: e.date,
       ...(eventLastDay(e) !== e.date ? { last_day: eventLastDay(e) } : {}),
+      participants: namesOf(
+        e.event_participants.map((p) => p.person_id),
+        names,
+      ),
       ...(e.canceled_at ? { cancelled: true } : {}),
       // A cancelled event is not on its day in the Kalendar, only in the events list.
       link: e.canceled_at ? links.events : links.day(e.date),
