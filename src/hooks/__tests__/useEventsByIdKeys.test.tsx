@@ -49,6 +49,7 @@ vi.mock("@/hooks/useProfile", () => ({
 }));
 
 import { useEventById, useEventsByIds } from "@/hooks/useEvents";
+import { usePaymentById } from "@/hooks/usePayments";
 
 let client: QueryClient;
 
@@ -89,9 +90,12 @@ describe("event by-id query keys", () => {
     expect(matching).toHaveLength(2);
   });
 
-  // The sheets and forms that use this hook take `null` for a deleted row.
-  it("keeps a loaded event when a reload fails, and drops a deleted one", async () => {
-    const { result } = renderHook(() => useEventById(EVENT.id), { wrapper });
+  // The sheets and forms that use these hooks take `null` for a deleted row.
+  it.each([
+    ["event", useEventById],
+    ["bill", usePaymentById],
+  ])("keeps a loaded %s when a reload fails, and drops a deleted one", async (_, useById) => {
+    const { result } = renderHook(() => useById(EVENT.id), { wrapper });
     await waitFor(() => expect(result.current.data).toEqual(EVENT));
 
     mocks.maybeSingle.mockResolvedValueOnce({ data: null, error: { message: "Failed to fetch" } });

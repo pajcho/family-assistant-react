@@ -101,7 +101,7 @@ function PaymentHit({ id, onClose }: HitProps) {
   const { data, isFetching } = usePaymentById(id);
   const { byPayment } = usePaymentParticipants();
   // The sheet keeps the bill it opens with, so a copy from an earlier visit, which
-  // may be old, first waits for its reload.
+  // may be old, first waits for its reload. Without a connection it opens all the same.
   const [opened, setOpened] = useState<Payment | null>(null);
   if (!opened && data && !isFetching) setOpened(data);
 

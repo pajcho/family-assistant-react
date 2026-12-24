@@ -248,7 +248,8 @@ export function usePaymentsList(filters: PaymentListFilters = {}) {
 }
 
 /**
- * One payment, fetched by id.
+ * One payment, fetched by id. Returns `null` when it's gone, and throws when
+ * loading it fails.
  *
  * For a global search hit, which holds a payment REFERENCE rather than a list
  * row: no warm `usePaymentsList` cache is guaranteed to contain it (`hidePaid`
@@ -268,9 +269,9 @@ export function usePaymentById(id: string | null | undefined) {
         .from("payments")
         .select("*")
         .eq("id", id as string)
-        .single();
-      if (error || !data) return null;
-      return data as Payment;
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return data as Payment | null;
     },
     enabled: !!familyId && !!id,
   });
