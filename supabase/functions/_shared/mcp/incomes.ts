@@ -145,7 +145,7 @@ export function alreadyConfirmed(
   const day = saved?.received_on ? `, ${srDate(saved.received_on, today)}` : "";
   const what = saved ? `: ${srRsd(saved.amount)}${day}` : "";
   return new MemberRefusal(
-    `${sentence(`Prihod „${name}" je već upisan za ${srMonth(month)}${what}`)} Ako nešto nije tačno, ispravi ga, a ako je ovo još jedan prihod, upiši ga kao jednokratan.`,
+    `${sentence(`Prihod „${name}" je već upisan za ${srMonth(month)}${what}`)} Ako nešto nije tačno, ispravi ga. Ako je ovo prihod za neki drugi mesec, reci za koji, a ako je još jedan, upiši ga kao jednokratan.`,
   );
 }
 
@@ -242,13 +242,18 @@ export function prepareAddIncome(
   const person = args.person ? resolveByName(ctx.members, args.person, "member") : null;
   const month = day.slice(0, 7);
 
-  const regular = waitingIncomes(ctx.incomes, ctx.entries).find(
+  const waiting = waitingIncomes(ctx.incomes, ctx.entries).filter(
     (i) => sameName(i.name, name) && (!person || !i.person_id || i.person_id === person.id),
   );
-  if (regular) {
-    const owner = ctx.members.find((m) => m.id === regular.person_id);
+  if (waiting.length > 0) {
+    const ids = waiting.map((i) => {
+      const owner = ctx.members.find((m) => m.id === i.person_id);
+      return `income_id ${i.id}${owner ? ` of ${owner.name}` : ""}`;
+    });
+    // Two members can each have a "Plata".
+    const whose = waiting.length > 1 ? "; ask the member whose it is when they did not say" : "";
     throw new ToolError(
-      `"${regular.name}"${owner ? ` of ${owner.name}` : ""} is a regular income that nobody has confirmed for ${month} yet. If this is that income, use confirm_income with income_id ${regular.id}. If it is another one, give it another name.`,
+      `"${waiting[0].name}" is a regular income that nobody has confirmed for ${month} yet. If this is that income, use confirm_income with ${ids.join(" or ")}${whose}. If it is another one, give it another name.`,
     );
   }
   const same = ctx.entries.find(
