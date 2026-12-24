@@ -323,6 +323,14 @@ describe("change_payment", () => {
     );
   });
 
+  it("does not refuse the rest of a call for a value that is there already", () => {
+    const same = { new_name: "Net", paused: false, remind_days_before: 7 };
+    // Too late for that reminder, but it is not a new one.
+    const saved = { ...ONE_TIME, due_date: "2026-12-26", remind_days_before: 7 };
+    expect(change(same, saved).patch).toEqual({ name: "Net" });
+    expect(change(same, { ...saved, ...PAID }).patch).toEqual({ name: "Net" });
+  });
+
   it("adds only members who are not there yet, and says when they were not saved", () => {
     const both = { add_for_members: ["nikola", "Jelena"] };
     const { added, done } = change(both, {}, { people: [NIKOLA] });
