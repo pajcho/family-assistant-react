@@ -270,9 +270,8 @@ function walkOccurrenceDates(payment: RecurringPaymentFields, to: string): strin
  * Pure (no React / Supabase) so the unified `useAgenda` layer - and the Phase 4
  * calendar - can project payments across a range and unit-test the walk.
  * Bucketed by `effectiveDate`, so a payment moved inside the window surfaces on
- * its new day. Known edge: an occurrence whose ORIGINAL date sits just past
- * `to` but is rescheduled INTO the window won't appear - reschedules are capped
- * at "the day before the next occurrence", so the gap is at most one step.
+ * its new day. That holds for one moved EARLIER too: only the live occurrence
+ * can be moved, so it is looked at even when its own date is past `to`.
  */
 export function expandPaymentOccurrences(
   payment: RecurringPaymentFields,
@@ -281,7 +280,8 @@ export function expandPaymentOccurrences(
   overridesByKey: Map<string, PaymentOverride>,
 ): PaymentOccurrence[] {
   const out: PaymentOccurrence[] = [];
-  for (const occurrenceDate of walkOccurrenceDates(payment, to)) {
+  const dates = payment.due_date > to ? [payment.due_date] : walkOccurrenceDates(payment, to);
+  for (const occurrenceDate of dates) {
     const ov = overridesByKey.get(overrideKey(payment.id, occurrenceDate));
     if (ov?.action === "cancel") continue;
     const effectiveDate =

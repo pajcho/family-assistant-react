@@ -110,7 +110,8 @@ export function dueDateInMonthOf(today: string, dueDate: string): string {
 
 /**
  * A payment's occurrences whose EFFECTIVE date lands within `[from, to]`
- * (inclusive): a `cancel` override drops one, a `reschedule` moves it.
+ * (inclusive): a `cancel` override drops one, a `reschedule` moves it. The live
+ * one is looked at even when its own date is past `to`: it can be moved earlier.
  */
 export function expandPaymentOccurrences(
   payment: PaymentSeries,
@@ -119,7 +120,8 @@ export function expandPaymentOccurrences(
   overridesByKey: Map<string, PaymentOverrideRow>,
 ): PaymentOccurrence[] {
   const out: PaymentOccurrence[] = [];
-  for (const occurrenceDate of walkOccurrenceDates(payment, to)) {
+  const dates = payment.due_date > to ? [payment.due_date] : walkOccurrenceDates(payment, to);
+  for (const occurrenceDate of dates) {
     const ov = overridesByKey.get(paymentOverrideKey(payment.id, occurrenceDate));
     if (ov?.action === "cancel") continue;
     const effectiveDate =
