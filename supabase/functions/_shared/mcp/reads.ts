@@ -144,6 +144,11 @@ export interface PaymentParticipantRow {
   person_id: string;
 }
 
+/** One instalment of a bill moved or cancelled, with why. */
+export interface BillOverrideRow extends PaymentOverrideRow {
+  reason: string | null;
+}
+
 /** An unpaid bill, with what only list_payments shows of it. */
 export interface UnpaidPaymentRow extends PaymentRow {
   category_id: string | null;
@@ -701,7 +706,7 @@ export interface SearchInput {
     | keyof ReminderColumns
   > & { list_name: string | null })[];
   payments: (Pick<PaymentRow, "id" | "name" | "amount" | "due_date" | "is_paid"> &
-    DetailColumns & { paid_date: string | null; payment_overrides: PaymentOverrideRow[] })[];
+    DetailColumns & { paid_date: string | null; payment_overrides: BillOverrideRow[] })[];
   birthdays: (Pick<BirthdayRow, "name" | "birth_date"> & DetailColumns)[];
   external: Pick<ExternalRow, "title" | "local_date" | "visibility" | "owner_user_id">[];
 }
@@ -742,7 +747,11 @@ export function searchAnswer(input: SearchInput) {
       })),
     payments: input.payments.map((p) => {
       const overrides = paymentOverridesByKey(p.payment_overrides);
-      const cancelled = overrides.get(paymentOverrideKey(p.id, p.due_date))?.action === "cancel";
+      const change = overrides.get(paymentOverrideKey(p.id, p.due_date));
+      const cancelled = {
+        cancelled: true,
+        ...(change?.reason ? { cancel_reason: change.reason } : {}),
+      };
       // A bill whose last instalment was skipped is closed with no payment.
       const closed = p.paid_date ? { paid: true } : { ended: true };
       return {
@@ -752,7 +761,7 @@ export function searchAnswer(input: SearchInput) {
         amount_rsd: p.amount,
         due_date: effectivePaymentDueDate(p.id, p.due_date, overrides),
         // list_payments leaves all of these out.
-        ...(p.is_paid ? closed : cancelled ? { cancelled: true } : {}),
+        ...(p.is_paid ? closed : change?.action === "cancel" ? cancelled : {}),
       };
     }),
     birthdays: input.birthdays.map((b) => ({
@@ -922,7 +931,7 @@ export interface PaymentsInput {
   members: MemberRow[];
   categories: CategoryRow[];
   payments: UnpaidPaymentRow[];
-  paymentOverrides: PaymentOverrideRow[];
+  paymentOverrides: BillOverrideRow[];
 }
 
 /** Unpaid payments, each at its live occurrence, soonest first. */
@@ -937,6 +946,7 @@ export function paymentsAnswer(input: PaymentsInput) {
     .filter((p) => overrides.get(paymentOverrideKey(p.id, p.due_date))?.action !== "cancel")
     .map((p) => {
       const due = effectivePaymentDueDate(p.id, p.due_date, overrides);
+      const change = overrides.get(paymentOverrideKey(p.id, p.due_date));
       const people = p.payment_participants.map((x) => x.person_id);
       return {
         payment_id: p.id,
@@ -947,7 +957,9 @@ export function paymentsAnswer(input: PaymentsInput) {
         category: p.category_id ? (categories.get(p.category_id) ?? null) : null,
         ...(people.length > 0 ? { for: namesOf(people, names) } : {}),
         due_date: due,
-        ...(due !== p.due_date ? { moved_from: p.due_date } : {}),
+        ...(due !== p.due_date
+          ? { moved_from: p.due_date, ...(change?.reason ? { move_reason: change.reason } : {}) }
+          : {}),
         overdue: isPaymentOverdue(p, overrides, today),
         repeats: paymentRepeat(p),
         ...(p.is_paused ? { paused: true } : {}),

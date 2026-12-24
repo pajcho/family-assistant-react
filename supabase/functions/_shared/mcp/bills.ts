@@ -37,7 +37,7 @@ import {
 } from "./moneyChanges.ts";
 import type { NewMoney, StoredBill } from "./moneyChanges.ts";
 import { membersToAdd, type Named, nameList, resolveByName, sameName } from "./names.ts";
-import { appLinks, money } from "./reads.ts";
+import { appLinks, type BillOverrideRow, money } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import {
   assertEvery,
@@ -70,11 +70,6 @@ import {
 export interface BillRow extends StoredBill {
   description: string | null;
   remind_days_before: number | null;
-}
-
-/** One instalment moved or cancelled, with why. */
-export interface BillOverrideRow extends PaymentOverrideRow {
-  reason: string | null;
 }
 
 /** What `useUpsertPaymentOverride` writes besides the bill and the family. */

@@ -68,6 +68,7 @@ import {
 import { exactFirst, type Named, resolveByName, titlePatterns } from "../_shared/mcp/names.ts";
 import {
   agendaAnswer,
+  type BillOverrideRow,
   budgetAnswer,
   EXPENSE_ROW_LIMIT,
   expensesAnswer,
@@ -807,7 +808,7 @@ async function search({ db, callerId, appUrl }: Deps, familyId: string, query: s
         db
           .from("payments")
           .select(
-            "id, name, description, amount, due_date, is_paid, paid_date, remind_days_before, payment_overrides(payment_id, occurrence_date, action, override_date)",
+            "id, name, description, amount, due_date, is_paid, paid_date, remind_days_before, payment_overrides(payment_id, occurrence_date, action, override_date, reason)",
           )
           .eq("family_id", familyId)
           .ilike("name", pattern)
@@ -980,7 +981,7 @@ async function listPayments({ db, appUrl }: Deps, familyId: string) {
       .eq("is_paid", false),
     db
       .from("payment_overrides")
-      .select("payment_id, occurrence_date, action, override_date")
+      .select("payment_id, occurrence_date, action, override_date, reason")
       .eq("family_id", familyId),
   ]);
   return paymentsAnswer({
@@ -989,7 +990,7 @@ async function listPayments({ db, appUrl }: Deps, familyId: string) {
     members,
     categories,
     payments: rows(payments) as UnpaidPaymentRow[],
-    paymentOverrides: rows(overrides),
+    paymentOverrides: rows(overrides) as BillOverrideRow[],
   });
 }
 
