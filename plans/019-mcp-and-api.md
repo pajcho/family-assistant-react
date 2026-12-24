@@ -1,9 +1,10 @@
 # 019 - MCP server for AI apps, scoped to the signed-in family
 
 **Status:** three releases DONE (live 2026-12-20 with PR #164, 2026-12-21 with PR #165 and #166, and 2026-12-23
-with PR #174). Release 3, the rest of the everyday work, is section 7.5. Release 4, the small gaps, is section 7.6:
-built on 2026-12-24, not live. Sections 1 to 7.4 are the plan of the first two releases: where 7.5, 7.6 or
-`supabase/functions/_shared/mcp/texts.ts` says something else, those are right.
+with PR #174). Release 3, the rest of the everyday work, is section 7.5. Release 4, the small gaps, is section 7.6,
+and release 5, bills and incomes, is section 7.7: both built on 2026-12-24, not live. Sections 1 to 7.4 are the plan
+of the first two releases: where 7.5, 7.6, 7.7 or `supabase/functions/_shared/mcp/texts.ts` says something else,
+those are right.
 **Priority:** P2 (feature)
 **Effort:** L (about 2.5 to 3 weeks of agent work plus the owner's release steps, see section 12)
 **Depends on:** nothing (branches from `main`, which runs on the new API keys since PR #161 and #162)
@@ -80,8 +81,9 @@ sees more than the member sees in the app.
   writes (7.5): new lists, ticks, changes to a task or an expense, paying a
   bill, fiscal receipts and school. Release 4 adds 1 write, 27 tools in all
   (7.6): the rest of an event, next to the texts and reminders in every read.
-- **Never:** a delete, a new expense category, a new or changed bill, activity
-  or birthday.
+  Release 5 adds 2 reads and 7 writes, 36 tools in all (7.7): bills and incomes.
+- **Never:** a delete, a new expense category, a new or changed activity,
+  birthday or regular income.
 - **Off until asked.** Connected apps are off for every family until a family
   admin turns them on in Settings > Povezane aplikacije.
 
@@ -94,7 +96,7 @@ Out of scope, on purpose:
 
 - Delete tools, ever. Removing what an AI app added is the member's, in the app.
 - Waiting for real demand: add an activity with its weekly schedule, add a
-  birthday or a bill, and what 7.5 and 7.6 list as staying in the app.
+  birthday, and what 7.5, 7.6 and 7.7 list as staying in the app.
 - A REST API with API keys for scripts and iOS Shortcuts (the 2026-12-09
   draft's step 3). It waits for a real client without a browser; that draft is
   in `plan-019-original.md`, section 7.
@@ -1408,9 +1410,9 @@ one PR, branch `feat/mcp-full-support`.
 
 **What stays in the app,** because it deletes a row or has no safe form yet:
 every delete, undoing a payment, unticking a repeat, bringing back a skipped or
-moved one, changing how a task repeats or who does it, adding or changing a bill
-or an activity, and splitting a receipt. The reminder of an existing event was
-on this list too, until 7.6.
+moved one, changing how a task repeats or who does it, adding or changing an
+activity, and splitting a receipt. The reminder of an existing event was on this
+list too, until 7.6, and adding or changing a bill until 7.7.
 
 **A photo of a receipt.** The first version takes the link, not the picture.
 Claude hands files only to connectors in its own directory, not to one added by
@@ -1423,7 +1425,7 @@ itself or says it cannot, and the tool text forbids guessing the link.
 1. The write set grows, with 7.1's rule: INSERT on `lists`, `task_occurrences`,
    `payment_history`, `receipts` and `receipt_items`; UPDATE on `tasks`,
    `task_occurrences`, `expenses`, `payments`, `receipts` and `receipt_items`.
-   DELETE stays closed on every table, and INSERT on `payments` too.
+   DELETE stays closed on every table, and INSERT on `payments` too, until 7.7.
 2. `pay_bill()`: one instalment paid in one transaction, SECURITY INVOKER. It
    locks the bill and answers `changed`, with nothing written, when that
    instalment no longer waits, or `booked` when the bill already has an expense
@@ -1455,10 +1457,10 @@ change history for every member, on purpose (`audit_columns` and the note in
 used to pay, skip and undo a bill in separate requests. `useMarkPaymentPaid` now
 calls `pay_bill()`, which leaves two things to the app alone: it deletes the row
 that moved the instalment, and a one-time bill keeps its own amount. Skipping and
-undoing got `skip_bill()` and `undo_bill_entry()`. Both refuse connected apps: no
-tool skips a bill, and undoing deletes. An entry now says which instalment it
-settled (`payment_history.occurrence_date`), so the app undoes an AI app's payment
-of a moved last instalment to the right month.
+undoing got `skip_bill()` and `undo_bill_entry()`. The second refuses connected
+apps, because undoing deletes; the first did too, until 7.7. An entry now says
+which instalment it settled (`payment_history.occurrence_date`), so the app undoes
+an AI app's payment of a moved last instalment to the right month.
 `supabase/tests/bill_payments_verification.sql` checks all three as the app calls
 them.
 
@@ -1538,8 +1540,8 @@ task. A scan of every tool against the app's forms found more gaps of that size
   half fails, `done` says so instead of an error, which would be sent again.
 
 **What stays in the app,** next to 7.5's list: taking a member off an event,
-which deletes a row. Adding or changing a bill or an income is the next step the
-owner knows about: it needs a migration.
+which deletes a row. Adding or changing a bill or an income waited for 7.7,
+because it needs a migration.
 
 **A changed event reminder goes out again.** 7.5 fixed this for tasks.
 `send-due-pushes` remembered a sent event reminder by the event alone, so an
@@ -1553,6 +1555,119 @@ for every member (`event_participants` has no audit trigger), so one an AI app
 added has no mark either.
 
 **No migration.** 7.1 and 7.5 opened every insert and update used here.
+
+### 7.7 Release 5: bills and incomes
+
+Until this release an AI app could list unpaid bills, mark one paid and read the
+sum of the incomes. On 2026-12-24 the owner agreed to the rest (ticket 26): 2
+reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
+`feat/mcp-bills-and-incomes`. The new tools have a file of their own,
+`functions/mcp/billTools.ts`, with their rules in `_shared/mcp/bills.ts` and
+`_shared/mcp/incomes.ts`.
+
+**The new tools.**
+
+| Tool                   | Kind   | What it does                                                                                            | The app code it mirrors                                  |
+| ---------------------- | ------ | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `list_payment_history` | read   | What was paid or skipped, by due date, for one bill or all of them, with the total paid. At most a year | `PaymentHistoryPanel`                                    |
+| `list_incomes`         | read   | One month's incomes: each one that came, and the regular ones nobody has confirmed yet                  | `IncomesSheet`                                           |
+| `add_payment`          | add    | A bill: one-time, every few weeks or months, or a counted number of monthly instalments                 | `PaymentForm` and `useCreatePayment`                     |
+| `change_payment`       | change | Name, amount, category, description and reminder, members added, a repeating bill paused or resumed     | `useUpdatePayment` and `useSetPaymentPaused`             |
+| `move_payment`         | change | Another day for one instalment, or for a one-time bill                                                  | `useUpsertPaymentOverride` and "Pomeri datum dospeća"    |
+| `skip_payment`         | change | Skips one instalment, or cancels a one-time bill                                                        | `useCancelPaymentOccurrence`, `useUpsertPaymentOverride` |
+| `confirm_income`       | add    | Writes down that a regular income came                                                                  | `useConfirmIncome`                                       |
+| `add_income`           | add    | An income that came once                                                                                | `useAddOneTimeIncome`                                    |
+| `change_income`        | change | Amount and day of an income that came, and for a one-off its name and member too                        | `useUpdateIncomeEntry`                                   |
+
+**What changed in the older tools.**
+
+- `list_payments` says a bill's category and whom it is for, and `moved_from`,
+  the usual date of an instalment that was moved. `search` marks a one-time bill
+  that was cancelled.
+- `mark_payment_paid`: when the member paid several bills, the AI app lists them
+  all and asks once, before it marks the first one. Until now Haiku paid two at
+  once and asked only about the third (11.6, 11.7).
+  Asked to pay one ("plati infostan"), it marks nothing, says that it cannot pay
+  and asks whether the bill is paid already.
+
+**Rules, on top of 7.6's.**
+
+- `add_payment` refuses a second unpaid bill with the same name and says which
+  one is there, so a call repeated after a timeout, or more about a bill the
+  family has already, does not add another. A cancelled one does not count.
+- The choices are the payment form's, and a test fails when the two drift apart:
+  every 1 to 4 weeks, every 1, 2, 3 or 6 months, counted instalments only every
+  month, a reminder that morning or 1, 3 or 7 days before. The form has no yearly
+  bill, so the text says how to do that one. A reminder that would never arrive
+  is refused.
+- An amount in EUR or USD takes the NBS rate of the due date, or today's when
+  that day is still ahead, as in the form.
+- A new amount holds for the next instalments too, and `done` says so. When only
+  one is different, its amount goes into `mark_payment_paid`.
+- `move_payment` and `skip_payment` name the due date that `list_payments` shows,
+  so a call repeated after a timeout changes nothing. A later instalment has to
+  wait for its turn, as in the app, and the member hears which one comes first,
+  now from `mark_payment_paid` too. An instalment moves at most to the day before
+  the next one. Back to its own day is refused, because the app deletes the row
+  for that.
+- Only a repeating bill pauses. One that is resumed after its day has passed goes
+  to the same day of the current month, as `useSetPaymentPaused` does it.
+- `confirm_income` refuses an income that is confirmed for that month already,
+  where the app's form would write over it. For a month that is over it needs the
+  day the income came, where the form offers the usual one for the member to
+  check. No income is dated ahead, and a corrected one keeps the month it counts
+  in.
+- `add_income` with the name of that member's regular income that still waits is
+  sent to `confirm_income`. Incomes are in dinars only, as in the app: for another
+  currency the AI app asks how much it was.
+- No tool takes a date after 2099. Days and instalments are walked by comparing
+  dates as text, and past the year 9999 such a walk never ends.
+- The name and description of a bill and the name of an income are saved on one
+  line, as a title is (7.6).
+
+**A new bill pushes to the family,** as one added in the app does, to the members
+who have "Novo plaćanje" on. The owner decided so on 2026-12-24. The rest of these
+tools send nothing, as in the app.
+
+**What stays in the app:** every delete, undoing a payment or a skip, bringing
+back a moved or cancelled bill, taking a member off, how a bill repeats, its usual
+day and whether its amount changes every time, linking it to an event or an
+activity, and the regular incomes themselves.
+
+**Who moved or cancelled a bill.** The bill's window says it the way a termin's
+does (7.2): "Pomereno: Milan · preko povezane aplikacije · pre 2 minuta", for a
+change made in the app too, without the mark. A one-time bill that is moved gets a
+new due date of its own, so its change history says it instead.
+
+**A bill reminds on the day it is really due.** `send-due-pushes` read only the
+bills, so an instalment moved to another day still reminded on the old one, and a
+cancelled one-time bill reminded too, whoever moved or cancelled it. The morning
+and evening overviews went wrong the same way. All of them now go by the moved and
+cancelled instalments as well (`duePayments` in `send-due-pushes/plan.ts`). The
+date and the offset are part of the reminder's key, as for events (7.6), so a bill
+that is moved after its reminder went out reminds again.
+
+**A bill moved to an earlier day shows on that day.** The agenda, the week's
+calendar, the month's projection and `get_agenda` walked a bill's own dates up to
+the last day asked for, so an instalment moved to before its own date was missing
+on the new one. `expandPaymentOccurrences`, in both of its copies, now always
+looks at the instalment that waits.
+
+**Migration** `20261224184545_connected_app_bills_and_incomes.sql`:
+
+1. The write set grows, with 7.1's rule: INSERT on `payments`,
+   `payment_participants`, `payment_overrides` and `income_entries`; UPDATE on
+   `payment_overrides` and `income_entries`. DELETE stays closed on every table,
+   and so does `incomes`, the regular incomes themselves.
+2. `skip_bill()` runs for an AI app too. As in `pay_bill()`, the row that moved the
+   instalment stays, since no AI token deletes. `undo_bill_entry()` still refuses
+   one.
+3. `payment_overrides` gets an author and the mark, as `activity_overrides` did in
+   7.1, from the same trigger functions.
+
+**Not marked in the history.** Moves and cancellations of a bill are outside the
+change history for every member, as those of a termin are, so the bill's window is
+where the mark shows. Whom a bill is for is outside it too, and has no mark.
 
 ## 8. Risks and where this plan answers them
 
@@ -1570,9 +1685,9 @@ added has no mark either.
 | Load on the Nano instance                                               | Capped date ranges and rows; one userinfo call per request (about 200 ms); the release watch reads CPU and disk IO                                                                                                                           |
 | `supabase config push` overwrites prod auth settings                    | Never run it (6.1)                                                                                                                                                                                                                           |
 | The header secret leaks                                                 | The write set becomes as open as dropped policies, and reads fall back to plain RLS (the deny list still holds), until the owner rotates the secret in Vault and the `mcp` env                                                               |
-| A bill is paid twice when an AI app repeats a call                      | The call names the due date it pays; `pay_bill()` locks the bill and looks again (7.5)                                                                                                                                                       |
+| A bill is paid twice when an AI app repeats a call                      | The call names the due date it pays; `pay_bill()` locks the bill and looks again (7.5). Moving and skipping name it too, and a second bill or income of the same name is refused (7.7)                                                       |
 | `add_receipt` is used to reach another address                          | One exact host, checked again after every redirect; size, time and call limits (7.5)                                                                                                                                                         |
-| An app connected before release 3 gets its tools with no new question   | Consent covers the app, not single tools. The README and the consent text name everything; the family switch and "Ukloni pristup" still cut it off                                                                                           |
+| An app connected before a release gets its tools with no new question   | Consent covers the app, not single tools. The README and the consent text name everything; the family switch and "Ukloni pristup" still cut it off                                                                                           |
 | An MCP 403 and the legacy keys watch hide each other                    | No MCP prod step inside the legacy keys Phase 5 window (9.6)                                                                                                                                                                                 |
 
 ## 9. PR breakdown and release order
@@ -1584,13 +1699,14 @@ ladder back.
 
 ### 9.1 PRs
 
-| PR  | Branch                  | Contents                                                                                             | Ships                                          |
-| --- | ----------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| 1   | `feat/oauth-guards`     | 5.1 migration A, 5.2 function guards, 5.3 AGENTS.md, 11.1 verification script and catalog query      | Alone and early: release 1 (9.2)               |
-| 2   | `feat/mcp-read`         | 6.1 local config, 6.2 the switch, 6.3 consent, 6.4 settings, 6.5 `mcp`, 6.6 the read tools, 6.7 docs | Release 2 (9.4), merged first                  |
-| 3   | `feat/mcp-write`        | 7.1 migration B, 7.2 the mark in the app, 7.3 the write tools, the final consent copy                | Release 2, rebased on `main` after PR 2 merges |
-| 4   | `feat/mcp-full-support` | 7.5 the migration, 11 more tools, reminders and repeats, the wider consent copy                      | Release 3 (9.7)                                |
-| 5   | `feat/mcp-small-gaps`   | 7.6 `change_event`, texts and reminders in the reads, the event reminder's key                       | Release 4 (9.8)                                |
+| PR  | Branch                       | Contents                                                                                             | Ships                                          |
+| --- | ---------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| 1   | `feat/oauth-guards`          | 5.1 migration A, 5.2 function guards, 5.3 AGENTS.md, 11.1 verification script and catalog query      | Alone and early: release 1 (9.2)               |
+| 2   | `feat/mcp-read`              | 6.1 local config, 6.2 the switch, 6.3 consent, 6.4 settings, 6.5 `mcp`, 6.6 the read tools, 6.7 docs | Release 2 (9.4), merged first                  |
+| 3   | `feat/mcp-write`             | 7.1 migration B, 7.2 the mark in the app, 7.3 the write tools, the final consent copy                | Release 2, rebased on `main` after PR 2 merges |
+| 4   | `feat/mcp-full-support`      | 7.5 the migration, 11 more tools, reminders and repeats, the wider consent copy                      | Release 3 (9.7)                                |
+| 5   | `feat/mcp-small-gaps`        | 7.6 `change_event`, texts and reminders in the reads, the event reminder's key                       | Release 4 (9.8)                                |
+| 6   | `feat/mcp-bills-and-incomes` | 7.7 the migration, 9 more tools, who moved a bill, the bill reminder's date                          | Release 5 (9.9)                                |
 
 PR 2 and PR 3 stay two PRs: `main` keeps PR 2's squash commit, the read-only
 `mcp` that the rollback ladder redeploys. A migration whose columns the app
@@ -1752,8 +1868,10 @@ Go-live:
 
 - **One family:** its switch off. Nothing is deleted; the same connections work
   again when it is back on.
-- **Release 4's changes:** redeploy `mcp` from `0fd3e76`, `main` before PR 5,
-  with the `git archive` recipe in 9.2. Release 3's 26 tools stay.
+- **Release 5's tools:** redeploy `mcp` from PR 5's squash commit, `main` before
+  PR 6, with the `git archive` recipe in 9.2. Release 4's 27 tools stay.
+- **Release 4's changes:** redeploy `mcp` from `0fd3e76`, `main` before PR 5, the
+  same way. Release 3's 26 tools stay.
 - **Release 3's tools:** redeploy `mcp` from `2a0ef54`, `main` before PR 4, the
   same way. Release 2's 15 tools stay.
 - **Writes for everyone:** redeploy `mcp` from PR 2's squash commit the same
@@ -1765,6 +1883,7 @@ Go-live:
   itself is untouched. When it goes back on, an AI app that tried to refresh in
   between needs a reconnect (Disconnect, then Connect in ChatGPT; `/mcp` in
   Claude Code).
+- **The bill reminders:** redeploy `send-due-pushes` from PR 5's squash commit.
 - **The event reminders:** redeploy `send-due-pushes` from `0fd3e76`.
 - **The digest or termin reminders:** redeploy `send-due-pushes` as it was
   before PR 2 (`main` before the merge, then the commit before PR 2's squash
@@ -1819,6 +1938,30 @@ Before: the review is done, CI is green, and the gap in 9.6 is over (about
 4. From an AI app on a real event: add a note, read it back, and take it off.
 5. Watch the logs of both functions for a day.
 
+### 9.9 Release 5: PR 6, bills and incomes [one batch, on the owner's OK]
+
+Before: release 4 is live (9.8), the review is done and its findings are fixed,
+CI is green, 11.1 passes on a scratch stack with the final migration, and the gap
+in 9.6 is over.
+
+1. `supabase migration list --linked` shows `20261224184545` as the only pending
+   one. `supabase db push --linked`. The app that is live works on as before: it
+   reads the new columns only after step 4, and the live `mcp` has no tool that
+   writes there.
+2. The catalog query answers no rows.
+3. Deploy `mcp` and `send-due-pushes` from the PR's head with `--use-api`. A POST
+   to `mcp` with no token answers 401. `send-due-pushes` runs every minute, so
+   its next run shows in the logs. Neither logs an error.
+4. Merge, and confirm the live bundle the house way, by a string of the new
+   consent text ("menja, pomera ili otkazuje događaje i plaćanja").
+5. ChatGPT members reload the tools (README). Claude reads them by itself.
+6. The owner tells the family what a connected AI app can do now, and that a bill
+   it adds notifies them.
+7. From an AI app, move the next instalment of a real bill by a day. Its window in
+   the app says who did it and that it came through a connected app. Put it back
+   there with "Vrati datum".
+8. Watch the logs of both functions for a day, over one bill reminder.
+
 ## 10. STOP conditions
 
 Stop and ask the maintainer rather than guessing if:
@@ -1832,9 +1975,9 @@ While building:
   shows the `is_mcp_request` InitPlan executed).
 - A custom header does not reach `request.headers` in a policy on the local
   stack.
-- A write tool needs a table or operation outside the set of 7.1 and 7.5, or an invoker
-  trigger fails under an AI token with the header. Never fix that by making a
-  trigger SECURITY DEFINER.
+- A write tool needs a table or operation outside the set of 7.1, 7.5 and 7.7, or
+  an invoker trigger fails under an AI token with the header. Never fix that by
+  making a trigger SECURITY DEFINER.
 - `send-due-pushes/plan.test.ts` needs edits to survive the agenda extraction.
 - `get_budget_month` cannot match the Budget page's cycle numbers for the same
   month.
@@ -1900,7 +2043,8 @@ before trusting a result. Assert:
   - With the header, each allowed insert and update succeeds together with its
     triggers (a task in a list bumps that list; an event insert stamps the
     actor), the `activity_overrides` upsert works twice on one termin, and a
-    write outside the set fails (INSERT on `payments`, UPDATE on `families`).
+    write outside the set fails (UPDATE on `families`, and INSERT on `payments`
+    until PR 6: on `incomes` since).
     DELETE fails everywhere.
   - An AI write leaves `audit_log.via_client_id` set; an app write leaves it
     NULL.
@@ -1911,8 +2055,13 @@ before trusting a result. Assert:
   pays an instalment once, whoever asks twice; `bump_ai_receipt_rate()` allows 20
   and refuses every other caller; the catalog query compares each "Connected
   apps" policy whole, so a guard that is only partly right is a row too.
-- `20261223203746_bills_in_one_call.sql`, after release 3: `skip_bill()` and
-  `undo_bill_entry()` refuse an AI token, with the header and without it.
+- `20261223203746_bills_in_one_call.sql`, after release 3: `undo_bill_entry()`
+  refuses an AI token, with the header and without it. So did `skip_bill()`, until
+  PR 6.
+- PR 6: the writes of 7.7 succeed with the header and only with it; `skip_bill()`
+  skips an instalment once, whoever asks twice, and the app undoes what an AI app
+  skipped; a moved instalment has its author and the mark, and an edit in the app
+  clears the mark.
 
 **`connected_apps_catalog.sql`**: one read-only query with no psql commands, so
 it also runs in the SQL editor. It answers one row per problem and no rows when
@@ -2299,6 +2448,93 @@ Worth keeping in mind for the next round:
   looks finished. `run.mjs` starts no sentence before `mcp` answers. In a run with
   no tool call at all, look at the server before the text.
 
+### 11.8 The sentence round of release 5 (2026-12-24)
+
+Done as in 11.6 and 11.7, with 75 new sentences: 50 on bills, 22 on incomes and
+three that must stay expenses. The new ones and the older ones they touch ran on
+both models while the texts below changed. The last round is every sentence four
+times on Haiku 5.5, 166 sentences and 664 runs, all but the one whose event had
+passed by then. The sentences with their expected calls and results are in
+`research/26-bills-and-incomes.md` next to the map.
+
+Opus 5.6 did what was expected in all of the new ones. So did Haiku in the last
+round, as far as the writes go: every one of the 300 runs wrote the right thing or,
+where nothing is to be written, nothing. For "Engleski za januar plaćamo tek 30.
+januara", while December's still waits, 1 of 4 runs first tried to move December's,
+was refused, and then said why it cannot be done.
+
+Six of the 91 older ones Haiku still does not get right every time. In the last
+round, of 4 runs each:
+
+- "Za Avalu se nalazimo ispred škole, zapiši": 3 did not find the event and asked who
+  "Ava" is, as in 11.7.
+- "Ana u nedelju ide na izlet na Avalu, upiši", an outing for the whole family: 2
+  wrote "Ana ide na izlet." in its note, and 1 made it Ana's alone and said so.
+- "Pomeri Vukovog zubara na 11 i stavi podsetnik 15 minuta pre": 1 took 11 for a date,
+  moved the dentist to 11 January and said so. An earlier round had one more.
+- "Kupila sam kafu, jaja i čokoladu": 1 took it for an expense, asked for the amount
+  and ticked nothing off the list.
+- "Za slavu kod Mirjane ne nosimo vino nego rakiju, ispravi": 1 put the correction in
+  the note and left the wine in the description, as in 11.7.
+- "Šta imam 3. januara?": 1 answered for 3 January 2026, which is over.
+
+Two more had the right date with the wrong day of the week. The school break ends on
+18 January, a Monday, and all 4 runs called it a Sunday; 2 of 4 called the Sunday of
+the outing a Wednesday. `get_school` and `search` give these dates without the day.
+
+What the round changed:
+
+- "Platio sam sve što kasni", the one left from 11.6 and 11.7, where Haiku paid two
+  bills at once and asked only about the third. `mark_payment_paid` now says to
+  mark nothing yet, to list them all and to ask once: 24 of 24 runs did, and 24 of
+  24 for "Sve račune do danas sam platio".
+- "Plati infostan": all 8 runs marked it paid, though nobody had said that it is.
+  The text now says that being asked to pay is something else: 24 of 24 runs of it
+  and two more like it since said that they cannot pay and asked whether it is paid
+  already.
+- A reason nobody gave: for "Infostan ćemo ovaj put platiti 5. januara, pomeri" and
+  four more like it, Haiku wrote what it was asked to do as the reason, in 17 of 38
+  runs. The argument now says to leave it out, because what they asked for is not a
+  reason: 0 of 83 after it, and a reason that was given is still written, 32 of 32.
+- "Vukov kamp košta 120 evra", with nobody named for it: the bill was for no one in
+  4 of 4 runs. `for_members` now has "Vukov kamp" next to it: 17 of 17 after it.
+- "Stigao je račun za struju, 9120 dinara": 4 of 4 runs only asked what to do with
+  it. `new_amount` now names that very sentence: 22 of 22 wrote the amount, and none
+  marked the bill paid.
+- "Porez na stan plaćamo jednom godišnje": 1 of 4 runs said that the app can repeat
+  it every year. The text now says that the app has no yearly bill either: 16 of 16
+  after it.
+- "Voda stiže na dva meseca, oko 3000 dinara": 1 of 4 runs saved 3000 as the fixed
+  amount. `amount_changes` now names "oko 3000": 16 of 16 after it.
+- "Vrtić, 8500 dinara, svakog 10. u mesecu": 1 of 4 runs asked for the first date.
+  `due_date` now says that it is the next 10th: 16 of 16 after it.
+- "Jeleni je legla plata, 121000", where 118,000 was expected: the answer of
+  `confirm_income` said where the amount of the next months is changed, and 2 of 36
+  runs of it and one more like it read that the wrong way round. It now says that the
+  expected amount stays: 24 of 24 after it. This is the only text that changed after
+  the last round, and no other sentence gets it.
+
+What the review of the code changed:
+
+- "Preskoči članarinu za klub za januar", while December's still waits: the refusal
+  was written for the AI app and told it to send another date. It is now in Serbian,
+  says which instalment comes first, and holds for `mark_payment_paid` too.
+- "Zaboravili smo da upišemo moju platu za oktobar": an income of a month that is
+  over was dated on its usual day without a word. The AI app now has to ask which day
+  it came.
+- A date in the year 9999 kept a function counting days until it was stopped, in the
+  older tools too. No tool takes one after 2099 now.
+- An instalment moved to an earlier day was missing on it, in the app too (7.7).
+
+Worth keeping in mind for the next round:
+
+- Four equal runs can all be wrong. "Plati infostan" passed two readings that way:
+  compare each sentence with what was expected, not its runs with each other.
+- Haiku fills an optional argument with whatever is near. Say when to leave it out,
+  not only what it is for.
+- When the member's verb means two things, as "plati" does, say in the tool's text
+  which one it is not.
+
 ## 12. Effort
 
 | Piece     | Effort                       | Biggest part                                                               |
@@ -2314,29 +2550,30 @@ Worth keeping in mind for the next round:
 Tickets and research notes in
 `~/Desktop/Projekti/family-assistant-react-issues/mcp-server/`.
 
-| Ticket                                       | What it settled                                                                                     | Sections           |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------ |
-| 01 MCP clients today                         | Every AI app registers itself; approvals can be skipped; annotations; ChatGPT Plus can write        | 2, 4, 6.5          |
-| 02 Supabase OAuth server today               | Platform facts; the new API keys first; CLI 2.117.0                                                 | 4                  |
-| 03 Family consent                            | The other adult agrees, with no limits                                                              | 3                  |
-| 04 Prod settings only the dashboard shows    | ES256 signs; new keys exist; OAuth off; the Site URL set                                            | 4, 9.4, 10         |
-| 05 What an AI app may read and change        | The reads, the deny list, the write set, the termin rules                                           | 3, 6.6, 7          |
-| 06 Who and what may connect                  | The redirect allow list, the family switch, the session check on every request                      | 2, 6.3, 6.4, 6.5   |
-| 07 How the database lets AI writes through   | The header secret, the read lock, no SQL function per write                                         | 2, 5.1, 7.1        |
-| 08 Confirmation, history and undo            | No confirmation of our own, result links, the history mark, the termin caption, the injection floor | 2, 7.1 to 7.4, 8   |
-| 09 Tool shapes tested on real sentences      | 15 tools, one per verb; the instructions; the results                                               | 6.5, 6.6, 7.3, 7.4 |
-| 10 End-to-end connect test                   | Claude Code and ChatGPT connect; `authorization_id` is not a UUID                                   | 2, 4, 6.3          |
-| 11 What a member sees when a connection ends | The refusal shapes and their copy                                                                   | 6.4, 6.5, 6.7      |
-| 12 ChatGPT after a failed refresh            | The gate's 401 stays; the Settings and README texts                                                 | 6.4, 6.5, 6.7      |
-| 13 Release order                             | Together after a rehearsal; the checklists; the rollback ladder; the legacy keys gap                | 9, 10, 11          |
-| 14 The Claude app on the stub                | The Claude app connects on one shared connection; the Customize path                                | 1, 4, 6.4, 11.4    |
-| 15 Receipt items                             | One read by words and dates, every name with its own total; the AI app tells a beer from a lavender | 7.5                |
-| 16 Receipt photo import                      | The link in the QR code, not the photo; a limit of its own for AI apps                              | 7.5                |
-| 17 New lists                                 | Private by default; a taken name is refused                                                         | 7.5                |
-| 18 What AI apps cannot do yet                | The gaps the owner picked, and one release for all of them                                          | 7.5, 9.7, 11.6     |
-| 19 Reminders, 20 Repeating tasks             | The app's own choices, in `add_tasks` and `add_event`                                               | 7.5                |
-| 21 Ticking off and changing tasks            | Several ticks in one call; unticking a repeat stays in the app                                      | 7.5                |
-| 22 Fixing an expense                         | Only one that stands on its own; the saved rate stays                                               | 7.5                |
-| 23 School                                    | Finished days in a tool of its own, never raw timetable rows                                        | 7.5                |
-| 24 Paying a bill                             | One transaction that names the due date; undo stays in the app                                      | 7.5, 8             |
-| 25 The small gaps                            | Every text and reminder in the reads; the rest of an event; members only added, never taken off     | 7.6, 9.8, 11.7     |
+| Ticket                                       | What it settled                                                                                                               | Sections           |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| 01 MCP clients today                         | Every AI app registers itself; approvals can be skipped; annotations; ChatGPT Plus can write                                  | 2, 4, 6.5          |
+| 02 Supabase OAuth server today               | Platform facts; the new API keys first; CLI 2.117.0                                                                           | 4                  |
+| 03 Family consent                            | The other adult agrees, with no limits                                                                                        | 3                  |
+| 04 Prod settings only the dashboard shows    | ES256 signs; new keys exist; OAuth off; the Site URL set                                                                      | 4, 9.4, 10         |
+| 05 What an AI app may read and change        | The reads, the deny list, the write set, the termin rules                                                                     | 3, 6.6, 7          |
+| 06 Who and what may connect                  | The redirect allow list, the family switch, the session check on every request                                                | 2, 6.3, 6.4, 6.5   |
+| 07 How the database lets AI writes through   | The header secret, the read lock, no SQL function per write                                                                   | 2, 5.1, 7.1        |
+| 08 Confirmation, history and undo            | No confirmation of our own, result links, the history mark, the termin caption, the injection floor                           | 2, 7.1 to 7.4, 8   |
+| 09 Tool shapes tested on real sentences      | 15 tools, one per verb; the instructions; the results                                                                         | 6.5, 6.6, 7.3, 7.4 |
+| 10 End-to-end connect test                   | Claude Code and ChatGPT connect; `authorization_id` is not a UUID                                                             | 2, 4, 6.3          |
+| 11 What a member sees when a connection ends | The refusal shapes and their copy                                                                                             | 6.4, 6.5, 6.7      |
+| 12 ChatGPT after a failed refresh            | The gate's 401 stays; the Settings and README texts                                                                           | 6.4, 6.5, 6.7      |
+| 13 Release order                             | Together after a rehearsal; the checklists; the rollback ladder; the legacy keys gap                                          | 9, 10, 11          |
+| 14 The Claude app on the stub                | The Claude app connects on one shared connection; the Customize path                                                          | 1, 4, 6.4, 11.4    |
+| 15 Receipt items                             | One read by words and dates, every name with its own total; the AI app tells a beer from a lavender                           | 7.5                |
+| 16 Receipt photo import                      | The link in the QR code, not the photo; a limit of its own for AI apps                                                        | 7.5                |
+| 17 New lists                                 | Private by default; a taken name is refused                                                                                   | 7.5                |
+| 18 What AI apps cannot do yet                | The gaps the owner picked, and one release for all of them                                                                    | 7.5, 9.7, 11.6     |
+| 19 Reminders, 20 Repeating tasks             | The app's own choices, in `add_tasks` and `add_event`                                                                         | 7.5                |
+| 21 Ticking off and changing tasks            | Several ticks in one call; unticking a repeat stays in the app                                                                | 7.5                |
+| 22 Fixing an expense                         | Only one that stands on its own; the saved rate stays                                                                         | 7.5                |
+| 23 School                                    | Finished days in a tool of its own, never raw timetable rows                                                                  | 7.5                |
+| 24 Paying a bill                             | One transaction that names the due date; undo stays in the app                                                                | 7.5, 8             |
+| 25 The small gaps                            | Every text and reminder in the reads; the rest of an event; members only added, never taken off                               | 7.6, 9.8, 11.7     |
+| 26 Bills and incomes                         | What the app does with a bill or an income, without its deletes; a new bill pushes; who moved one; reminders by the real date | 7.7, 9.9, 11.8     |
