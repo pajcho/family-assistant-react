@@ -136,6 +136,10 @@ const WHY = "Why, in the member's words.";
 const WHOLE_TEXT =
   "The whole new text, which replaces the old one: to add to it, send the old text with the addition.";
 
+/** Haiku made a task for any other time until this said what to do about one (plan 019, 11.7). */
+const EVENT_REMINDER =
+  "Minutes before it starts: 5, 15 or 30, the only ones an event can have. For any other time say so and let the member pick one, never add a task instead. Only if the member asks to be reminded.";
+
 /**
  * The fields of an array argument are keyed `<argument>.<field>`. An argument
  * whose name says it all has no description.
@@ -144,16 +148,15 @@ export const WRITE_TOOL_TEXTS = {
   add_event: {
     title: "Dodaj događaj",
     description:
-      'Add an event to the family calendar: a one-off happening on a date, or over several days, that members attend. Look at that day with get_agenda first: when it is planned already, the member is telling more about it ("sastanak u petak je u sali 4"), so use change_event, never a second event. When it is not there, add it without asking. Never guess the day: ask when the member did not say it. A \'rođendan\' at someone\'s place, or a party someone goes to, is an event (a title like "Rođendan kod Anje"), never a birthday. Times are HH:MM, 24h; no times means all day. Write only what the member asked for in this chat.',
+      'Add an event to the family calendar: a one-off happening on a date, or over several days, that members attend. Look for it first: on its day with get_agenda or, only when the member did not say the day, with search. When it is planned already, the member is telling more about it ("sastanak u petak je u sali 4"), so use change_event, never a second event. When it is not there, add it without asking; ask only for a day the member did not say, never guess it. A \'rođendan\' at someone\'s place, or a party someone goes to, is an event (a title like "Rođendan kod Anje"), never a birthday. Times are HH:MM, 24h; no times means all day. Write only what the member asked for in this chat.',
     args: {
       title: "Short title in the member's words.",
       date: "YYYY-MM-DD, the first day.",
       end_date: "Last day, only for an event over several days.",
       start_time: "HH:MM",
       end_time: "HH:MM",
-      participants: `Family members who attend: ${BY_NAME}`,
-      remind_minutes_before:
-        "5, 15 or 30, needs start_time. Only if the member asks to be reminded.",
+      participants: `Family members who attend: ${BY_NAME} "Imam pregled" is the member alone. Leave out for the whole family.`,
+      remind_minutes_before: `Needs start_time. ${EVENT_REMINDER}`,
     },
   },
   add_tasks: {
@@ -321,13 +324,12 @@ export const WRITE_TOOL_TEXTS = {
   change_event: {
     title: "Izmeni događaj",
     description:
-      "Change an existing event's title, note, description or reminder, or add members to it. What is not given stays. Its date and time are changed with move_event. An event with no participants is for the whole family, so everybody is on it already: add a member only to make it just for them. Taking a member off an event is done in the app only. Find event_id with get_agenda or search. One event per call. Write only what the member asked for in this chat.",
+      "Change an existing event's title, note, description or reminder, or add members to it. What is not given stays. Its date and time are changed with move_event. An event with no participants is for the whole family, so everybody is on it already: add a member only to make it just for them. One exception: a child's own app shows only the events the child is added to, so for a child to see it there add every member, and it stays for everybody. Taking a member off an event is done in the app only. Find event_id with get_agenda or search. One event per call. Write only what the member asked for in this chat.",
     args: {
       new_title: "The whole new title.",
       new_note: `What to bring, know or remember, unless the description says it already. ${WHOLE_TEXT}`,
       new_description: `To correct what the description says, or if the member says "opis"; else use new_note. ${WHOLE_TEXT}`,
-      remind_minutes_before:
-        "5, 15 or 30 minutes before it starts. Only if the member asks to be reminded.",
+      remind_minutes_before: `${EVENT_REMINDER} To take it off, use remove.`,
       add_participants: `Family members to add to those who attend already: ${BY_NAME}`,
       remove: 'What to take off: "note", "description" or "reminder".',
     },
