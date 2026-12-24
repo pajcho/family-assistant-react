@@ -58,7 +58,7 @@ import {
 import { assertBillId, billMovedOn, newMoney, noSuchBill } from "../_shared/mcp/moneyChanges.ts";
 import type { Named } from "../_shared/mcp/names.ts";
 import { READ_TOOL_TEXTS, WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
-import { namedMembers } from "../_shared/mcp/writes.ts";
+import { CURRENCIES, namedMembers } from "../_shared/mcp/writes.ts";
 import {
   allPages,
   assertOneUpdated,
@@ -75,8 +75,6 @@ import {
   today,
 } from "./db.ts";
 import { readTool, writeTool } from "./register.ts";
-
-const CURRENCY = z.enum(["RSD", "EUR", "USD"]).optional();
 
 export function registerBillTools(server: McpServer, deps: Deps): void {
   const r = READ_TOOL_TEXTS;
@@ -110,7 +108,7 @@ export function registerBillTools(server: McpServer, deps: Deps): void {
     z.object({
       name: z.string().describe(w.add_payment.args.name),
       amount: z.number().describe(w.add_payment.args.amount),
-      currency: CURRENCY.describe(w.add_payment.args.currency),
+      currency: z.enum(CURRENCIES).optional().describe(w.add_payment.args.currency),
       amount_changes: z.boolean().optional().describe(w.add_payment.args.amount_changes),
       due_date: z.string().describe(w.add_payment.args.due_date),
       repeat: z
@@ -138,7 +136,7 @@ export function registerBillTools(server: McpServer, deps: Deps): void {
       payment_id: z.string().describe(w.change_payment.args.payment_id),
       new_name: z.string().optional().describe(w.change_payment.args.new_name),
       new_amount: z.number().optional().describe(w.change_payment.args.new_amount),
-      new_currency: CURRENCY.describe(w.change_payment.args.new_currency),
+      new_currency: z.enum(CURRENCIES).optional().describe(w.change_payment.args.new_currency),
       new_category: z.string().optional().describe(w.change_payment.args.new_category),
       new_description: z.string().optional().describe(w.change_payment.args.new_description),
       remind_days_before: z.number().optional().describe(w.change_payment.args.remind_days_before),
@@ -320,11 +318,11 @@ async function addPayment(
   const rate = planned.rateDate
     ? await fetchRate(authorization, planned.currency, planned.rateDate, "upiši iznos u RSD")
     : null;
-  const money = newBillColumns(planned, rate);
+  const columns = newBillColumns(planned, rate);
   const paymentId = insertedId(
     await db
       .from("payments")
-      .insert({ family_id: familyId, ...money })
+      .insert({ family_id: familyId, ...columns })
       .select("id")
       .single(),
   );
@@ -332,7 +330,14 @@ async function addPayment(
   const peopleSaved =
     people.length === 0 ||
     (await secondStep("payment_participants", addPeople(db, familyId, paymentId, people)));
-  return addBillResult({ planned, money, paymentId, peopleSaved, today: now.date, appUrl });
+  return addBillResult({
+    planned,
+    money: columns,
+    paymentId,
+    peopleSaved,
+    today: now.date,
+    appUrl,
+  });
 }
 
 /** `useUpdatePayment` and `useSetPaymentPaused`; taking a member off is a delete, so in the app only. */
