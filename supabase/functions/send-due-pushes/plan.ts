@@ -637,9 +637,11 @@ function formatAmount(amount: number): string {
 // (`resolveActivityOccurrences` in _shared/agenda.ts; Deno can't import
 // frontend utils) and then match against each recipient's local clock.
 //
-// Idempotency key `<schedule_id>:<YYYY-MM-DD>:<person_id>`, so the same rule
-// firing in different weeks logs independently and each participant claims
-// their own slot.
+// Idempotency key `<schedule_id>:<YYYY-MM-DD>:<person_id>:<HH:MM>-<minutes>m`,
+// so the same rule firing in different weeks logs independently and each
+// participant claims their own slot. The start and the offset are in it for the
+// same reason as an event's: a termin that is moved, or gets another reminder,
+// after its first push went out reminds again.
 
 function planActivityReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   const aidx = idx.activities;
@@ -705,7 +707,7 @@ function planActivityOccurrence(
   occurrenceDate: string,
   effectiveStart: string,
 ): PlannedClaim[] {
-  const refId = `${scheduleId}:${occurrenceDate}:${participantPersonId}`;
+  const refId = `${scheduleId}:${occurrenceDate}:${participantPersonId}:${effectiveStart}-${remindMinutes}m`;
   const participant = idx.profileById.get(participantPersonId);
   const participantName = participant
     ? [participant.first_name, participant.last_name].filter(Boolean).join(" ").trim()
@@ -756,8 +758,9 @@ function planActivityOccurrence(
 // the fire time comes from the matching mirrored event instance(s) in
 // external_calendar_events. Recurring events share an ical_uid, so the
 // reminder applies to each occurrence. Only TIMED events get reminders
-// (all-day has no start). ref_id `<ical_uid>:<local_date>` is stable across
-// re-syncs (the event row's own id is not) so an occurrence fires exactly once.
+// (all-day has no start). ref_id `<ical_uid>:<local_date>:<HH:MM>-<minutes>m` is
+// stable across re-syncs (the event row's own id is not), so an occurrence fires
+// exactly once, unless it is moved or gets another reminder after that.
 
 function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[] {
   if (input.externalLocals.length === 0) return [];
@@ -779,7 +782,8 @@ function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[]
     if (members.length === 0) continue;
 
     const fire = eventLocalFireTime(ev.local_date, ev.start_time, remind);
-    const refId = `${ev.ical_uid}:${ev.local_date}`;
+    const startHHMM = ev.start_time.slice(0, 5);
+    const refId = `${ev.ical_uid}:${ev.local_date}:${startHHMM}-${remind}m`;
 
     for (const member of members) {
       // The reminder offset lives on a family-scoped row, so without this the
@@ -792,7 +796,6 @@ function planExternalReminders(input: DispatchInput, idx: Index): PlannedClaim[]
       if (localDateISO(tz, input.now) !== fire.date || localTime(tz, input.now) !== fire.time) {
         continue;
       }
-      const startHHMM = ev.start_time.slice(0, 5);
       out.push({
         userId: member.id,
         kind: "external_reminder",

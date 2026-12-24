@@ -948,7 +948,7 @@ describe("activity reminders", () => {
       {
         userId: PARENT,
         kind: "activity_reminder",
-        refId: "rule-1:2026-07-29:person-kid",
+        refId: "rule-1:2026-07-29:person-kid:18:00-30m",
         title: "Lucija • Trening fudbala",
         body: "Počinje za 30 min (u 18:00).",
         status: null,
@@ -1100,12 +1100,38 @@ describe("activity reminders", () => {
       {
         userId: PARENT,
         kind: "activity_reminder",
-        refId: "rule-1:2026-07-29:person-kid",
+        refId: "rule-1:2026-07-29:person-kid:17:00-30m",
         title: "Lucija • Trening fudbala",
         body: "Počinje za 30 min (u 17:00).",
         status: null,
       },
     ]);
+  });
+
+  it("gives a moved termin or a changed reminder a slot of its own, so it reminds again", () => {
+    const remind = (now: string, over: Partial<DispatchInput>) =>
+      planDispatch(input({ now: at(now), ...family, ...over })).map((c) => c.refId);
+    const moved = (date: string, override_start_time: string): ActivityOverrideRow => ({
+      id: "ov-1",
+      schedule_id: "rule-1",
+      person_id: KID,
+      date,
+      action: "reschedule",
+      override_start_time,
+      override_end_time: "20:00:00",
+      override_date: "2026-07-29",
+    });
+    const keys = [
+      ...remind("2026-07-29T15:30:00Z", {}),
+      ...remind("2026-07-29T15:45:00Z", {
+        activities: [{ ...activity, remind_minutes_before: 15 }],
+      }),
+      ...remind("2026-07-29T16:30:00Z", { overrides: [moved("2026-07-29", "19:00:00")] }),
+      // Last week's termin, moved onto the day that has one of its own.
+      ...remind("2026-07-29T14:30:00Z", { overrides: [moved("2026-07-22", "17:00:00")] }),
+    ];
+    expect(keys).toHaveLength(4);
+    expect(new Set(keys).size).toBe(4);
   });
 });
 
@@ -1121,7 +1147,7 @@ describe("external reminders", () => {
   };
   const mirrored = ext({ id: "x-1" });
 
-  it("keys the claim on ical_uid and local date, not the mirrored row id", () => {
+  it("keys the claim on ical_uid, date, time and offset, not the mirrored row id", () => {
     // 06:45 UTC = 08:45 Belgrade = 09:00 minus 15.
     const claims = planDispatch(
       input({
@@ -1136,12 +1162,37 @@ describe("external reminders", () => {
       {
         userId: PARENT,
         kind: "external_reminder",
-        refId: "uid-1:2026-07-29",
+        refId: "uid-1:2026-07-29:09:00-15m",
         title: "Zubar",
         body: "Počinje za 15 min (u 09:00).",
         status: null,
       },
     ]);
+  });
+
+  it("gives a moved event or a changed reminder a slot of its own, so it reminds again", () => {
+    const remind = (now: string, over: Partial<DispatchInput>) =>
+      planDispatch(
+        input({
+          now: at(now),
+          profiles: [profile(PARENT)],
+          subs: [sub(PARENT)],
+          externalLocals: [local],
+          externalEvents: [mirrored],
+          ...over,
+        }),
+      ).map((c) => c.refId);
+    const keys = [
+      ...remind("2026-07-29T06:45:00Z", {}),
+      ...remind("2026-07-29T06:55:00Z", {
+        externalLocals: [{ ...local, remind_minutes_before: 5 }],
+      }),
+      ...remind("2026-07-29T07:45:00Z", {
+        externalEvents: [{ ...mirrored, start_time: "10:00:00" }],
+      }),
+    ];
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(3);
   });
 
   it("falls back to a generic title and ignores uids from other families", () => {
