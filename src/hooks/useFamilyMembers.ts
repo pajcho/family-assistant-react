@@ -65,18 +65,23 @@ export function useFamilyMembers(): UseFamilyMembersResult {
   return { members, byId, isLoading: query.isLoading };
 }
 
+export type CreateFamilyMemberInput = {
+  /** From the form. Saving again after an error sends the same one, see `useCreateFamilyMember`. */
+  id: string;
+  first_name: string | null;
+  last_name: string | null;
+};
+
 /**
- * Insert a new household-member profile that has no Supabase auth user
+ * Add a new household-member profile that has no Supabase auth user
  * behind it - used for children and other family members who never log in.
  * Requires the FK from `profiles.id` to `auth.users.id` to be dropped
  * (household_members migration) and the family-scoped INSERT policy.
+ *
+ * When the answer gets lost, saving again sends the same `id`, so the row that got in is
+ * written over instead of doubled. Only the names are sent, so a color or an emoji picked
+ * for the member in the meantime stays.
  */
-export type CreateFamilyMemberInput = {
-  first_name: string | null;
-  last_name: string | null;
-  color?: string | null;
-};
-
 export function useCreateFamilyMember() {
   const { familyId } = useProfile();
   const queryClient = useQueryClient();
@@ -86,18 +91,14 @@ export function useCreateFamilyMember() {
       if (!familyId) throw new Error("Nema porodice");
       const { data, error } = await supabase
         .from("profiles")
-        .insert({
-          family_id: familyId,
-          first_name: payload.first_name,
-          last_name: payload.last_name,
-          color: payload.color ?? null,
-        })
+        .upsert({ family_id: familyId, ...payload })
         .select()
         .single();
       if (error) throw new Error(error.message);
       return data as Profile;
     },
-    onSuccess: () => {
+    // Also after an error, because the member may have been added.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["family-members", familyId] });
     },
     onError: (error: Error) => {

@@ -32,6 +32,9 @@ export function AddMemberDialog({ open, onOpenChange, onCreated }: AddMemberDial
   const createMember = useCreateFamilyMember();
   const createLogin = useCreateMemberLogin();
 
+  // Made at the first try to save and kept until the form is opened again, so that saving
+  // again after an error sends the same id.
+  const [newId, setNewId] = useState<string | null>(null);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [withLogin, setWithLogin] = useState(false);
@@ -44,6 +47,7 @@ export function AddMemberDialog({ open, onOpenChange, onCreated }: AddMemberDial
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
+      setNewId(null);
       setFirstName("");
       setLastName("");
       setWithLogin(false);
@@ -59,18 +63,21 @@ export function AddMemberDialog({ open, onOpenChange, onCreated }: AddMemberDial
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!valid) return;
+    // A saved form is still there while its sheet slides away, and Enter must not save it again.
+    if (!valid || !open) return;
+    const id = newId ?? crypto.randomUUID();
+    setNewId(id);
     try {
       const profile = await createMember.mutateAsync({
+        id,
         first_name: firstName.trim() || null,
         last_name: lastName.trim() || null,
-        color: null,
       });
       if (withLogin) {
         try {
-          const newId = await createLogin.mutateAsync({ profileId: profile.id, email, password });
+          const loginId = await createLogin.mutateAsync({ profileId: profile.id, email, password });
           toast.success("Član i nalog napravljeni.");
-          onCreated(newId ?? profile.id);
+          onCreated(loginId ?? profile.id);
         } catch {
           // The profile was created; only the login failed. Keep the member,
           // surface the (hook-toasted) error, and let the admin retry from the
