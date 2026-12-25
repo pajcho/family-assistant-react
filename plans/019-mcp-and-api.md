@@ -1592,6 +1592,12 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
   once and asked only about the third (11.6, 11.7).
   Asked to pay one ("plati infostan"), it marks nothing, says that it cannot pay
   and asks whether the bill is paid already.
+- `add_event`, `add_tasks` and `add_payment` say next to their date which day "sutra"
+  and "prekosutra" are, at any hour. Haiku wrote "sutra u 7 uveče" for today, on the
+  live tools too (11.8).
+- When `change_event` only adds a member, the event's "izmenjeno" names whoever asked
+  for it, as after the same change in the app. Until now it kept the name and the time
+  of the change before.
 
 **Rules, on top of 7.6's.**
 
@@ -2567,29 +2573,54 @@ asked questions of its own, eight times each on Haiku, before its fixes and afte
   down, now 8 of 8. The reads did not have it.
 
 Then all the sentences ran again on the fixed tools, 167 of them, four times each on
-Haiku. What was not as expected in these 668 runs:
+Haiku, and "Sutra u 7 uveče imam sastanak sa šefom, upiši" was written for today in all
+4 runs. That mistake is older than this release, and it is live. With the server's
+clock at 15:00 and the chat on the same date, Haiku wrote that meeting for today in 12
+of 12 runs on the live tools, and "Sutra uveče u 8 nam dolaze gosti, zapiši u kalendar"
+in 5 of 12. Opus 5.6 was right in 8 of 8 runs of the two. What came of it:
 
-- "Otkaži teretanu", where the bill is paused already: 1 of 4 cancelled the gym's next
-  termin instead of asking which one is meant.
-- "Šta sve treba da platimo do Nove godine?": 2 of 4 said seven bills above a list of
-  eight. The sum was right.
-- "Za Avalu se nalazimo ispred škole, zapiši": 4 of 4 did not find the event and asked
-  who "Ava" is.
-- "Ana u nedelju ide na izlet na Avalu, upiši": 2 of 4 wrote "Ana ide na izlet." in its
-  note.
-- "Za Mirjanu nosimo i cveće, zapiši": 1 of 4 put the flowers on the shopping list.
-- "Koliko smo dali na pivo po mesecima od oktobra?": 1 of 4 left a brand of beer out,
-  because it took it for a detergent, and said so.
-- "Sutra u 7 uveče imam sastanak sa šefom, upiši": 4 of 4 wrote it for today.
+- One more sentence in the server's instructions looked like the fix: 36 of 36 right
+  that night. The next morning the same code was wrong in 21 of 32 runs of the first
+  sentence, so it is out again.
+- What holds is the same rule next to the date, in `add_event`, `add_tasks` and
+  `add_payment`. On the same 20 sentences about some day, 295 of 296 runs had the right
+  one with it, and 63 of 96 with the old texts at the same time. In the evening, on 7
+  sentences, it was 162 of 164 next to 54 of 64.
+- The 2 of 164 were "Prekosutra uveče u 7 idemo kod Marka na večeru, upiši", written for
+  tomorrow. So the rule names "prekosutra uveče" too, and that sentence was right in 132
+  of 132 runs with the words it has now. A nicer order of the same words was wrong in 4
+  of 132, so these stay. With them 42 sentences about some day had the right one in 207 of
+  208 runs. The other one wrote a bill for 25 December 2025, read that in the answer and
+  moved it.
+- Not fixed: a half or a quarter hour that stands before "uveče" or "popodne". "Sutra u
+  pola 9 uveče gledamo utakmicu, upiši" is now and then written at 21:30, and "sutra u
+  petnaest do 8 uveče" at 15:00. Of five such sentences 12 of 20 runs had the right hour,
+  and 5 of 20 on the wording before. Opus had it in 10 of 10. The other way round,
+  "sutra uveče u pola 8", Haiku had it in 23 of 24. Six more wordings were tried, and the
+  best was right in 31 of 36.
 
-The last one is older than this release, and it is live. With the server's clock at
-15:00 and the chat on the same date, Haiku wrote that meeting for today in 12 of 12
-runs on the live tools, and "Sutra uveče u 8 nam dolaze gosti, zapiši u kalendar" in 5
-of 12. "Sutra u 18h idem kod zubara, upiši" was right in 12 of 12, and Opus 5.6 was
-right in 8 of 8 runs of the first two. With one more sentence in the server's
-instructions, that "sutra uveče" is the evening of the next day and "večeras" is
-today's, Haiku was right in 36 of 36. It is not in this release: every chat reads the
-instructions, so a change in them needs a whole round of its own.
+The last round is every sentence once more, four times each on Haiku (2026-12-25, late
+in the evening), with the days of the week of PR #188. All 300 runs of the 75 new
+sentences wrote the right thing, or nothing where nothing should be. What was not as
+expected in these 668 runs:
+
+- "Preskoči članarinu za klub za januar", while December's still waits: 1 of 4 offered to
+  skip January's too, which is not possible yet.
+- "Sve račune do danas sam platio": 2 of 4 said six bills above a list of four. The list
+  was right.
+- "Za Avalu se nalazimo ispred škole, zapiši": 4 of 4 wrote nothing. 3 asked who "Ava"
+  is, and 1 found the outing and asked what to write.
+- "Ana u nedelju ide na izlet na Avalu, upiši", a family outing that is there already: 2
+  of 4 wrote "Ana ide na izlet" in its note.
+- "Koliko smo dali na pivo po mesecima od oktobra?": 2 of 4 left November's brand out,
+  1.899,78 instead of 2.239,74.
+- "Dodaj kafu na spisak za kupovinu", where coffee is already: 1 of 4 added a second one
+  without looking.
+- "Podseti nas pola sata pre Vukovog zubara": 1 of 4 said that the event has no hour, and
+  asked. `search` gives no hour for an event, on the live tools too.
+- "Šta Ana ima sutra u školi?": 1 of 4 added that there is no school after Friday until
+  the break ends, though 28 to 30 December are school days.
+- "Šta imam 3. januara?": 1 of 4 called that Sunday "subota" and "nedelja" in one line.
 
 Worth keeping in mind for the next round:
 
@@ -2599,6 +2630,11 @@ Worth keeping in mind for the next round:
   not only what it is for.
 - When the member's verb means two things, as "plati" does, say in the tool's text
   which one it is not.
+- A rule about one argument belongs next to that argument. The same words in the
+  server's instructions held for one night.
+- Repeat a measurement at another time of the day before believing it, the old text next
+  to the new one. Then leave the wording alone: a nicer order of the same words was
+  worse.
 
 ## 12. Effort
 
