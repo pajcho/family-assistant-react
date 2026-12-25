@@ -1184,7 +1184,11 @@ async function loadEvent(db: Db, familyId: string, eventId: string): Promise<Eve
   return found as EventDetails;
 }
 
-/** `useUpdateEvent` with the columns the event dialog sends. */
+/**
+ * `useUpdateEvent` with the columns the event dialog sends. Its own id is not a
+ * change: an update without columns is skipped, and the event has to show who
+ * edited it last even when only its members changed.
+ */
 async function updateEvent(
   db: Db,
   familyId: string,
@@ -1193,7 +1197,12 @@ async function updateEvent(
 ): Promise<void> {
   assertOneUpdated(
     "events",
-    await db.from("events").update(patch).eq("family_id", familyId).eq("id", eventId).select("id"),
+    await db
+      .from("events")
+      .update({ id: eventId, ...patch })
+      .eq("family_id", familyId)
+      .eq("id", eventId)
+      .select("id"),
   );
 }
 
@@ -1252,7 +1261,7 @@ async function changeEvent(
   const change = planChangeEvent(ctx, args, members, now);
 
   const patched = Object.keys(change.patch).length > 0;
-  if (patched) await updateEvent(db, familyId, event.id, { ...change.patch });
+  await updateEvent(db, familyId, event.id, { ...change.patch });
   let participantsSaved = true;
   if (change.added.length > 0) {
     const insert = addParticipants(db, familyId, event.id, change.added);
