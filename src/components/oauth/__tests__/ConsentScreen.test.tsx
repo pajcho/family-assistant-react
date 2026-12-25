@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
       last_name: string | null;
     } | null,
     family: { connected_apps_enabled: true } as { connected_apps_enabled: boolean } | null,
+    isFamilyKnown: true,
     isLoading: false,
   },
   getDetails: vi.fn<(id: string) => Promise<ApiResult>>(),
@@ -84,6 +85,7 @@ beforeEach(() => {
   h.profile = {
     profile: { first_name: "Nikola", last_name: null },
     family: { connected_apps_enabled: true },
+    isFamilyKnown: true,
     isLoading: false,
   };
   h.getDetails.mockReset();
