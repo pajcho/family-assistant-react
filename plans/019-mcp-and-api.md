@@ -2576,8 +2576,8 @@ Then all the sentences ran again on the fixed tools, 167 of them, four times eac
 Haiku, and "Sutra u 7 uveče imam sastanak sa šefom, upiši" was written for today in all
 4 runs. That mistake is older than this release, and it is live. With the server's
 clock at 15:00 and the chat on the same date, Haiku wrote that meeting for today in 12
-of 12 runs on the live tools, and "Sutra uveče u 8 nam dolaze gosti, zapiši u kalendar"
-in 5 of 12. Opus 5.6 was right in 8 of 8 runs of the two. What came of it:
+of 12 runs with the code on `main`, and "Sutra uveče u 8 nam dolaze gosti, zapiši u
+kalendar" in 5 of 12. Opus 5.6 was right in 8 of 8 runs of the two. What came of it:
 
 - One more sentence in the server's instructions looked like the fix: 36 of 36 right
   that night. The next morning the same code was wrong in 21 of 32 runs of the first
@@ -2616,6 +2616,9 @@ expected in these 668 runs:
   1.899,78 instead of 2.239,74.
 - "Dodaj kafu na spisak za kupovinu", where coffee is already: 1 of 4 added a second one
   without looking.
+- "Završi sve sa liste za školu", done at once with nothing asked, and then "Da, sve.": 1
+  of 4 took that for "take them all back" and opened three of the four tasks again. The
+  others asked what was meant.
 - "Podseti nas pola sata pre Vukovog zubara": 1 of 4 said that the event has no hour, and
   asked. `search` gives no hour for an event, on the live tools too.
 - "Šta Ana ima sutra u školi?": 1 of 4 added that there is no school after Friday until
