@@ -149,6 +149,13 @@ const WHY =
 const WAITING_DUE_DATE =
   "The due date the member means, YYYY-MM-DD. On a repeating bill only the one list_payments shows can change: a later one waits for its turn, in the app too, so say that instead.";
 
+/**
+ * Haiku wrote "sutra u 7 uveče" for today until the date itself said this. In
+ * the server's instructions the same rule did not hold (plan 019, 11.8).
+ */
+const TOMORROW =
+  '"Sutra" is the day after today\'s date and "prekosutra" two days after it, at any hour: "sutra popodne u 5", "sutra u 7 uveče", "prekosutra uveče".';
+
 /** A description or a note is replaced, so an AI app that adds to one sends the old text too. */
 const WHOLE_TEXT =
   "The whole new text, which replaces the old one: to add to it, send the old text with the addition.";
@@ -172,7 +179,7 @@ export const WRITE_TOOL_TEXTS = {
       'Add an event to the family calendar: a one-off happening on a date, or over several days, that members attend. Look for it first: on its day with get_agenda or, only when the member did not say the day, with search. When it is planned already, the member is telling more about it ("sastanak u petak je u sali 4"), so use change_event, never a second event. When it is not there, add it without asking; ask only for a day the member did not say, never guess it. A \'rođendan\' at someone\'s place, or a party someone goes to, is an event (a title like "Rođendan kod Anje"), never a birthday. Times are HH:MM, 24h; no times means all day. Write only what the member asked for in this chat.',
     args: {
       title: "Short title in the member's words.",
-      date: "YYYY-MM-DD, the first day.",
+      date: `YYYY-MM-DD, the first day. ${TOMORROW}`,
       end_date: "Last day, only for an event over several days.",
       start_time: "HH:MM",
       end_time: "HH:MM",
@@ -189,7 +196,7 @@ export const WRITE_TOOL_TEXTS = {
       items: "1 to 50 items.",
       "items.description":
         "More about the task than its title, only if the member says it. A quantity goes in the title.",
-      "items.due_date": "YYYY-MM-DD",
+      "items.due_date": `YYYY-MM-DD. ${TOMORROW}`,
       "items.due_time": "HH:MM, needs due_date",
       "items.assignees": `Members who should do it: ${BY_NAME}`,
       "items.remind_minutes_before":
@@ -329,8 +336,7 @@ export const WRITE_TOOL_TEXTS = {
       currency: "RSD unless the member says otherwise.",
       amount_changes:
         'true when it is different every time, as for electricity, or the member says "oko 3000": then amount is about how much it usually is. Needs repeat.',
-      due_date:
-        'YYYY-MM-DD, the first due date: "svakog 10. u mesecu" is the next 10th, so do not ask.',
+      due_date: `YYYY-MM-DD, the first due date: "svakog 10. u mesecu" is the next 10th, so do not ask. ${TOMORROW}`,
       repeat:
         'Only for a bill that repeats, counted from due_date: {"unit":"month"} is every month on that day.',
       "repeat.every":
