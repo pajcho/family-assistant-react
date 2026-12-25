@@ -8,17 +8,19 @@
 --   * Every row the member had added or changed, or that was theirs, said that
 --     the admin who removed them had changed it just then. A termin that an AI
 --     app had moved lost `via_client_id`.
---   * With nobody signed in, the trigger put the old id back. In a row the
---     member had both added and changed that broke the key, so the removal, or
---     the new login, failed.
+--   * With nobody signed in, the trigger put the old id back. In a row that
+--     named the member as its author and its last editor, as does every row
+--     they added that nobody else changed since, that broke the key. So the
+--     removal, or the new login, failed.
 --
 -- Now such an UPDATE changes the column it came for and nothing else. After a
 -- removal that column is NULL, the unknown author that the app already shows
 -- for rows older than the column (20260814140000_audit_actor_columns.sql).
 --
--- Rows that already name the wrong editor stay as they are: nothing says who it
--- was. `lists`, and the authors of `tasks`, point at auth.users and not at
--- `profiles`, so removing a member never reached them.
+-- Rows that already name the wrong editor stay as they are. For most of them
+-- `audit_log` still knows who made the last change. `lists`, and the authors of
+-- `tasks`, point at auth.users and not at `profiles`, so removing a member never
+-- reached them.
 
 -- ---------------------------------------------------------------------------
 -- 1. Is this UPDATE the key's own?
