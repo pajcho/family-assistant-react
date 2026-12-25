@@ -1587,6 +1587,10 @@ reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
   a repeating one whose last instalment was skipped, which nobody paid.
 - `move_event`, `cancel_event`, `move_termin` and `cancel_termin` got the new text
   of `reason` too, because Haiku made up reasons (11.8).
+- A school break, an event that `search` finds, and in `get_agenda` a moved termin and
+  an event over several days have the day of the week next to their dates, so the AI
+  app does not work it out itself (11.8). The dates of bills, incomes, expenses and
+  tasks have none.
 - `mark_payment_paid`: when the member paid several bills, the AI app lists them
   all and asks once, before it marks the first one. Until now Haiku paid two at
   once and asked only about the third (11.6, 11.7).
@@ -2516,7 +2520,15 @@ round, of 4 runs each:
 
 Two more had the right date with the wrong day of the week. The school break ends on
 18 January, a Monday, and all 4 runs called it a Sunday; 2 of 4 called the Sunday of
-the outing a Wednesday. `get_school` and `search` give these dates without the day.
+the outing a Wednesday. `get_school` and `search` gave these dates without the day.
+Both give it now: `from_weekday` and `to_weekday` of a break, `weekday` of an event, a
+Google one too, and `last_weekday` of one over several days. The 67 sentences that used
+either tool, run again four times each on Haiku, named a wrong day in 0 of 268 runs,
+where the last round had 6. The review of that change found the same gap in
+`get_agenda`, for a termin moved to a day outside the range asked for. With one moved
+from 22 January to February 7 of 48 runs named a wrong day, always the usual one of that
+termin. It gives `weekday` in `moved_to` and `moved_from` now, and `first_weekday` and
+`last_weekday` of an event over several days: 0 of 48.
 
 What the round changed:
 

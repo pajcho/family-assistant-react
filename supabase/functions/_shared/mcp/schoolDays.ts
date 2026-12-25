@@ -40,6 +40,14 @@ export interface SchoolDaysInput {
   breakMembers: SchoolBreakMemberRow[];
 }
 
+/** The dates of a break with their weekdays, so the AI app does not work those out itself. */
+function breakDates(brk: SchoolBreakRow, today: string) {
+  const dates = nextBreakDates(brk, today);
+  if (!dates) return null;
+  const { from, to } = dates;
+  return { from, from_weekday: weekdayOf(from), to, to_weekday: weekdayOf(to) };
+}
+
 export function schoolDaysAnswer(input: SchoolDaysInput) {
   const { from, to, today, breakMembers } = input;
   const anchors = new Map(input.anchors.map((a) => [a.person_id, a]));
@@ -109,7 +117,7 @@ export function schoolDaysAnswer(input: SchoolDaysInput) {
     school_breaks: input.breaks
       .map((brk) => ({
         name: brk.name,
-        ...nextBreakDates(brk, today),
+        ...breakDates(brk, today),
         children: pupils.filter((p) => breakCovers(brk, p.id, breakMembers)).map(memberName),
       }))
       .filter((brk) => brk.from !== undefined && brk.children.length > 0)
