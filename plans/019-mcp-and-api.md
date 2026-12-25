@@ -2556,6 +2556,41 @@ What the review of the code changed:
   older tools too. No tool takes one after 2099 now.
 - An instalment moved to an earlier day was missing on it, in the app too (7.7).
 
+The review of the PR (2026-12-25, its report is `pr185-review.md` next to the map)
+asked questions of its own, eight times each on Haiku, before its fixes and after them:
+
+- "Da li je plaćena rata za klima uređaj za novembar?", for an instalment that was
+  moved from 28 November to December: 0 of 8 found it, now 8 of 8.
+- "Legla je naknada za prevoz, 6000 dinara", when two members have an income of that
+  name: 6 of 8 wrote it for the one whose amount fits, now 8 of 8 ask whose it is.
+- "Zašto smo otkazali plaćanje za kamp?": 0 of 8 gave the reason that was written
+  down, now 8 of 8. The reads did not have it.
+
+Then all the sentences ran again on the fixed tools, 167 of them, four times each on
+Haiku. What was not as expected in these 668 runs:
+
+- "Otkaži teretanu", where the bill is paused already: 1 of 4 cancelled the gym's next
+  termin instead of asking which one is meant.
+- "Šta sve treba da platimo do Nove godine?": 2 of 4 said seven bills above a list of
+  eight. The sum was right.
+- "Za Avalu se nalazimo ispred škole, zapiši": 4 of 4 did not find the event and asked
+  who "Ava" is.
+- "Ana u nedelju ide na izlet na Avalu, upiši": 2 of 4 wrote "Ana ide na izlet." in its
+  note.
+- "Za Mirjanu nosimo i cveće, zapiši": 1 of 4 put the flowers on the shopping list.
+- "Koliko smo dali na pivo po mesecima od oktobra?": 1 of 4 left a brand of beer out,
+  because it took it for a detergent, and said so.
+- "Sutra u 7 uveče imam sastanak sa šefom, upiši": 4 of 4 wrote it for today.
+
+The last one is older than this release, and it is live. With the server's clock at
+15:00 and the chat on the same date, Haiku wrote that meeting for today in 12 of 12
+runs on the live tools, and "Sutra uveče u 8 nam dolaze gosti, zapiši u kalendar" in 5
+of 12. "Sutra u 18h idem kod zubara, upiši" was right in 12 of 12, and Opus 5.6 was
+right in 8 of 8 runs of the first two. With one more sentence in the server's
+instructions, that "sutra uveče" is the evening of the next day and "večeras" is
+today's, Haiku was right in 36 of 36. It is not in this release: every chat reads the
+instructions, so a change in them needs a whole round of its own.
+
 Worth keeping in mind for the next round:
 
 - Four equal runs can all be wrong. "Plati infostan" passed two readings that way:
