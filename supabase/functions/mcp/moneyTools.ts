@@ -4,7 +4,8 @@
 // scanned receipts, a change to an expense, paying a bill and saving a fiscal
 // receipt. The rules and the answers are in _shared/mcp/moneyChanges.ts and
 // _shared/mcp/receiptItems.ts; this file loads the rows and sends the planned
-// writes. Deleting an expense and undoing a payment stay in the app.
+// writes. Deleting an expense and undoing a payment stay in the app. The other
+// bill tools and the income ones are in billTools.ts.
 
 import type { McpServer } from "npm:@modelcontextprotocol/server@2.6.0";
 import { z } from "npm:zod@4.6.7";
@@ -50,13 +51,14 @@ import {
 } from "../_shared/mcp/receiptItems.ts";
 import { MemberRefusal, ToolError } from "../_shared/mcp/results.ts";
 import { READ_TOOL_TEXTS, WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
-import { namedMembers, oneLine } from "../_shared/mcp/writes.ts";
+import { CURRENCIES, namedMembers, oneLine } from "../_shared/mcp/writes.ts";
 import type { PaymentOverrideRow } from "../_shared/money.ts";
 import { loadReceipt, ReceiptFetchError, validateReceiptUrl } from "../_shared/receipt/fetch.ts";
 import { ReceiptParseError } from "../_shared/receipt/parse.ts";
 import {
   allPages,
   assertOneUpdated,
+  BILL_COLUMNS,
   DataError,
   type Db,
   type Deps,
@@ -94,10 +96,7 @@ export function registerMoneyTools(server: McpServer, deps: Deps): void {
     z.object({
       expense_id: z.string().describe(w.change_expense.args.expense_id),
       new_amount: z.number().optional().describe(w.change_expense.args.new_amount),
-      new_currency: z
-        .enum(["RSD", "EUR", "USD"])
-        .optional()
-        .describe(w.change_expense.args.new_currency),
+      new_currency: z.enum(CURRENCIES).optional().describe(w.change_expense.args.new_currency),
       new_date: z.string().optional().describe(w.change_expense.args.new_date),
       new_category: z.string().optional().describe(w.change_expense.args.new_category),
       new_person: z.string().optional().describe(w.change_expense.args.new_person),
@@ -221,9 +220,6 @@ async function changeExpense(
   );
   return changeExpenseResult({ expense, patch, categories, members, today: day, appUrl });
 }
-
-const BILL_COLUMNS =
-  "id, name, amount, currency, original_amount, exchange_rate, due_date, due_anchor_day, is_recurring, recurrence_period, recurrence_interval, remaining_occurrences, is_variable_amount, is_paid, is_paused, category_id";
 
 /** Like `useMarkPaymentPaid`, through the `pay_bill` database function. */
 async function markPaymentPaid(

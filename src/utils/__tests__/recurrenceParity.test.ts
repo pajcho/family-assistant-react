@@ -249,6 +249,9 @@ describe("override lookup across the divergence", () => {
       action: "cancel",
       override_date: null,
       reason: null,
+      created_by_id: null,
+      updated_by_id: null,
+      via_client_id: null,
       created_at: "",
       updated_at: "",
     });

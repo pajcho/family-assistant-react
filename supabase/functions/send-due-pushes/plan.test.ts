@@ -10,6 +10,7 @@ import {
   type ExternalEventRow,
   type ExternalLocalRow,
   type ParticipantRow,
+  type PaymentChangeRow,
   type PaymentRow,
   type PlannedClaim,
   planDispatch,
@@ -124,6 +125,7 @@ function input(over: Partial<DispatchInput> & { now: Date }): DispatchInput {
     subs: [],
     events: [],
     payments: [],
+    paymentChanges: [],
     birthdays: [],
     externalLocals: [],
     externalEvents: [],
@@ -847,7 +849,7 @@ describe("payment reminders", () => {
       {
         userId: PARENT,
         kind: "payment_reminder",
-        refId: "pay-1:2026-07-31",
+        refId: "pay-1:2026-07-31:2d",
         title: "Infostan",
         body: "Dospeva za 2 dana: 12.500 RSD.",
         status: null,
@@ -882,6 +884,34 @@ describe("payment reminders", () => {
     expect(bodyFor(1, "2026-07-30")).toBe("Dospeva sutra: 12.500 RSD.");
   });
 
+  it("opens a page that has the bill, also when the payments page lists it in another month", () => {
+    const urlOf = (bill: Partial<PaymentRow>, paymentChanges: PaymentChangeRow[] = []) =>
+      planDispatch(
+        input({
+          now: at("2026-07-29T06:00:00Z"),
+          profiles: [profile(PARENT)],
+          subs: [sub(PARENT)],
+          payments: [{ ...payment, ...bill }],
+          paymentChanges,
+        }),
+      )[0]?.push?.url;
+
+    expect(urlOf({})).toBe("/payments");
+    expect(urlOf({ due_date: "2026-08-01", remind_days_before: 3 })).toBe(
+      "/calendar?day=2026-08-01",
+    );
+    // Moved from June: the page still lists it there.
+    const june = { ...payment, due_date: "2026-06-30" };
+    const moved: PaymentChangeRow = {
+      payment_id: payment.id,
+      occurrence_date: june.due_date,
+      action: "reschedule",
+      override_date: "2026-07-31",
+      payments: june,
+    };
+    expect(urlOf(june, [moved])).toBe("/calendar?day=2026-07-31");
+  });
+
   it("never claims a slot for a member without a push subscription", () => {
     const claims = planDispatch(
       input({
@@ -892,6 +922,71 @@ describe("payment reminders", () => {
       }),
     );
     expect(claims.map((c) => c.userId)).toEqual([PARENT]);
+  });
+
+  describe("of a moved or cancelled instalment", () => {
+    const change = (
+      override_date: string | null,
+      occurrence_date = payment.due_date,
+    ): PaymentChangeRow => ({
+      payment_id: payment.id,
+      occurrence_date,
+      action: override_date ? "reschedule" : "cancel",
+      override_date,
+      payments: { ...payment, due_date: occurrence_date },
+    });
+    /** Reminders and the morning digest of one day, at 08:00 in Belgrade. */
+    const morning = (day: string, over: Partial<DispatchInput>) =>
+      planDispatch(
+        input({
+          now: at(`${day}T06:00:00Z`),
+          prefs: [prefs({ user_id: PARENT, morning_enabled: true })],
+          profiles: [profile(PARENT)],
+          subs: [sub(PARENT)],
+          ...over,
+        }),
+      ).flatMap((c) => (c.push ? [`${c.refId} ${c.push.body}`] : []));
+
+    it("goes by the new date, and a digest counts the bill on that day only", () => {
+      const moved = { payments: [payment], paymentChanges: [change("2026-08-05")] };
+      expect(morning("2026-07-29", moved)).toEqual([]);
+      expect(morning("2026-07-31", moved)).toEqual([]);
+      expect(morning("2026-08-03", moved)).toEqual([
+        "pay-1:2026-08-05:2d Dospeva za 2 dana: 12.500 RSD.",
+      ]);
+      expect(morning("2026-08-05", moved)).toEqual(["2026-08-05 Danas: 1 plaćanje."]);
+    });
+
+    it("finds a bill that was moved into the window from outside it", () => {
+      const moved = { payments: [], paymentChanges: [change("2026-07-31", "2026-06-30")] };
+      expect(morning("2026-07-29", moved)).toEqual([
+        "pay-1:2026-07-31:2d Dospeva za 2 dana: 12.500 RSD.",
+      ]);
+    });
+
+    it("says nothing about a cancelled bill, but a change of a later instalment changes nothing", () => {
+      expect(
+        morning("2026-07-29", { payments: [payment], paymentChanges: [change(null)] }),
+      ).toEqual([]);
+      const later = { ...change(null, "2026-08-31"), payments: payment };
+      expect(morning("2026-07-29", { payments: [payment], paymentChanges: [later] })).toHaveLength(
+        1,
+      );
+    });
+  });
+
+  it("reminds again when the reminder was changed after the first one", () => {
+    const refIdOf = (now: string, remind_days_before: number) =>
+      planDispatch(
+        input({
+          now: at(now),
+          profiles: [profile(PARENT)],
+          subs: [sub(PARENT)],
+          payments: [{ ...payment, remind_days_before }],
+        }),
+      ).map((c) => c.refId);
+    expect(refIdOf("2026-07-29T06:00:00Z", 2)).toEqual(["pay-1:2026-07-31:2d"]);
+    expect(refIdOf("2026-07-30T06:00:00Z", 1)).toEqual(["pay-1:2026-07-31:1d"]);
   });
 
   it("skips payments without a reminder offset", () => {

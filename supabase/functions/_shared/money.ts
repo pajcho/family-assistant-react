@@ -5,8 +5,9 @@
 // and src/utils/budget.ts (`computeMonthlyCycle`), plus the expense form's
 // currency conversion (`convertToRsd`, src/utils/currency.ts). `mcp` answers
 // an AI app's `get_agenda`, `list_payments` and `get_budget_month` with them,
-// and pays a bill by them (`mark_payment_paid`). Those numbers and dates have
-// to match the Budget page and the agenda for the same month.
+// and pays, moves, skips and resumes a bill by them. Those numbers and dates
+// have to match the Budget page and the agenda for the same month.
+// `send-due-pushes` takes the date of a moved instalment from here.
 // The two copies cannot import each other (different runtimes, no bundler on
 // the edge), so `money.parity.test.ts` compares their output over a generated
 // corpus.
@@ -44,7 +45,7 @@ export function paymentOverrideKey(paymentId: string, occurrenceDate: string): s
   return `${paymentId}|${occurrenceDate}`;
 }
 
-export function paymentOverridesByKey(rows: PaymentOverrideRow[]): Map<string, PaymentOverrideRow> {
+export function paymentOverridesByKey<T extends PaymentOverrideRow>(rows: T[]): Map<string, T> {
   return new Map(rows.map((o) => [paymentOverrideKey(o.payment_id, o.occurrence_date), o]));
 }
 
@@ -99,8 +100,18 @@ export function nextDueDateAfterPaying(payment: PaymentSeries): string | null {
 }
 
 /**
+ * Where a paused bill's `due_date` goes when it is resumed after that date has
+ * passed: the same day of the current month, or its last one. Mirrors
+ * `dueDateInCurrentMonth` in src/utils/date.ts.
+ */
+export function dueDateInMonthOf(today: string, dueDate: string): string {
+  return addMonthAnchored(today, dayOfMonth(dueDate), 0);
+}
+
+/**
  * A payment's occurrences whose EFFECTIVE date lands within `[from, to]`
- * (inclusive): a `cancel` override drops one, a `reschedule` moves it.
+ * (inclusive): a `cancel` override drops one, a `reschedule` moves it. The live
+ * one is looked at even when its own date is past `to`: it can be moved earlier.
  */
 export function expandPaymentOccurrences(
   payment: PaymentSeries,
@@ -109,7 +120,8 @@ export function expandPaymentOccurrences(
   overridesByKey: Map<string, PaymentOverrideRow>,
 ): PaymentOccurrence[] {
   const out: PaymentOccurrence[] = [];
-  for (const occurrenceDate of walkOccurrenceDates(payment, to)) {
+  const dates = payment.due_date > to ? [payment.due_date] : walkOccurrenceDates(payment, to);
+  for (const occurrenceDate of dates) {
     const ov = overridesByKey.get(paymentOverrideKey(payment.id, occurrenceDate));
     if (ov?.action === "cancel") continue;
     const effectiveDate =

@@ -220,6 +220,7 @@ const BILL: StoredBill = {
   remaining_occurrences: null,
   is_variable_amount: false,
   is_paid: false,
+  paid_date: null,
   is_paused: false,
   category_id: HOME.id,
 };
@@ -304,10 +305,20 @@ describe("mark_payment_paid", () => {
     expect(() => pay(afterPaying, { due_date: "2026-12-15" })).toThrow(
       'Plaćanje „Internet" nema neplaćen rok u utorak 15. decembra. Sledeći neplaćen rok je petak 15. januara 2027. Ništa nije promenjeno.',
     );
+    // A later instalment is the member's to hear about: December's is not the one they named.
     expect(() => pay(BILL, { due_date: "2027-01-15" })).toThrow(
-      '"Internet" is now due on 2026-12-15, not on 2027-01-15.',
+      'Plaćanje „Internet" sa rokom u petak 15. januara 2027. još nije na redu. Prvo čeka utorak 15. decembra, pa tek kad se taj rok plati ili preskoči dolazi sledeći. Ništa nije promenjeno.',
     );
-    expect(() => pay({ ...BILL, is_paid: true })).toThrow('Plaćanje „Internet" je već plaćeno.');
+    expect(() => pay(BILL, { due_date: "2027-01-16" })).toThrow(
+      '"Internet" is now due on 2026-12-15, not on 2027-01-16.',
+    );
+    const closed = { ...BILL, is_paid: true };
+    expect(() => pay({ ...closed, paid_date: "2026-12-15T10:00:00Z" })).toThrow(
+      'Plaćanje „Internet" je već plaćeno.',
+    );
+    expect(() => pay(closed)).toThrow(
+      'Plaćanje „Internet" je završeno, jer je poslednja rata preskočena.',
+    );
   });
 
   it("pays a moved instalment by the date it was moved to, and locks on the row's own", () => {
@@ -324,7 +335,9 @@ describe("mark_payment_paid", () => {
   });
 
   it("refuses a paused bill and a cancelled instalment", () => {
-    expect(() => pay({ ...BILL, is_paused: true })).toThrow("je pauzirano");
+    expect(() => pay({ ...BILL, is_paused: true })).toThrow(
+      'Plaćanje „Internet" je pauzirano. Prvo se nastavi, pa se onda plati. Ništa nije promenjeno.',
+    );
     const canceled = {
       payment_id: "p1",
       occurrence_date: "2026-12-15",
@@ -332,7 +345,7 @@ describe("mark_payment_paid", () => {
       override_date: null,
     };
     expect(() => pay(BILL, {}, [canceled])).toThrow(
-      'Plaćanje „Internet" sa rokom u utorak 15. decembra je otkazano.',
+      'Plaćanje „Internet" sa rokom u utorak 15. decembra je otkazano. Prvo se vrati u aplikaciji, pa se onda plati.',
     );
   });
 

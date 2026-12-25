@@ -46,6 +46,7 @@ function openSheet(
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(["payment_overrides", null], stored.overrides ?? []);
   client.setQueryData(["payment_history", payment.id], stored.history ?? []);
+  client.setQueryData(["family-members", null], [{ id: "nikola", first_name: "Nikola" }]);
   return render(
     <QueryClientProvider client={client}>
       <PaymentDetailDialog open onOpenChange={() => {}} payment={payment} />
@@ -97,6 +98,28 @@ describe("PaymentDetailDialog", () => {
     expect(screen.getByText(/10\.02\.2026/)).toBeInTheDocument();
     tap(/^Označi kao plaćeno/);
     expect(mocks.pay).toHaveBeenCalledExactlyOnceWith({ id: "bill", dueDate: "2026-01-31" });
+  });
+
+  it.each([
+    [{ action: "cancel", override_date: null }, /^Otkazano: Nikola · preko povezane aplikacije · /],
+    [
+      { action: "reschedule", override_date: "2026-02-10", via_client_id: null },
+      /^Pomereno: Nikola · pre/,
+    ],
+  ] as const)("says who moved or cancelled the bill: %o", (change, caption) => {
+    openSheet(oneTime, {
+      overrides: [
+        {
+          payment_id: "bill",
+          occurrence_date: "2026-01-31",
+          updated_by_id: "nikola",
+          via_client_id: "some-ai-app",
+          updated_at: "2026-01-20T10:00:00Z",
+          ...change,
+        },
+      ],
+    });
+    expect(screen.getByText(caption)).toBeInTheDocument();
   });
 
   it("undoes the payment picked in the history", () => {

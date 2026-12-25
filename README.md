@@ -58,18 +58,22 @@ A family member can ask Claude or ChatGPT about the family's plans: what is on t
 bills are due, what is left of the budget. The AI app acts as that one signed-in member and sees
 exactly what the member sees in the app.
 
-- **It reads** the calendar, activities, school days and breaks, tasks, payments, expenses, the
-  items on saved fiscal receipts and the budget, with their descriptions, notes and reminders.
-- **It adds** events, lists, tasks (also with a reminder or a repeat), shopping items, expenses,
-  and a fiscal receipt from the link in its QR code.
+- **It reads** the calendar, activities, school days and breaks, tasks, payments and what was paid
+  before, incomes, expenses, the items on saved fiscal receipts and the budget, with their
+  descriptions, notes and reminders.
+- **It adds** events, lists, tasks and payments (also with a reminder or a repeat), shopping items,
+  expenses, incomes, and a fiscal receipt from the link in its QR code.
 - **It changes** what is already there: changes, moves or cancels an event, moves or cancels a
   termin, ticks tasks off and opens them again, changes a task, moves or skips one repeat, corrects
-  an expense, and marks a payment as paid (no money is moved).
-- **It never deletes** anything, and it does not undo a payment: that is done in the app.
+  an expense or an income, changes, pauses, moves or skips a payment, and marks one as paid (no
+  money is moved).
+- **It never deletes** anything, and it does not undo a payment or set up a regular income: that is
+  done in the app.
 
 A change it makes is marked "preko povezane aplikacije" in the change history, and a moved or
-cancelled termin carries the mark in its own window. Ticks and single repeats of a task, and
-members added to an event, have no mark: the history leaves them out, whoever changes them.
+cancelled termin or payment carries the mark in its own window. Ticks and single repeats of a task,
+and members added to an event or a payment, have no mark: the history leaves them out, whoever
+changes them.
 
 First, a family admin turns on **Settings > Povezane aplikacije**. Then each member connects their
 own app with the server URL `https://tiokicffpbzqgrsqrkgt.supabase.co/functions/v1/mcp` and

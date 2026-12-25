@@ -63,6 +63,9 @@ function paymentOverride(over: Partial<PaymentOverride> = {}): PaymentOverride {
     action: "cancel",
     override_date: null,
     reason: null,
+    created_by_id: null,
+    updated_by_id: null,
+    via_client_id: null,
     created_at: "",
     updated_at: "",
     ...over,
@@ -173,6 +176,20 @@ describe("expandPaymentOccurrences", () => {
       ),
     );
     expect(occ).toEqual([{ occurrenceDate: "2026-06-09", effectiveDate: "2026-06-10" }]);
+  });
+
+  it("surfaces a live occurrence that was moved earlier, into a window before its own date", () => {
+    const moved = overrideMap(
+      paymentOverride({
+        occurrence_date: "2026-06-10",
+        action: "reschedule",
+        override_date: "2026-06-05",
+      }),
+    );
+    expect(expandPaymentOccurrences(payment(), "2026-06-05", "2026-06-07", moved)).toEqual([
+      { occurrenceDate: "2026-06-10", effectiveDate: "2026-06-05" },
+    ]);
+    expect(expandPaymentOccurrences(payment(), "2026-06-06", "2026-06-10", moved)).toEqual([]);
   });
 
   it("walks an overdue due_date forward, emitting only in-window occurrences", () => {

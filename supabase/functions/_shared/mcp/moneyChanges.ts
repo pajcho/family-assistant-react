@@ -5,7 +5,8 @@
 // (functions/mcp/moneyTools.ts) loads the rows and sends the writes planned
 // here. Each one mirrors the app code that makes the same change:
 // `useUpdateExpense` with the expense form, `useMarkPaymentPaid`, and the
-// receipt scan's `useSaveReceiptExpense`.
+// receipt scan's `useSaveReceiptExpense`. The other bill tools are in bills.ts,
+// on the bill checks here.
 //
 // Deleting an expense and undoing a payment stay in the app: both delete rows.
 //
@@ -13,6 +14,7 @@
 
 import {
   effectivePaymentDueDate,
+  expandPaymentOccurrences,
   nextDueDateAfterPaying,
   type PaymentOverrideRow,
   paymentOverrideKey,
@@ -30,10 +32,12 @@ import {
   assertId,
   assertSpentOn,
   changedText,
-  type ExpenseCurrency,
+  type Currency,
   type MoneyColumns,
   moneyColumns,
+  moneyPatch,
   oneLine,
+  removeClash,
   srMoney,
 } from "./writes.ts";
 
@@ -56,7 +60,7 @@ export const EXPENSE_REMOVABLE = ["person", "note"] as const;
 
 export interface ChangeExpenseArgs {
   new_amount?: number;
-  new_currency?: ExpenseCurrency;
+  new_currency?: Currency;
   new_date?: string;
   new_category?: string;
   new_person?: string;
@@ -64,16 +68,19 @@ export interface ChangeExpenseArgs {
   remove?: (typeof EXPENSE_REMOVABLE)[number][];
 }
 
+/** A new amount, before its rate is known. */
+export interface NewMoney {
+  /** In `currency`. */
+  amount: number;
+  currency: string;
+  /** Set when the currency changes to a foreign one: the rate of this day is needed. */
+  rateDate: string | null;
+}
+
 /** The expense after the change, before its rate is known. */
 export interface PlannedExpenseChange {
   /** Set when the call gives an amount or a currency; the saved money stays otherwise. */
-  money: {
-    /** In `currency`. */
-    amount: number;
-    currency: string;
-    /** Set when the currency changes to a foreign one: the rate of this day is needed. */
-    rateDate: string | null;
-  } | null;
+  money: NewMoney | null;
   spent_on: string;
   category_id: string | null;
   person_id: string | null;
@@ -86,6 +93,34 @@ export function noSuchExpense(value: string): ToolError {
 
 export function assertExpenseId(value: string): string {
   return assertId(value, noSuchExpense);
+}
+
+/** The day whose rate an amount dated `date` gets: one still to come has no rate yet. */
+export function rateDay(date: string, today: string): string {
+  return date < today ? date : today;
+}
+
+/**
+ * The amount a change gives an expense or a bill dated `date`, or null when it
+ * gives none. The saved rate stays while the currency does, as in the app's forms.
+ */
+export function newMoney(
+  saved: MoneyColumns,
+  args: { new_amount?: number; new_currency?: Currency },
+  date: string,
+  today: string,
+): NewMoney | null {
+  if (args.new_amount === undefined && args.new_currency === undefined) return null;
+  const currency = args.new_currency ?? saved.currency;
+  return {
+    // The number the member typed stays when only the currency was wrong.
+    amount:
+      args.new_amount === undefined
+        ? (saved.original_amount ?? saved.amount)
+        : assertAmount(args.new_amount, "new_amount"),
+    currency,
+    rateDate: currency !== saved.currency && currency !== "RSD" ? rateDay(date, today) : null,
+  };
 }
 
 /** What the member calls an expense, in the app's order (`expenseLabels`), with its day. */
@@ -127,7 +162,7 @@ export function prepareChangeExpense(
     (remove.has("person") && args.new_person) ||
     (remove.has("note") && args.new_note !== undefined)
   ) {
-    throw new ToolError("remove names something this call also sets. Pass one of the two.");
+    throw removeClash();
   }
   // An extra (a tip next to a receipt) takes the rest from what it belongs to.
   if (
@@ -146,23 +181,9 @@ export function prepareChangeExpense(
   const spentOn = args.new_date
     ? assertSpentOn(args.new_date, "new_date", ctx.today)
     : expense.spent_on;
-  const currency = args.new_currency ?? expense.currency;
-  // A bill paid ahead leaves its expense on a day to come, which has no rate yet.
-  const rateDay = spentOn < ctx.today ? spentOn : ctx.today;
   return {
     // A new date alone keeps the saved money and rate, as in the app's form.
-    money:
-      args.new_amount === undefined && args.new_currency === undefined
-        ? null
-        : {
-            // The number the member typed stays when only the currency was wrong.
-            amount:
-              args.new_amount === undefined
-                ? (expense.original_amount ?? expense.amount)
-                : assertAmount(args.new_amount, "new_amount"),
-            currency,
-            rateDate: currency !== expense.currency && currency !== "RSD" ? rateDay : null,
-          },
+    money: newMoney(expense, args, spentOn, ctx.today),
     spent_on: spentOn,
     category_id: args.new_category
       ? resolveByName(ctx.categories, args.new_category, "category").id
@@ -201,9 +222,7 @@ export function planChangeExpense(
       money.currency === "RSD" ? null : (rate ?? expense.exchange_rate),
     );
   const patch: ExpensePatch = {
-    // These four describe one amount, so they go together: two members who
-    // correct it at once never leave one's amount with the other's rate.
-    ...(columns && Object.entries(columns).some(differs) ? columns : {}),
+    ...moneyPatch(expense, columns),
     ...Object.fromEntries(Object.entries(rest).filter(differs)),
   };
   if (Object.keys(patch).length === 0) throw new MemberRefusal("Trošak je već takav.");
@@ -255,13 +274,15 @@ export function changeExpenseResult(input: {
 
 // ──── mark_payment_paid ────
 
-/** A `payments` row as mark_payment_paid reads it. */
+/** A `payments` row as the bill tools read it. */
 export interface StoredBill extends PaymentSeries, MoneyColumns {
   name: string;
   category_id: string | null;
   is_recurring: boolean | null;
   is_variable_amount: boolean;
   is_paid: boolean;
+  /** Null on a paid bill too, when its last instalment was skipped: see `whyClosed`. */
+  paid_date: string | null;
   is_paused: boolean;
 }
 
@@ -287,11 +308,11 @@ export interface PlannedBillPayment {
   nextShown: string | null;
 }
 
-/** `payment_history.amount` is NUMERIC(10, 2), smaller than an expense's. */
+/** `amount` of a bill and of its history is NUMERIC(10, 2), smaller than an expense's. */
 const MAX_BILL_RSD = 1e8;
 
 /** One payment closes it, as in `useMarkPaymentPaid` and `pay_bill`. */
-function isOneTime(bill: StoredBill): boolean {
+export function isOneTime(bill: StoredBill): boolean {
   return !bill.is_recurring || (bill.recurrence_period ?? "one-time") === "one-time";
 }
 
@@ -304,25 +325,46 @@ export function assertBillId(value: string): string {
 }
 
 /**
- * Checks mark_payment_paid and works out what it writes. The call names the
- * due date it pays, so an AI app that repeats a call after a timeout does not
- * pay the next instalment too. The app hides "Označi kao plaćeno" on a paid,
- * paused or cancelled bill; here each is refused with its reason.
+ * Why nothing waits on a bill with `is_paid`. Skipping the last instalment sets
+ * it too, with no `paid_date`, and that one must not be told as paid.
  */
-export function planPayBill(
-  bill: StoredBill,
-  overrides: PaymentOverrideRow[],
-  /** Whether the history already has a payment for `args.due_date`. */
-  paidBefore: boolean,
-  args: PayBillArgs,
-  today: string,
-): PlannedBillPayment {
-  if (bill.is_paid) throw new MemberRefusal(`Plaćanje „${bill.name}" je već plaćeno.`);
-  const byKey = paymentOverridesByKey(overrides);
+export function whyClosed(bill: StoredBill): string {
+  return bill.paid_date
+    ? `Plaćanje „${bill.name}" je već plaćeno`
+    : `Plaćanje „${bill.name}" je završeno, jer je poslednja rata preskočena`;
+}
+
+/** Said when the bill was paid or changed between the read and the write. */
+export function billMovedOn(bill: StoredBill): MemberRefusal {
+  return new MemberRefusal(
+    `Plaćanje „${bill.name}" je upravo neko platio ili izmenio. Pogledaj ponovo šta čeka na plaćanje.`,
+  );
+}
+
+/**
+ * The due date of the instalment a bill waits for, when the call names that one.
+ * Every tool that touches one instalment takes the date `list_payments` shows,
+ * so an AI app that repeats a call after a timeout does not touch the next one
+ * too. The app hides these actions on a paid, paused or cancelled bill; here
+ * each is refused with its reason.
+ */
+export function waitingDueDate(input: {
+  bill: StoredBill;
+  byKey: Map<string, PaymentOverrideRow>;
+  /** The due date the call names. */
+  asked: string;
+  /** Whether the history already has a payment for that date. */
+  paidBefore?: boolean;
+  /** What the member wants, as a refusal ends: "pa se onda <plati>". */
+  verb: string;
+  today: string;
+}): string {
+  const { bill, byKey, verb, today } = input;
+  if (bill.is_paid) throw new MemberRefusal(`${whyClosed(bill)}.`);
   const dueDate = effectivePaymentDueDate(bill.id, bill.due_date, byKey);
-  const asked = assertDate(args.due_date, "due_date");
+  const asked = assertDate(input.asked, "due_date");
   const nextUnpaid = `Sledeći neplaćen rok je ${srDate(dueDate, today)}`;
-  if (paidBefore && asked !== dueDate) {
+  if (input.paidBefore && asked !== dueDate) {
     throw new MemberRefusal(
       sentence(
         `Plaćanje „${bill.name}" sa rokom ${srOnDate(asked, today)} je već plaćeno. ${nextUnpaid}`,
@@ -331,12 +373,12 @@ export function planPayBill(
   }
   if (bill.is_paused) {
     throw new MemberRefusal(
-      `Plaćanje „${bill.name}" je pauzirano. Prvo se nastavi u aplikaciji, pa se onda plati.`,
+      `Plaćanje „${bill.name}" je pauzirano. Prvo se nastavi, pa se onda ${verb}.`,
     );
   }
   if (byKey.get(paymentOverrideKey(bill.id, bill.due_date))?.action === "cancel") {
     throw new MemberRefusal(
-      `Plaćanje „${bill.name}" sa rokom ${srOnDate(dueDate, today)} je otkazano. Prvo se vrati u aplikaciji, pa se onda plati.`,
+      `Plaćanje „${bill.name}" sa rokom ${srOnDate(dueDate, today)} je otkazano. Prvo se vrati u aplikaciji, pa se onda ${verb}.`,
     );
   }
   if (asked < dueDate) {
@@ -347,10 +389,34 @@ export function planPayBill(
     );
   }
   if (asked > dueDate) {
+    // A later instalment, as get_agenda shows it. Told to send the date of the one
+    // that waits, an AI app would touch an instalment the member did not name.
+    if (expandPaymentOccurrences(bill, asked, asked, byKey).length > 0) {
+      throw new MemberRefusal(
+        sentence(
+          `Plaćanje „${bill.name}" sa rokom ${srOnDate(asked, today)} još nije na redu. Prvo čeka ${srDate(dueDate, today)}, pa tek kad se taj rok plati ili preskoči dolazi sledeći`,
+        ),
+      );
+    }
     throw new ToolError(
-      `"${bill.name}" is now due on ${dueDate}, not on ${asked}. A bill is paid one due date at a time: pass the one list_payments shows.`,
+      `"${bill.name}" is now due on ${dueDate}, not on ${asked}. One due date at a time: pass the one list_payments shows.`,
     );
   }
+  return dueDate;
+}
+
+/** Checks mark_payment_paid and works out what it writes. */
+export function planPayBill(
+  bill: StoredBill,
+  overrides: PaymentOverrideRow[],
+  /** Whether the history already has a payment for `args.due_date`. */
+  paidBefore: boolean,
+  args: PayBillArgs,
+  today: string,
+): PlannedBillPayment {
+  const byKey = paymentOverridesByKey(overrides);
+  const asked = args.due_date;
+  const dueDate = waitingDueDate({ bill, byKey, asked, paidBefore, verb: "plati", today });
 
   const usual = bill.original_amount ?? bill.amount;
   if (args.amount === undefined && bill.is_variable_amount) {
@@ -371,9 +437,12 @@ export function planPayBill(
   };
 }
 
-/** The paid amount as its columns. `rate` is that day's NBS rate, null for RSD. */
-export function billMoney(plan: PlannedBillPayment, rate: number | null): MoneyColumns {
-  const money = moneyColumns(plan.amount, plan.currency, rate);
+/** A bill's or a payment's amount as its columns. `rate` is an NBS rate, null for RSD. */
+export function billMoney(
+  given: { amount: number; currency: string },
+  rate: number | null,
+): MoneyColumns {
+  const money = moneyColumns(given.amount, given.currency, rate);
   if (money.amount >= MAX_BILL_RSD) throw new ToolError("amount is too large.");
   return money;
 }
@@ -413,9 +482,7 @@ export function billBookedOn(
     case "paid":
       return answer.due_date ?? plan.dueDate;
     case "changed":
-      throw new MemberRefusal(
-        `Plaćanje „${bill.name}" je upravo neko platio ili izmenio. Pogledaj ponovo šta čeka na plaćanje.`,
-      );
+      throw billMovedOn(bill);
     // The bill has an expense on that day and still waits. Either a payment in
     // an older version of the app was cut off half way, or two instalments were
     // moved to one day. The rows do not say which, so the member does.

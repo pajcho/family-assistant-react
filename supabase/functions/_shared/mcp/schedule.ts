@@ -1,9 +1,10 @@
 // supabase/functions/_shared/mcp/schedule.ts
 //
-// Reminders and repeats as the task and event tools take, check and say them.
-// The choices are the app's own (src/components/tasks/taskDraft.ts and
-// src/components/ui/reminder-select.tsx; schedule.test.ts fails when the two
-// drift): the database would take more, but the app's forms could not show it.
+// Reminders and repeats as the task, event and bill tools take, check and say
+// them. The choices are the app's own (src/components/tasks/taskDraft.ts,
+// src/components/ui/reminder-select.tsx and the payment form; schedule.test.ts
+// fails when the two drift): the database would take more, but the app's forms
+// could not show it.
 //
 // A reminder goes out only in its exact minute, with no catching up
 // (functions/send-due-pushes), so one whose minute has passed is refused
@@ -31,6 +32,8 @@ export const TASK_REMIND_MINUTES = [0, 15, 30, 60, 120] as const;
 export const TASK_REMIND_DAYS = [0, 1, 3, 7, 14] as const;
 /** Minutes before an event starts. */
 export const EVENT_REMIND_MINUTES = [5, 15, 30] as const;
+/** Days before a bill is due, each member's own morning time. 0 is that morning. */
+export const PAYMENT_REMIND_DAYS = [0, 1, 3, 7] as const;
 
 /** `DEFAULT_MORNING_TIME` of send-due-pushes: a member's own time is closed to AI apps. */
 const USUAL_MORNING = "08:00";
@@ -103,6 +106,14 @@ export function eventReminder(minutes: number | undefined, startTime: string | n
   if (minutes === undefined) return null;
   if (!startTime) throw new ToolError("remind_minutes_before needs start_time.");
   return assertChoice(minutes, EVENT_REMIND_MINUTES, "remind_minutes_before", "minutes");
+}
+
+/** A bill's reminder, as the payment form keeps it: a bill has no time, so only days. */
+export function paymentReminder(days: number): ReminderColumns {
+  return {
+    remind_minutes_before: null,
+    remind_days_before: assertChoice(days, PAYMENT_REMIND_DAYS, "remind_days_before", "days"),
+  };
 }
 
 /** The minute a timed reminder goes out; before midnight it lands on the day before. */
@@ -258,6 +269,27 @@ export const REPEAT_EVERY: Record<RepeatUnit, readonly number[]> = {
   month: [1, 2, 3, 6],
 };
 
+/** Every N units the payment form offers. */
+export const PAYMENT_REPEAT_EVERY = {
+  week: [1, 2, 3, 4],
+  month: [1, 2, 3, 6],
+} as const;
+
+/** Throws unless the app's form offers this `every`; the AI app asks with what it offers. */
+export function assertEvery(
+  every: number,
+  unit: RepeatUnit,
+  choices: readonly number[],
+  prefix = "",
+): number {
+  if (!choices.includes(every)) {
+    throw new ToolError(
+      `${prefix}repeat.every: ${every} is not a choice for "${unit}". The app has every ${choices.join(", ")} ${unit}s. Ask the member which one they want.`,
+    );
+  }
+  return every;
+}
+
 const PERIOD: Record<RepeatUnit, Exclude<TaskRecurrencePeriod, "one-time">> = {
   day: "daily",
   week: "weekly",
@@ -288,13 +320,7 @@ export function taskRepeatColumns(
   if (!dueDate) {
     throw new ToolError(`${prefix}repeat needs due_date, the first date. Ask if it is not clear.`);
   }
-  const every = repeat.every ?? 1;
-  const choices = REPEAT_EVERY[repeat.unit];
-  if (!choices.includes(every)) {
-    throw new ToolError(
-      `${prefix}repeat.every: ${every} is not a choice for "${repeat.unit}". The app has every ${choices.join(", ")} ${repeat.unit}s. Ask the member which one they want.`,
-    );
-  }
+  const every = assertEvery(repeat.every ?? 1, repeat.unit, REPEAT_EVERY[repeat.unit], prefix);
   const weekdays = [...new Set(repeat.weekdays ?? [])].map((day) => REPEAT_WEEKDAYS.indexOf(day));
   if (weekdays.length > 0 && repeat.unit !== "week") {
     throw new ToolError(`${prefix}repeat.weekdays goes only with unit "week".`);
@@ -340,6 +366,12 @@ export function firstRepeat(dueDate: string, columns: RepeatColumns, field: stri
   return first.occurrenceDate;
 }
 
+/** "svake 2 nedelje", "svakih 6 meseci": every N weeks or months. */
+export function srEvery(unit: "week" | "month", n: number): string {
+  if (unit === "week") return n === 1 ? "svake nedelje" : `svake ${n} nedelje`;
+  return n === 1 ? "svakog meseca" : n < 5 ? `svaka ${n} meseca` : `svakih ${n} meseci`;
+}
+
 /** "svake 2 nedelje, ponedeljkom i sredom, do 31. decembra 2026.": a repeat as `done` says it. */
 export function srRepeat(columns: RepeatColumns, dueDate: string): string {
   const n = columns.recurrence_interval;
@@ -353,11 +385,11 @@ export function srRepeat(columns: RepeatColumns, dueDate: string): string {
     case "weekly": {
       const days = columns.recurrence_weekdays ?? [mondayFirstDowFor(dueDate)];
       const names = srList(days.map((day) => WEEKDAYS_PLURAL[day]));
-      text = `${n === 1 ? "svake nedelje" : `svake ${n} nedelje`}, ${names}`;
+      text = `${srEvery("week", n)}, ${names}`;
       break;
     }
     case "monthly":
-      text = n === 1 ? "svakog meseca" : n < 5 ? `svaka ${n} meseca` : `svakih ${n} meseci`;
+      text = srEvery("month", n);
   }
   const until = columns.recurrence_until;
   return until ? `${text}, do ${srDay(until)}` : text;
