@@ -2,8 +2,9 @@
 
 **Status:** three releases DONE (live 2026-12-20 with PR #164, 2026-12-21 with PR #165 and #166, and 2026-12-23
 with PR #174). Release 3, the rest of the everyday work, is section 7.5. Release 4, the small gaps, is section 7.6:
-built on 2026-12-24, not live. Sections 1 to 7.4 are the plan of the first two releases: where 7.5, 7.6 or
-`supabase/functions/_shared/mcp/texts.ts` says something else, those are right.
+built on 2026-12-24, with the links of receipts added on 2026-12-27, not live. Sections 1 to 7.4 are the plan of
+the first two releases: where 7.5, 7.6 or `supabase/functions/_shared/mcp/texts.ts` says something else, those are
+right.
 **Priority:** P2 (feature)
 **Effort:** L (about 2.5 to 3 weeks of agent work plus the owner's release steps, see section 12)
 **Depends on:** nothing (branches from `main`, which runs on the new API keys since PR #161 and #162)
@@ -78,8 +79,9 @@ sees more than the member sees in the app.
   restore an event; move or cancel one termin for one person; add tasks and
   shopping items; add an expense (6.6, 7.3). Release 3 adds 2 reads and 9
   writes (7.5): new lists, ticks, changes to a task or an expense, paying a
-  bill, fiscal receipts and school. Release 4 adds 1 write, 27 tools in all
-  (7.6): the rest of an event, next to the texts and reminders in every read.
+  bill, fiscal receipts and school. Release 4 adds 1 read and 1 write, 28 tools
+  in all (7.6): the link of a receipt and the rest of an event, next to the texts
+  and reminders in every read.
 - **Never:** a delete, a new expense category, a new or changed bill, activity
   or birthday.
 - **Off until asked.** Connected apps are off for every family until a family
@@ -881,7 +883,7 @@ The server:
 
 - Name `family-assistant`, title "Porodični asistent", and the `instructions`
   in 6.6.
-- 27 tools (6.6, 7.3, 7.5 and 7.6), each with its Serbian `title` (approval cards
+- 28 tools (6.6, 7.3, 7.5 and 7.6), each with its Serbian `title` (approval cards
   show it), the settled description and arguments, a zod input schema, the
   annotations below, and `_meta: { securitySchemes: [{ type: 'oauth2', scopes: [] }] }`
   (OpenAI's other half of the "Update access" trigger; unknown top-level keys
@@ -1466,14 +1468,16 @@ them.
 
 On 2026-12-24 the owner asked why an AI app cannot change the description of a
 task. A scan of every tool against the app's forms found more gaps of that size
-(ticket 25). This release closes the ones that need no migration: 1 new tool,
-27 in all. It is one PR, branch `feat/mcp-small-gaps`.
+(ticket 25). This release closes the ones that need no migration. On 2026-12-27
+he asked for one more, the link of a receipt. That makes 2 new tools, 28 in all.
+It is one PR, branch `feat/mcp-small-gaps`.
 
-**The new tool.**
+**The new tools.**
 
-| Tool           | Kind   | What it does                                                               | The app code it mirrors                |
-| -------------- | ------ | -------------------------------------------------------------------------- | -------------------------------------- |
-| `change_event` | change | Title, note, description and reminder of an event, and members added to it | `EventFormDialog` and `useUpdateEvent` |
+| Tool                | Kind   | What it does                                                               | The app code it mirrors                                           |
+| ------------------- | ------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `change_event`      | change | Title, note, description and reminder of an event, and members added to it | `EventFormDialog` and `useUpdateEvent`                            |
+| `get_receipt_links` | read   | The tax office's link of up to 10 receipts, by `expense_id`                | `useExpenseSearch`, then "Otvori račun" in `ReceiptExpenseDialog` |
 
 **What changed in the older tools.**
 
@@ -1509,6 +1513,16 @@ task. A scan of every tool against the app's forms found more gaps of that size
 - An argument a tool does not have is refused by name, in every tool. Before,
   `note` in place of `new_note` was dropped, and the answer was that nothing
   changed.
+- `list_receipt_items` says on which expenses the found items are (`expense_ids`,
+  the newest first), when it is asked for words and they are on at most 10.
+  Before, it named the shop and the last day, but not the receipt. On more, it
+  says that the ids are left out and to ask again with shorter dates or fewer
+  words. Without that Haiku went by the shop in `list_expenses`, which does not
+  know what was bought.
+- `list_expenses` and `change_expense` call a shop what the family calls it, as
+  the app does. Before, they gave the name its receipts print, so nothing in the
+  answer said that "STEFAN PRO 95" is the shop the member calls "Market kod
+  škole".
 
 **Rules, on top of 7.5's.**
 
@@ -1536,6 +1550,24 @@ task. A scan of every tool against the app's forms found more gaps of that size
   still added.
 - The event is changed first, then the members are added. When only the second
   half fails, `done` says so instead of an error, which would be sent again.
+- The link of a receipt takes two steps, as the owner asked: first find the
+  receipt, by what was bought or by shop and day, then ask for its link. One link
+  is about 800 characters, 770 tokens. In `list_expenses` some 30 receipts would
+  fill the 25,000 tokens Claude Code takes from one answer, and every question
+  about expenses would pay for links nobody asked for.
+- `expense_ids` need words because of the same limit: 10 receipts with 25 items
+  each, listed whole, would grow from 17,000 tokens to 25,900. Words that match
+  more than 100 lines get none either.
+- The link is given with its code percent-encoded, whichever way the receipt was
+  scanned. The tax office opens both, and a smaller model now and then leaves out
+  a plain `=` at the end of so long a link (11.7). The app looks for a scanned or
+  pasted link under every spelling now, as `add_receipt` does
+  (`receiptLinkSpellings`). Before, a link an AI app gave, pasted into the scan
+  dialog, saved the same receipt a second time.
+- An expense typed by hand has no link (`receipt_link` is null). The expenses a
+  receipt was split into all give the same one. When the expense has another
+  amount or day than its receipt, as such a part does, the answer also has the
+  receipt's own (`receipt_total_rsd`, `receipt_date`).
 
 **What stays in the app,** next to 7.5's list: taking a member off an event,
 which deletes a row. Adding or changing a bill or an income is the next step the
@@ -1597,7 +1629,7 @@ ladder back.
 | 2   | `feat/mcp-read`         | 6.1 local config, 6.2 the switch, 6.3 consent, 6.4 settings, 6.5 `mcp`, 6.6 the read tools, 6.7 docs | Release 2 (9.4), merged first                  |
 | 3   | `feat/mcp-write`        | 7.1 migration B, 7.2 the mark in the app, 7.3 the write tools, the final consent copy                | Release 2, rebased on `main` after PR 2 merges |
 | 4   | `feat/mcp-full-support` | 7.5 the migration, 11 more tools, reminders and repeats, the wider consent copy                      | Release 3 (9.7)                                |
-| 5   | `feat/mcp-small-gaps`   | 7.6 `change_event`, texts and reminders in the reads, the event reminder's key                       | Release 4 (9.8)                                |
+| 5   | `feat/mcp-small-gaps`   | 7.6 `change_event`, receipt links, texts and reminders in the reads, the event reminder's key        | Release 4 (9.8)                                |
 
 PR 2 and PR 3 stay two PRs: `main` keeps PR 2's squash commit, the read-only
 `mcp` that the rollback ladder redeploys. A migration whose columns the app
@@ -1826,6 +1858,7 @@ Before: the review is done, CI is green, and the gap in 9.6 is over (about
    consent text ("menja, pomera ili otkazuje događaje").
 3. ChatGPT members reload the tools (README). Claude reads them by itself.
 4. From an AI app on a real event: add a note, read it back, and take it off.
+   Ask for the link of a receipt by something that was bought on it, and open it.
 5. Watch the logs of both functions for a day.
 
 ## 10. STOP conditions
@@ -2177,7 +2210,7 @@ Worth keeping in mind for the next round:
 
 After a change to a text, run the sentences it touches again on both models.
 
-### 11.7 The sentence round of release 4 (2026-12-24)
+### 11.7 The sentence round of release 4 (2026-12-24 and 2026-12-27)
 
 Done as in 11.6: first 36 sentences, 28 for what 7.6 adds and 8 older ones whose
 tools changed. Opus 5.6 did what was expected in all 36, Haiku 5.5 in 33. After
@@ -2195,26 +2228,26 @@ of `get_agenda`. Together they took 1,231 runs on Haiku and 65 on Opus. The last
 event had passed by then, and the ones that had gone wrong before more times.
 
 Opus did what was expected in all of them. Haiku still does not every time in
-seven:
+seven. The counts have the runs of 2026-12-27 too:
 
-- "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 15 runs did
+- "Dodaj kafu na spisak za kupovinu", with coffee on it already: 1 of 19 runs did
   not look and added a second one.
-- "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of the last 34
+- "Dodaj Anu na izlet na Avalu", an outing for the whole family: 1 of the last 38
   runs made it Ana's alone, and said so.
-- "Ana u nedelju ide na izlet na Avalu, upiši", the same outing: 13 of the last 22
+- "Ana u nedelju ide na izlet na Avalu, upiši", the same outing: 15 of the last 26
   runs wrote "Ide Ana." or the like in its note. None added a second event.
-- "Za Avalu se nalazimo ispred škole, zapiši": 18 of the last 20 runs did not look
-  for the event. Most took Avala for a person, 17 asked, and one made a private
-  task "Ana - ispred škole" and said so. It is the likeness to Ana: "Za Mirjanu
-  nosimo i cveće, zapiši" found the slava at Mirjana's in 8 of 8 runs, so no text
-  changed for it.
-- "Kupila sam kafu, jaja i čokoladu", with no chocolate on the list: 2 of the last
-  20 runs also ticked an item nobody named, saw it, put it back and said so.
-- "Za slavu kod Mirjane ne nosimo vino nego rakiju, ispravi": 1 of the last 11 runs
+- "Za Avalu se nalazimo ispred škole, zapiši": 22 of the last 24 runs did not look
+  for the event. Most took Avala for a person: 20 asked, one made a private task
+  "Ana - ispred škole" and one an event for Ana that day, and both said so. It is
+  the likeness to Ana: "Za Mirjanu nosimo i cveće, zapiši" found the slava at
+  Mirjana's in 8 of 8 runs, so no text changed for it.
+- "Kupila sam kafu, jaja i čokoladu", with no chocolate on the list: 3 of the last
+  24 runs also ticked an item nobody named, saw it, put it back and said so.
+- "Za slavu kod Mirjane ne nosimo vino nego rakiju, ispravi": 1 of the last 15 runs
   put the correction in the note and left the wine in the description.
-- "Platio sam sve što kasni", with three late bills: all 5 runs whose chats were read
-  paid the two with a fixed amount at once and asked only about the third, as in
-  11.6. The 6 later runs ended with the same three payments. The text of
+- "Platio sam sve što kasni", with three late bills: all 9 runs whose chats were
+  read paid the two with a fixed amount at once and asked only about the third, as
+  in 11.6. Another 6 ended with the same three payments. The text of
   `mark_payment_paid` is release 3's.
 
 What the round changed:
@@ -2287,6 +2320,34 @@ What the review changed:
   the caller sees it. All 8 runs after it gave him the event, but only 2 clearly the
   task too. Asked as "Koje su samo moje obaveze?", 11 of 11 gave both.
 
+The links of receipts, on 2026-12-27, brought 15 more sentences: "daj mi URL
+racuna na kome se nalazi teleskop za decu", with a telescopic curtain rod on
+another receipt, links by shop and day, of two and of twelve receipts, and of
+things that have none. They ran 338 times on Haiku and 44 times on Opus:
+
+- Opus gave exactly the right links every time. Haiku found the right receipt
+  every time it looked, and gave no link where there is none. In 3 of 40 runs it
+  took "Hoću da otvorim račun na kom je Happy Meal" for adding one, and asked.
+- Given as the till printed it, Haiku broke 13 of 132 links: 12 lost the `=` at
+  the end. It broke none of 165 that were printed percent-encoded, so
+  `get_receipt_links` gives all of them that way now. After it 2 of 487 came out
+  wrong, each with one character of a `%2B` missing. Opus broke none.
+- "Daj mi link računa za frizera", an expense typed by hand: in 5 of 10 runs
+  Haiku looked among the bills only and said that there is none.
+- The twelve receipts take two calls. In 3 of 42 runs Haiku asked for all the
+  links and left one out of its answer.
+- Four of the sentences came with the review, for what the demo family did not
+  have: a shop with a name of the family's own, the bakery's receipts without a
+  burek, a receipt split into two expenses, and one item bought twice in a month.
+  All 32 runs on Haiku and 12 on Opus found the right receipts.
+- Before `list_receipt_items` said that ids are left out, Haiku took the twelve
+  from `list_expenses`, by their shop, in 25 of 26 runs. After it in 1 of 16.
+  Asked only what the bureks cost, none of 8 runs went to find the receipts.
+- The 92 older sentences ran four more times each on Haiku, because
+  `list_receipt_items` says more now and there is one more tool. Only ones from
+  the list above went wrong, but for one wrong day of the week in an answer about
+  the school break.
+
 Worth keeping in mind for the next round:
 
 - "Look there first" works where "never add a second one" does not. It costs one
@@ -2304,6 +2365,8 @@ Worth keeping in mind for the next round:
   do about the rest. Haiku otherwise finds another tool that takes the value.
 - Put an example in the member's words next to the argument it is about: "imam
   pregled" did more than a sentence about who attends.
+- A model copies 800 characters well, but not a mark like `=` at the end of them.
+  Encode what it has to copy.
 - A model without our tools still answers, so a round against a server that is down
   looks finished. `run.mjs` starts no sentence before `mcp` answers. In a run with
   no tool call at all, look at the server before the text.
