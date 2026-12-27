@@ -22,7 +22,7 @@ import {
 import type { ParsedReceipt } from "../receipt/parse.ts";
 import { assertDate } from "./dates.ts";
 import { type Named, resolveByName } from "./names.ts";
-import { appLinks } from "./reads.ts";
+import { appLinks, type ShopAliasRow, shopNames } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import { quoted, sentence, srAmount, srCount, srDate, srDay, srOnDate, wasNow } from "./serbian.ts";
 import {
@@ -89,10 +89,14 @@ export function assertExpenseId(value: string): string {
 }
 
 /** What the member calls an expense, in the app's order (`expenseLabels`), with its day. */
-function expenseName(expense: StoredExpense, categories: Named[], today: string): string {
-  const category = categories.find((c) => c.id === expense.category_id)?.name;
-  const title = expense.note?.trim() || expense.merchant?.trim() || category || "Trošak";
-  return `„${title}" (${srDate(expense.spent_on, today)}, ${srAmount(expense.amount)} RSD)`;
+function expenseName(
+  expense: StoredExpense,
+  ctx: { categories: Named[]; aliases: ShopAliasRow[]; today: string },
+): string {
+  const category = ctx.categories.find((c) => c.id === expense.category_id)?.name;
+  const shop = shopNames(ctx.aliases)(expense.merchant)?.trim();
+  const title = expense.note?.trim() || shop || category || "Trošak";
+  return `„${title}" (${srDate(expense.spent_on, ctx.today)}, ${srAmount(expense.amount)} RSD)`;
 }
 
 /**
@@ -105,9 +109,9 @@ function expenseName(expense: StoredExpense, categories: Named[], today: string)
 export function prepareChangeExpense(
   expense: StoredExpense,
   args: ChangeExpenseArgs,
-  ctx: { categories: Named[]; members: Named[]; today: string },
+  ctx: { categories: Named[]; members: Named[]; aliases: ShopAliasRow[]; today: string },
 ): PlannedExpenseChange {
-  const name = expenseName(expense, ctx.categories, ctx.today);
+  const name = expenseName(expense, ctx);
   if (
     expense.source === "receipt" &&
     (args.new_amount !== undefined || args.new_currency || args.new_date)
@@ -216,6 +220,7 @@ export function changeExpenseResult(input: {
   patch: ExpensePatch;
   categories: Named[];
   members: Named[];
+  aliases: ShopAliasRow[];
   today: string;
   appUrl: string;
 }) {
@@ -245,9 +250,7 @@ export function changeExpenseResult(input: {
     said.push(wasNow("napomena", quoted(expense.note), quoted(after.note), "bila"));
   }
   return {
-    done: sentence(
-      `Izmenjen trošak ${expenseName(expense, input.categories, today)}: ${said.join("; ")}`,
-    ),
+    done: sentence(`Izmenjen trošak ${expenseName(expense, input)}: ${said.join("; ")}`),
     fix_in_app: appLinks(input.appUrl).expenses,
     expense_id: expense.id,
   };

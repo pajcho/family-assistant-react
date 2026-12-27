@@ -139,6 +139,7 @@ import {
   loadCategories,
   loadLists,
   loadMembers,
+  loadShopAliases,
   OCCURRENCE_COLUMNS,
   type Result,
   row,
@@ -927,9 +928,10 @@ async function listTasks({ db, callerId, appUrl }: Deps, familyId: string, list?
 
 async function listExpenses({ db, appUrl }: Deps, familyId: string, from: string, to: string) {
   assertRange(from, to, 366);
-  const [members, categories, latest, amounts] = await Promise.all([
+  const [members, categories, aliases, latest, amounts] = await Promise.all([
     loadMembers(db, familyId),
     loadCategories(db, familyId),
+    loadShopAliases(db, familyId),
     db
       .from("expenses")
       .select(
@@ -958,6 +960,7 @@ async function listExpenses({ db, appUrl }: Deps, familyId: string, from: string
     to,
     members,
     categories,
+    aliases,
     rows: rows(latest),
     totalRsd: amounts.reduce((sum, e) => sum + Number(e.amount), 0),
     count: amounts.length,

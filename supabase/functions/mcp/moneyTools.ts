@@ -43,11 +43,7 @@ import {
   type StoredReceipt,
 } from "../_shared/mcp/moneyChanges.ts";
 import { resolveByName } from "../_shared/mcp/names.ts";
-import {
-  type ReceiptItemRow,
-  receiptItemsAnswer,
-  type ShopAliasRow,
-} from "../_shared/mcp/receiptItems.ts";
+import { type ReceiptItemRow, receiptItemsAnswer } from "../_shared/mcp/receiptItems.ts";
 import { MemberRefusal, ToolError } from "../_shared/mcp/results.ts";
 import { READ_TOOL_TEXTS, WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
 import { namedMembers, oneLine } from "../_shared/mcp/writes.ts";
@@ -63,6 +59,7 @@ import {
   fetchRate,
   loadCategories,
   loadMembers,
+  loadShopAliases,
   row,
   rows,
   today,
@@ -135,19 +132,6 @@ export function registerMoneyTools(server: McpServer, deps: Deps): void {
   );
 }
 
-/** The family's own names for shops, for all of them or for one. */
-async function loadShopAliases(
-  db: Db,
-  familyId: string,
-  merchant?: string,
-): Promise<ShopAliasRow[]> {
-  const query = db
-    .from("merchant_aliases")
-    .select("merchant, display_name")
-    .eq("family_id", familyId);
-  return rows(await (merchant === undefined ? query : query.eq("merchant", merchant)));
-}
-
 /** The lines expenses claim, dated by their expense, as the ledger counts them. */
 async function listReceiptItems(
   { db, appUrl }: Deps,
@@ -183,7 +167,7 @@ async function changeExpense(
   args: ChangeExpenseArgs,
 ) {
   const id = assertExpenseId(expenseId);
-  const [found, allMembers, categories] = await Promise.all([
+  const [found, allMembers, categories, aliases] = await Promise.all([
     db
       .from("expenses")
       .select(EXPENSE_COLUMNS)
@@ -192,13 +176,14 @@ async function changeExpense(
       .maybeSingle(),
     loadMembers(db, familyId),
     loadCategories(db, familyId),
+    loadShopAliases(db, familyId),
   ]);
   const expense = row(found) as StoredExpense | null;
   if (!expense) throw noSuchExpense(expenseId);
 
   const members = namedMembers(allMembers);
-  const day = today();
-  const planned = prepareChangeExpense(expense, args, { categories, members, today: day });
+  const ctx = { categories, members, aliases, today: today() };
+  const planned = prepareChangeExpense(expense, args, ctx);
   const rate = planned.money?.rateDate
     ? await fetchRate(
         authorization,
@@ -219,7 +204,7 @@ async function changeExpense(
       .eq("source", expense.source)
       .select("id"),
   );
-  return changeExpenseResult({ expense, patch, categories, members, today: day, appUrl });
+  return changeExpenseResult({ expense, patch, ...ctx, appUrl });
 }
 
 const BILL_COLUMNS =

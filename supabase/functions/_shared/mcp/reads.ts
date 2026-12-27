@@ -2,7 +2,7 @@
 //
 // What the read tools answer (plan 019, 6.6), built from rows the shell
 // (functions/mcp/index.ts) has already fetched with the member's own token. The
-// two newer reads have their own files: receiptItems.ts and schoolDays.ts.
+// newer reads have their own files: receiptItems.ts and schoolDays.ts.
 // Each answer mirrors an app screen, so an AI app and the app never disagree:
 // `get_agenda` is `useAgenda`, `list_expenses` and `get_budget_month` are the
 // Money and Budget pages, `search` is the global search. Two answers hold more
@@ -163,6 +163,12 @@ export interface ExpenseRow {
   source: string;
 }
 
+/** The name a family gave a shop, by the one its receipts print. */
+export interface ShopAliasRow {
+  merchant: string;
+  display_name: string;
+}
+
 // ──── Shared bits ────
 
 /** The app's display name: the first name, else the last name (src/utils/identity.ts). */
@@ -179,6 +185,12 @@ function namesById(members: MemberRow[]): Map<string, string> {
 
 function namesOf(ids: string[], names: Map<string, string>): string[] {
   return ids.map((id) => names.get(id) ?? id);
+}
+
+/** The family's own name for a shop, or the one its receipts print. */
+export function shopNames(aliases: ShopAliasRow[]): (merchant: string | null) => string | null {
+  const names = new Map(aliases.map((a) => [a.merchant, a.display_name]));
+  return (merchant) => names.get(merchant ?? "") ?? merchant;
 }
 
 function group<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -869,6 +881,7 @@ export interface ExpensesInput {
   to: string;
   members: MemberRow[];
   categories: CategoryRow[];
+  aliases: ShopAliasRow[];
   /** Newest first, at most EXPENSE_ROW_LIMIT + 1 rows, so a cut can be told. */
   rows: ExpenseRow[];
   /** Every amount in the range, for the total. */
@@ -879,6 +892,7 @@ export interface ExpensesInput {
 export function expensesAnswer(input: ExpensesInput) {
   const names = namesById(input.members);
   const categories = new Map(input.categories.map((c) => [c.id, c.name]));
+  const shopName = shopNames(input.aliases);
   const truncated = input.rows.length > EXPENSE_ROW_LIMIT;
   return {
     from: input.from,
@@ -894,7 +908,7 @@ export function expensesAnswer(input: ExpensesInput) {
       category: e.category_id ? (categories.get(e.category_id) ?? null) : null,
       person: e.person_id ? (names.get(e.person_id) ?? null) : null,
       note: e.note,
-      ...(e.merchant ? { merchant: e.merchant } : {}),
+      ...(e.merchant ? { merchant: shopName(e.merchant) } : {}),
       source: e.source,
     })),
   };

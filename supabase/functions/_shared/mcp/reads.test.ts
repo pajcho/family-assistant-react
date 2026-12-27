@@ -846,6 +846,7 @@ describe("list_expenses", () => {
       to: "2026-12-31",
       members,
       categories: [{ id: "c1", name: "Hrana", monthly_limit: null }],
+      aliases: [],
       rows,
       totalRsd: 1_000_000,
       count: 4000,
@@ -871,6 +872,7 @@ describe("list_expenses", () => {
       to: "2026-12-31",
       members,
       categories: [],
+      aliases: [],
       rows: [
         {
           ...expense(0),
@@ -890,6 +892,24 @@ describe("list_expenses", () => {
       original_amount: 100,
       rate: 117.17,
     });
+  });
+
+  it("calls a shop what the family calls it, and any other what its receipts print", () => {
+    const answer = expensesAnswer({
+      appUrl: APP,
+      from: "2026-12-01",
+      to: "2026-12-31",
+      members,
+      categories: [],
+      aliases: [{ merchant: "STEFAN PRO 95", display_name: "Market kod škole" }],
+      rows: [
+        { ...expense(0), merchant: "STEFAN PRO 95" },
+        { ...expense(1), merchant: "MAXI" },
+      ],
+      totalRsd: 201,
+      count: 2,
+    });
+    expect(answer.expenses.map((e) => e.merchant)).toEqual(["Market kod škole", "MAXI"]);
   });
 });
 

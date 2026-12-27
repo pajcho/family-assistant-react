@@ -62,7 +62,8 @@ const IN_EUR: StoredExpense = {
 /** The money columns of an amount in dinars, besides the amount. */
 const RSD = { currency: "RSD", original_amount: null, exchange_rate: null };
 
-const CTX = { categories: CATEGORIES, members: MEMBERS, today: TODAY };
+const ALIASES = [{ merchant: "STEFAN PRO 95", display_name: "Market kod škole" }];
+const CTX = { categories: CATEGORIES, members: MEMBERS, aliases: ALIASES, today: TODAY };
 
 /** The whole change as the shell runs it: the patch, `done`, and the rate it asked for. */
 function change(expense: StoredExpense, args: ChangeExpenseArgs, rate: number | null = null) {
@@ -166,6 +167,14 @@ describe("change_expense", () => {
         'Trošak „Lidl" (subota 19. decembra, 3200 RSD) je sa fiskalnog računa: iznos i datum uzima od njega. Mogu da se promene samo kategorija, osoba i napomena. Za drugi iznos ili datum obriši ga u aplikaciji, pa ga upiši ručno. Ništa nije promenjeno.',
       );
     }
+  });
+
+  it("calls the shop what the family calls it, as list_expenses does", () => {
+    const renamed = { ...EXPENSE, source: "receipt", merchant: "STEFAN PRO 95", note: null };
+    expect(change(renamed, { new_category: "Kuća" }).done).toMatch(
+      /^Izmenjen trošak „Market kod škole"/,
+    );
+    expect(() => change(renamed, { new_amount: 1 })).toThrow('Trošak „Market kod škole"');
   });
 
   it("leaves an expense made by a bill to the app, but not one whose bill is gone", () => {

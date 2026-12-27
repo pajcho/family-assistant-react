@@ -10,7 +10,7 @@
 
 import { transliterateToLatin } from "../receipt/transliterate.ts";
 import { foldLoose } from "./names.ts";
-import { appLinks } from "./reads.ts";
+import { appLinks, type ShopAliasRow, shopNames } from "./reads.ts";
 import { ToolError } from "./results.ts";
 
 /** A receipt line an expense claims; a line nobody claimed is not family spending. */
@@ -20,11 +20,6 @@ export interface ReceiptItemRow {
   quantity: number | null;
   total: number;
   expenses: { spent_on: string; merchant: string | null };
-}
-
-export interface ShopAliasRow {
-  merchant: string;
-  display_name: string;
 }
 
 /** At most this many item rows in one answer; every month's total still covers them all. */
@@ -65,9 +60,8 @@ const cents = (value: number) => Math.round(value * 100) / 100;
 export function receiptItemsAnswer(input: ReceiptItemsInput) {
   const words = foldedWords(input.words ?? []);
   const [shop] = input.shop ? foldedWords([input.shop]) : [null];
-  const aliases = new Map(input.aliases.map((a) => [a.merchant, a.display_name]));
-  const shopName = (row: ReceiptItemRow) =>
-    aliases.get(row.expenses.merchant ?? "") ?? row.expenses.merchant ?? null;
+  const nameOf = shopNames(input.aliases);
+  const shopName = (row: ReceiptItemRow) => nameOf(row.expenses.merchant);
 
   const inShop = input.rows.filter(
     (row) =>
