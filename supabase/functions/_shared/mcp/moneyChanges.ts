@@ -499,6 +499,15 @@ export function sameReceipt(a: string, b: string): boolean {
   return code(a) === code(b);
 }
 
+/**
+ * That address the way an AI app copies it best: "+", "/" and "=" of its code
+ * percent-encoded. A smaller model now and then leaves out a plain "=" at the
+ * end of the 800 characters, but not "%3D".
+ */
+export function receiptLinkToCopy(link: string): string {
+  return link.replace(/(?<=[?&]vl=)[^&]+/, (code) => code.replace(/[+/=]/g, encodeURIComponent));
+}
+
 /** A receipt the family already has, with who claimed its lines. */
 export interface StoredReceipt {
   receipt_url: string;

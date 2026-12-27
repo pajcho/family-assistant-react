@@ -1,7 +1,7 @@
 // supabase/functions/mcp/moneyTools.ts
 //
-// The money tools besides the plain reads and add_expense: the items on
-// scanned receipts, a change to an expense, paying a bill and saving a fiscal
+// The money tools besides the plain reads and add_expense: items and links of
+// saved receipts, a change to an expense, paying a bill and saving a fiscal
 // receipt. The rules and the answers are in _shared/mcp/moneyChanges.ts and
 // _shared/mcp/receiptItems.ts; this file loads the rows and sends the planned
 // writes. Deleting an expense and undoing a payment stay in the app.
@@ -43,7 +43,13 @@ import {
   type StoredReceipt,
 } from "../_shared/mcp/moneyChanges.ts";
 import { resolveByName } from "../_shared/mcp/names.ts";
-import { type ReceiptItemRow, receiptItemsAnswer } from "../_shared/mcp/receiptItems.ts";
+import {
+  type ReceiptItemRow,
+  receiptItemsAnswer,
+  receiptLinkIds,
+  type ReceiptLinkRow,
+  receiptLinksAnswer,
+} from "../_shared/mcp/receiptItems.ts";
 import { MemberRefusal, ToolError } from "../_shared/mcp/results.ts";
 import { READ_TOOL_TEXTS, WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
 import { namedMembers, oneLine } from "../_shared/mcp/writes.ts";
@@ -81,6 +87,14 @@ export function registerMoneyTools(server: McpServer, deps: Deps): void {
       shop: z.string().optional().describe(r.list_receipt_items.args.shop),
     }),
     (family, args) => listReceiptItems(deps, family, args),
+  );
+
+  readTool(
+    server,
+    deps,
+    "get_receipt_links",
+    z.object({ expense_ids: z.array(z.string()).describe(r.get_receipt_links.args.expense_ids) }),
+    (family, args) => getReceiptLinks(deps, family, args.expense_ids),
   );
 
   writeTool(
@@ -143,7 +157,7 @@ async function listReceiptItems(
     allPages<ReceiptItemRow>((start, end) =>
       db
         .from("receipt_items")
-        .select("receipt_id, name, quantity, total, expenses!inner(spent_on, merchant)")
+        .select("receipt_id, name, quantity, total, expenses!inner(id, spent_on, merchant)")
         .eq("family_id", familyId)
         .gte("expenses.spent_on", args.from)
         .lte("expenses.spent_on", args.to)
@@ -154,6 +168,20 @@ async function listReceiptItems(
     loadShopAliases(db, familyId),
   ]);
   return receiptItemsAnswer({ ...args, appUrl, rows: items, aliases });
+}
+
+async function getReceiptLinks({ db }: Deps, familyId: string, expenseIds: string[]) {
+  const ids = receiptLinkIds(expenseIds);
+  const [found, aliases] = await Promise.all([
+    db
+      .from("expenses")
+      .select("id, spent_on, amount, merchant, receipt_url, receipts(total_amount, issued_on)")
+      .eq("family_id", familyId)
+      .in("id", ids)
+      .overrideTypes<ReceiptLinkRow[], { merge: false }>(),
+    loadShopAliases(db, familyId),
+  ]);
+  return receiptLinksAnswer(ids, rows(found), aliases);
 }
 
 const EXPENSE_COLUMNS =

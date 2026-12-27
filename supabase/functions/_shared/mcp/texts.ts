@@ -100,7 +100,7 @@ export const READ_TOOL_TEXTS = {
   list_receipt_items: {
     title: "Stavke sa računa",
     description:
-      'What was bought, from the saved fiscal receipts between two dates: items whose name contains any of the words, by month, with quantity and total. Names are as the shop prints them ("PIVO JELEN 0.5L", "LAV PREMIUM LIM"), so pass several words, the brands too, and drop a match that is something else. Only fiscal receipts have items; every other expense is in list_expenses.',
+      'What was bought, from the saved fiscal receipts between two dates: items whose name contains any of the words, by month, with quantity and total. Names are as the shop prints them ("PIVO JELEN 0.5L", "LAV PREMIUM LIM"), so pass several words, the brands too, and drop a match that is something else. Only fiscal receipts have items; every other expense is in list_expenses. When the words are on at most 10 receipts, expense_ids says on which: get_receipt_links gives their links.',
     args: {
       from: "YYYY-MM-DD",
       to: "YYYY-MM-DD, at most a year after from.",
@@ -108,6 +108,12 @@ export const READ_TOOL_TEXTS = {
         'Any of these, each from the start of a word, e.g. ["pivo", "jelen", "lav"]. Leave out for every item.',
       shop: "Only this shop: a word from its name.",
     },
+  },
+  get_receipt_links: {
+    title: "Linkovi računa",
+    description:
+      "The tax office's page of fiscal receipts, when the member asks for a receipt's link or wants to open it. First find the receipt, by what was bought with list_receipt_items or by shop and date with list_expenses, then pass its expense_id. Give the member the whole link, unchanged.",
+    args: { expense_ids: "At most 10, from list_receipt_items or list_expenses." },
   },
   get_school: {
     title: "Škola",
