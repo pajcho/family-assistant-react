@@ -59,7 +59,8 @@ bills are due, what is left of the budget. The AI app acts as that one signed-in
 exactly what the member sees in the app.
 
 - **It reads** the calendar, activities, school days and breaks, tasks, payments, expenses, the
-  items on saved fiscal receipts and the budget, with their descriptions, notes and reminders.
+  items on saved fiscal receipts and the budget, with their descriptions, notes and reminders. It
+  also gives the link of a saved receipt.
 - **It adds** events, lists, tasks (also with a reminder or a repeat), shopping items, expenses,
   and a fiscal receipt from the link in its QR code.
 - **It changes** what is already there: changes, moves or cancels an event, moves or cancels a
