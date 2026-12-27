@@ -768,7 +768,10 @@ export type ListScope = "personal" | "family";
 export interface List {
   id: string;
   family_id: string;
-  /** Creator of the list - also used as the access guard for personal scope. */
+  /**
+   * The login of the creator, or of the admin who turned that login off. Also
+   * used as the access guard for personal scope.
+   */
   owner_id: string;
   /** Who last modified the list (metadata or items inside it). */
   updated_by_id: string | null;
@@ -832,7 +835,7 @@ export interface Task {
   /** Null for a standalone task - it lands in the Inbox smart list. */
   list_id: string | null;
   family_id: string;
-  /** Creator, and the access guard for a listless personal task. */
+  /** As `List.owner_id`, and the access guard for a listless personal task. */
   owner_id: string | null;
   scope: TaskScope;
   name: string;

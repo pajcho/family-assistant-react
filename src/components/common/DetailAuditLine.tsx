@@ -64,8 +64,7 @@ export function DetailAuditLine({ row, onOpenHistory, className }: DetailAuditLi
   // A bare "izmenjeno pre 3 dana" after "Dodato: Marija" reads as Marija's own
   // edit. NULL means that nobody knows who made it, as a rule somebody who was
   // removed from the family since, and then the line says so. An id without a
-  // name stays bare: on a task it may be a child in kid mode, whose login is
-  // not a member.
+  // name stays bare: the members may not be loaded yet.
   const editedBy = sameAuthor
     ? null
     : (editor ?? (creator && row.updated_by_id === null ? "nepoznat korisnik" : null));
