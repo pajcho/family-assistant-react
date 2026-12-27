@@ -18,11 +18,12 @@
 //          CASCADE (family_admin migration), so the single UPDATE cascades. If
 //          the re-key fails we delete the just-created auth user to avoid an
 //          orphaned login with no profile.
-// disable: tear down kid mode if it is on (shared with kid-access) -> re-home
-//          the member's lists to the admin (lists.owner_id cascades on
-//          auth-user delete, which would otherwise drop their lists) → delete
-//          the auth user. The profile row survives (its FK to auth.users was
-//          dropped long ago) and becomes a login-less member again.
+// disable: tear down kid mode if it is on (shared with kid-access) -> give the
+//          member's lists and tasks to the admin, but delete their "Samo ja"
+//          tasks that are in no list (a login that still owns a list or a task
+//          cannot be deleted) → delete the auth user. The profile row survives
+//          (its FK to auth.users was dropped long ago) and becomes a login-less
+//          member again.
 //
 // Kid mode and a real login are mutually exclusive, and BOTH directions are
 // enforced here: `create` refuses a member who has kid mode on, and `disable`
@@ -193,9 +194,29 @@ async function disableLogin(
   const teardown = await tearDownKidAccess(admin, profileId);
   if (!teardown.ok) return json({ error: teardown.error }, 500);
 
-  // Preserve lists: re-home ownership to the admin before deleting the auth
-  // user (lists.owner_id ON DELETE CASCADE would otherwise drop them).
-  await admin.from("lists").update({ owner_id: callerId }).eq("owner_id", profileId);
+  // Their lists go to the admin, and so do their tasks that are for the family
+  // or in a list. Their "Samo ja" tasks in no list are deleted, as the dialog
+  // in the app says. The database does not delete a login that still owns a
+  // list or a task, so nothing else goes with it, and after an error a second
+  // press finishes the job.
+  const { error: listsError } = await admin
+    .from("lists")
+    .update({ owner_id: callerId })
+    .eq("owner_id", profileId);
+  if (listsError) return json({ error: listsError.message }, 500);
+  const { error: tasksError } = await admin
+    .from("tasks")
+    .update({ owner_id: callerId })
+    .eq("owner_id", profileId)
+    .or("scope.eq.family,list_id.not.is.null");
+  if (tasksError) return json({ error: tasksError.message }, 500);
+  const { error: privateError } = await admin
+    .from("tasks")
+    .delete()
+    .eq("owner_id", profileId)
+    .eq("scope", "personal")
+    .is("list_id", null);
+  if (privateError) return json({ error: privateError.message }, 500);
 
   const del = await admin.auth.admin.deleteUser(profileId);
   if (del.error) return json({ error: del.error.message }, 500);
