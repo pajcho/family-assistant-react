@@ -24,6 +24,7 @@ import {
   type StoredExpense,
   type StoredReceipt,
 } from "./moneyChanges.ts";
+import { receiptLinkSpellings } from "@/utils/receiptLink";
 
 const APP = "https://pajcho.github.io/family-assistant-react";
 /** A Sunday. */
@@ -492,6 +493,8 @@ describe("add_receipt", () => {
       expect(receiptLink(`${link}&utm=1`)).toBe(link);
       expect(receiptLinkPattern(link).replace(/%+/g, "%")).toBe(`${page}A1%b%c%`);
       for (const other of spellings) expect(sameReceipt(link, other)).toBe(true);
+      // The app looks for it under the same ones.
+      expect(receiptLinkSpellings(link).sort()).toEqual([...spellings].sort());
     }
     // A "+" that arrived decoded.
     expect(receiptLink(`${page}A1%2Fb c==`)).toBe(`${page}A1%2Fb+c==`);

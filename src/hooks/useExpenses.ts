@@ -6,6 +6,7 @@ import type { Expense, Receipt, ReceiptItem } from "@/types/database";
 import type { ParsedReceiptItem } from "@/hooks/useReceiptImport";
 import { supabase } from "@/lib/supabase";
 import { useProfile } from "@/hooks/useProfile";
+import { receiptLinkSpellings } from "@/utils/receiptLink";
 
 /**
  * Expenses ledger hooks (Faza 3/4) - backed by TanStack Query. The list query
@@ -327,7 +328,8 @@ export async function fetchReceiptByUrl(receiptUrl: string): Promise<ReceiptWith
   const { data, error } = await supabase
     .from("receipts")
     .select("*, receipt_items(*), expenses(*)")
-    .eq("receipt_url", receiptUrl)
+    .in("receipt_url", receiptLinkSpellings(receiptUrl))
+    .limit(1)
     .maybeSingle();
   if (error || !data) return null;
   return shapeReceiptEmbed(data as ReceiptEmbedRow);
@@ -819,7 +821,7 @@ export async function fetchExpenseByReceiptUrl(
     .from("expenses")
     .select("*")
     .eq("family_id", familyId)
-    .eq("receipt_url", receiptUrl)
+    .in("receipt_url", receiptLinkSpellings(receiptUrl))
     .limit(1)
     .maybeSingle();
   if (error) return null;

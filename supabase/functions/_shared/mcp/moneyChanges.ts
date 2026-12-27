@@ -484,8 +484,8 @@ export function receiptLink(url: string): string | null {
 /**
  * A LIKE pattern for every spelling of that address. Tills print "+", "/" and
  * "=" as they are, as "%2B" or as "%2b", and the tax office opens each, so a
- * receipt the family has is looked for under all of them. The app compares the
- * link as scanned, so what is stored stays as it came.
+ * receipt the family has is looked for under all of them, as in the app
+ * (`receiptLinkSpellings`). What is stored stays as it came.
  */
 export function receiptLinkPattern(link: string): string {
   const code = link.slice(RECEIPT_PAGE.length);
