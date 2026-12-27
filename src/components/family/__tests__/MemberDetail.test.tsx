@@ -100,6 +100,7 @@ describe("MemberDetail: turning a login off", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Ugasiti nalog?")).toBeInTheDocument();
     expect(within(dialog).getByText(/^Jelena više neće moći da se prijavi/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/zadaci „Samo ja" .+ trajno obrisani\.$/)).toBeInTheDocument();
     expect(h.disableLogin).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Odustani" }));
