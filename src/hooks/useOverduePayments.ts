@@ -12,10 +12,11 @@ import { effectivePaymentDueDate, isPaymentOverdue } from "@/utils/payment";
  * occurrence's effective due date already slipped before today. One row per
  * payment (the current live occurrence), oldest first.
  *
- * Sits beside `useAgenda` rather than inside it: overdue lives BEFORE any agenda
- * window (`[today, …]`), so it isn't "in range". The underlying payment queries
- * are shared via React Query's cache, so calling both in a tab costs no extra
- * fetch. The dashboard renders these in the overdue section above today.
+ * Sits beside `useAgenda` rather than inside it: overdue shows in full, however
+ * old it is, while an agenda window holds only its own dates. The underlying
+ * payment queries are shared via React Query's cache, so calling both in a tab
+ * costs no extra fetch. The dashboard renders these in the overdue section
+ * above today.
  */
 export interface UseOverduePaymentsResult {
   items: AgendaItem[];

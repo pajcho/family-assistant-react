@@ -13,8 +13,8 @@ import { stavkeLabel } from "@/utils/plural";
  * swiping, no scroll-spy. It answers "how loaded is the rest of my week" at a
  * glance - up to three load dots per day - and hands off to Kalendar's agenda
  * for the actual day. Today is the only day marked as selected; past days of
- * the current week are dimmed and not tappable, because the agenda starts at
- * today (the rule that upcoming starts TODAY).
+ * the current week are dimmed and not tappable, because the question is about
+ * the rest of the week.
  */
 
 /** Monday-first three-letter weekday labels - the app-wide abbreviation. */
