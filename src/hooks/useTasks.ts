@@ -648,8 +648,8 @@ export function useCreateTask() {
         // Unfiled until categorize-tasks answers, same as the inserted row.
         category: null,
         category_confidence: null,
-        // Audit columns reference `auth.users`, not `profiles`, so this is the
-        // auth uid - exactly what `set_task_defaults()` will stamp server-side.
+        // An adult's auth uid is the id of their profile too, and it is what
+        // `set_task_defaults()` will stamp server-side.
         created_by_id: user?.id ?? null,
         updated_by_id: user?.id ?? null,
         created_at: nowIso,

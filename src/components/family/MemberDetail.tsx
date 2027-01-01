@@ -251,16 +251,16 @@ export function MemberDetail({
         onCreated={onMemberReplaced}
       />
 
-      {/* Turning a login off deletes the member's auth user (see
-          `useDisableMemberLogin`), so it asks first, like the other
-          destructive actions here. */}
+      {/* Turning a login off deletes the member's auth user and their "Samo ja"
+          tasks that are in no list (see `useDisableMemberLogin`), so it asks
+          first, like the other destructive actions here. */}
       <ConfirmDialog
         open={confirm === "disable-login"}
         onOpenChange={(open) => {
           if (!open) setConfirm(null);
         }}
         title="Ugasiti nalog?"
-        message={`${name} više neće moći da se prijavi i odjaviće se sa svih uređaja. Ostaje u porodici sa svim aktivnostima, a nov nalog možeš da napraviš kad zatreba.`}
+        message={`${name} više neće moći da se prijavi i odjaviće se sa svih uređaja. Ostaje u porodici sa svim aktivnostima, a nov nalog možeš da napraviš kad zatreba. Lične liste prelaze kod tebe, a zadaci „Samo ja" koji nisu ni na jednoj listi biće trajno obrisani.`}
         confirmLabel="Ugasi nalog"
         loading={disableLogin.isPending}
         onConfirm={() =>

@@ -16,8 +16,9 @@ import { readFunctionsError } from "@/utils/functionsError";
  * `create` re-keys the member's `profiles.id` to the new auth user's id so all
  * their history (activities, timetable, shifts) carries over - see the Edge
  * Function and the `ON UPDATE CASCADE` FKs in the family_admin migration.
- * `disable` deletes the auth user; the profile row survives as a login-less
- * member (the FK to auth.users was dropped long ago).
+ * `disable` gives the member's lists and tasks to the caller, deletes their
+ * "Samo ja" tasks that are in no list, and then the auth user; the profile row
+ * survives as a login-less member (the FK to auth.users was dropped long ago).
  */
 
 type FnResult = { ok?: boolean; error?: string; id?: string };
