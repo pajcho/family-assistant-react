@@ -6,6 +6,7 @@ import { ResponsiveDialogContent, ResponsiveDialogFooter } from "@/components/ui
 import { SheetStackHeader, SheetStackViews, useSheetStack } from "@/components/common/SheetStack";
 import { Button } from "@/components/ui/button";
 import { FieldGroupLabel, FormInput } from "@/components/common/FormControls";
+import { CategoryIconPicker } from "@/components/budget/CategoryIconPicker";
 import {
   CATEGORY_COLORS,
   CATEGORY_ICON_KEYS,
@@ -310,34 +311,11 @@ export function CategoriesSheet({ open, onOpenChange }: CategoriesSheetProps) {
                   </div>
                 </div>
 
-                <div>
-                  <FieldGroupLabel>Ikonica</FieldGroupLabel>
-                  <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-10">
-                    {CATEGORY_ICON_KEYS.map((key) => {
-                      const Icon = categoryIcon(key);
-                      const selected = editor.icon === key;
-                      return (
-                        <button
-                          type="button"
-                          key={key}
-                          aria-label={`Ikonica ${key}`}
-                          aria-pressed={selected}
-                          onClick={() => setEditor((s) => (s ? { ...s, icon: key } : s))}
-                          className={cn(
-                            "flex aspect-square min-h-11 items-center justify-center rounded-md border transition-colors",
-                            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                            selected
-                              ? "border-accent bg-accent-soft"
-                              : "border-border bg-card hover:bg-muted",
-                          )}
-                          style={selected ? { color: editor.color } : undefined}
-                        >
-                          <Icon className="size-4" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                <CategoryIconPicker
+                  value={editor.icon}
+                  color={editor.color}
+                  onChange={(icon) => setEditor((s) => (s ? { ...s, icon } : s))}
+                />
 
                 <div>
                   <FieldGroupLabel>
