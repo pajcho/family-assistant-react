@@ -163,8 +163,9 @@ export function isPaymentOccurrenceCanceled(
  * The live occurrence keys on `payment.due_date`, which advances as instalments
  * are paid/canceled, so an unpaid payment whose anchor already slipped into the
  * past is overdue. Reschedules move the effective date (a payment pushed to the
- * future is no longer overdue). Drives the dashboard's overdue section -
- * past events/activities are NOT overdue, they simply happened.
+ * future is no longer overdue). Drives the dashboard's overdue section and the
+ * late bills on top of the payments page - past events/activities are NOT
+ * overdue, they simply happened.
  */
 export function isPaymentOverdue(
   payment: Pick<Payment, "id" | "due_date" | "is_paid" | "is_paused">,

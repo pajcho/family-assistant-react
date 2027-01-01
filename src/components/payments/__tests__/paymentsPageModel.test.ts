@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { computeCombinedList, computeSummary } from "@/components/payments/paymentsPageModel";
-import type { Payment, PaymentHistory } from "@/types/database";
+import {
+  computeCombinedList,
+  computeOverdueList,
+  computeSummary,
+} from "@/components/payments/paymentsPageModel";
+import type { Payment, PaymentHistory, PaymentOverride } from "@/types/database";
+import { overrideKey } from "@/utils/payment";
 
-/**
- * Paying or skipping the last instalment of a limited bill leaves two rows
- * behind: the bill itself, now closed, and the instalment's history entry. The
- * month view has to list and count that instalment once, as what really
- * happened to it.
- *
- * Imports the pure module - CI has no Supabase env.
- */
+/** Imports the pure module - CI has no Supabase env. */
 
 const CLOSED_AT = "2026-12-20T09:00:00+00:00";
 
@@ -88,6 +86,12 @@ function view(selectedMonth: string, payments: Payment[], history: PaymentHistor
 
 const monthTotals = (paidTotal: number) => ({ type: "month", paidTotal, unpaidTotal: 0 });
 
+/**
+ * Paying or skipping the last instalment of a limited bill leaves two rows
+ * behind: the bill itself, now closed, and the instalment's history entry. The
+ * month view has to list and count that instalment once, as what really
+ * happened to it.
+ */
 describe("the last instalment of a limited bill", () => {
   it.each([
     ["on its due date", "2026-12-22"],
@@ -142,5 +146,61 @@ describe("a paid one-time bill", () => {
       rows: ["payment 2026-12-22"],
       summary: monthTotals(2500),
     });
+  });
+});
+
+/**
+ * The banner on Danas counts the late bills of every month and opens the page on
+ * the current one, so that one has to have them all.
+ */
+describe("the late bills", () => {
+  const unpaid = (name: string, due_date: string) =>
+    bill({ id: name, name, due_date, is_paid: false, paid_date: null });
+  const payments = [
+    unpaid("January", "2027-01-05"),
+    unpaid("not late yet", "2027-01-22"),
+    unpaid("December", "2026-12-22"),
+    unpaid("November", "2026-11-22"),
+  ];
+
+  /** The block for one month on January 10, as "name date". */
+  function late(selectedMonth: string, moved: Record<string, string> = {}) {
+    const overridesByKey = new Map(
+      payments
+        .filter((p) => moved[p.name])
+        .map((p) => [
+          overrideKey(p.id, p.due_date),
+          { action: "reschedule", override_date: moved[p.name] } as PaymentOverride,
+        ]),
+    );
+    return computeOverdueList({
+      payments,
+      selectedMonth,
+      overridesByKey,
+      today: "2027-01-10",
+    }).map((row) => `${row.name} ${row.due_date}`);
+  }
+
+  it.each([
+    ["the current month", "2027-01"],
+    ["the view of all months", "all"],
+  ])("are all in %s, longest waiting first", (_label, selectedMonth) => {
+    expect(late(selectedMonth)).toEqual([
+      "November 2026-11-22",
+      "December 2026-12-22",
+      "January 2027-01-05",
+    ]);
+  });
+
+  it("are in any other month only if they were due in it", () => {
+    expect(late("2026-12")).toEqual(["December 2026-12-22"]);
+    expect(late("2027-02")).toEqual([]);
+  });
+
+  it("go by the date they were moved to", () => {
+    expect(late("2027-01", { November: "2027-01-08", December: "2027-01-15" })).toEqual([
+      "January 2027-01-05",
+      "November 2027-01-08",
+    ]);
   });
 });

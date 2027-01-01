@@ -12,8 +12,13 @@ import { PaymentDetailDialog } from "@/components/payments/PaymentDetailDialog";
 import { PaymentFormDialog } from "@/components/payments/PaymentFormDialog";
 import { PaymentListSkeleton } from "@/components/payments/PaymentListSkeleton";
 import { PaymentOccurrenceDialog } from "@/components/payments/PaymentOccurrenceDialog";
-import { PaymentTimeline } from "@/components/payments/PaymentTimeline";
-import { computeCombinedList, computeSummary } from "@/components/payments/paymentsPageModel";
+import { OverduePayments, PaymentTimeline } from "@/components/payments/PaymentTimeline";
+import {
+  computeCombinedList,
+  computeOverdueList,
+  computeSummary,
+  livePaymentRow,
+} from "@/components/payments/paymentsPageModel";
 import type {
   HistoryRowItem,
   PaymentListItemUnion,
@@ -28,7 +33,7 @@ import {
   useUpdatePayment,
 } from "@/hooks/usePayments";
 import { usePaymentParticipants } from "@/hooks/usePaymentParticipants";
-import { overrideKey, usePaymentOverrides } from "@/hooks/usePaymentOverrides";
+import { usePaymentOverrides } from "@/hooks/usePaymentOverrides";
 import type { Payment } from "@/types/database";
 import { formatDate } from "@/utils/date";
 import { useToday } from "@/hooks/useToday";
@@ -54,10 +59,10 @@ export interface PaymentsPageProps {
 }
 
 /**
- * The payments view of Money: this month's bills, every status, grouped by
- * day. The month, the search field and the QR scanner live in the hub header
- * (see `MoneyScreen`); everything below - person filter, the resolved-rows
- * toggle, and the whole dialog layer - stays here.
+ * The payments view of Money: the late bills on top, then this month's bills,
+ * every status, grouped by day. The month, the search field and the QR scanner
+ * live in the hub header (see `MoneyScreen`); everything below - person filter,
+ * the resolved-rows toggle, and the whole dialog layer - stays here.
  */
 export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) {
   // The hub owns the month; "all" (every payment) is picked in its pager.
@@ -94,7 +99,8 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
   const paymentsQuery = usePaymentsList({ hidePaid: false });
   const historyQuery = usePaymentHistory();
   const { byPayment } = usePaymentParticipants();
-  const { byKey: overridesByKey } = usePaymentOverrides();
+  const { byKey: overridesByKey, isLoading: overridesLoading } = usePaymentOverrides();
+  const { str: todayStr } = useToday();
 
   // Mutations - the detail dialogs own the rest (mark paid, pause, reschedule,
   // cancel, delete, undo), so the page keeps only create/edit.
@@ -167,6 +173,26 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
     [visiblePayments, visibleHistory, selectedMonth, overridesByKey],
   );
 
+  // Not while searching: there a late bill is one of the hits, with its own chip.
+  const overdueList = useMemo(
+    () =>
+      searchActive
+        ? []
+        : computeOverdueList({
+            payments: visiblePayments,
+            selectedMonth,
+            overridesByKey,
+            today: todayStr,
+          }),
+    [searchActive, visiblePayments, selectedMonth, overridesByKey, todayStr],
+  );
+
+  // The rows left for the day-by-day list, the late ones being in their own block.
+  const restOfList = useMemo(() => {
+    const overdueIds = new Set(overdueList.map((item) => item.id));
+    return combinedList.filter((item) => !overdueIds.has(item.id));
+  }, [combinedList, overdueList]);
+
   // Search mode: match name/description over ALL payments (live rows, every
   // month, ignoring the hide-paid toggle), newest due date first. The month and
   // paid filters would hide exactly what the user is trying to find.
@@ -177,28 +203,15 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
       .filter(
         (p) => p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q),
       )
-      .map((payment) => {
-        const override = overridesByKey.get(overrideKey(payment.id, payment.due_date)) ?? null;
-        const effectiveDate =
-          override?.action === "reschedule" && override.override_date
-            ? override.override_date
-            : payment.due_date;
-        return {
-          ...payment,
-          type: "payment" as const,
-          occurrenceDate: payment.due_date,
-          override,
-          due_date: effectiveDate,
-        };
-      });
+      .map((payment) => livePaymentRow(payment, overridesByKey));
     items.sort((a, b) => b.due_date.localeCompare(a.due_date));
     return items;
   }, [searchActive, searchTerm, visiblePayments, overridesByKey]);
 
   const displayedList = useMemo<PaymentListItemUnion[]>(() => {
     if (searchActive) return searchResults;
-    if (showPaid) return combinedList;
-    return combinedList.filter((item) => {
+    if (showPaid) return restOfList;
+    return restOfList.filter((item) => {
       // The default view hides everything RESOLVED - paid AND canceled - so the
       // list shows only what's still outstanding. Paused rows stay (they're on
       // hold, not done); resolved occurrences remain in the history popup.
@@ -208,12 +221,12 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
       if (override?.action === "cancel") return false;
       return true;
     });
-  }, [searchActive, searchResults, combinedList, showPaid]);
+  }, [searchActive, searchResults, restOfList, showPaid]);
 
   // How many resolved rows the default view is hiding - feeds the quiet
   // hidden-count link under the list.
   const hiddenResolvedCount =
-    searchActive || showPaid ? 0 : combinedList.length - displayedList.length;
+    searchActive || showPaid ? 0 : restOfList.length - displayedList.length;
 
   // Long lists (all-time view, search) reveal in pages of PAGE_SIZE.
   // Any filter change starts from the first page again. Adjusted during render
@@ -250,7 +263,6 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
 
   // Counts + next due date for the month summary card (a paid-of-total count, the next due date:
   // 15.07."). Canceled and paused occurrences are neither paid nor due.
-  const { str: todayStr } = useToday();
   const monthStats = useMemo(() => {
     if (selectedMonth === "all") return null;
     let paidCount = 0;
@@ -285,8 +297,10 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
     setShowPaid(false);
   };
 
-  const isLoading = paymentsQuery.isLoading || historyQuery.isLoading;
-  const showEmpty = !isLoading && displayedList.length === 0;
+  // The late block needs no history, so it is there at once on the way from Danas.
+  const billsLoading = paymentsQuery.isLoading || overridesLoading;
+  const isLoading = billsLoading || historyQuery.isLoading;
+  const showEmpty = !isLoading && displayedList.length === 0 && overdueList.length === 0;
   const emptyListMessage = searchActive
     ? "Nema plaćanja koja odgovaraju pretrazi."
     : combinedList.length === 0
@@ -414,6 +428,15 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
         <MemberFilterChips selected={selectedPersonIds} onToggle={togglePerson} />
       </FilterChipRow>
 
+      {billsLoading ? null : (
+        <OverduePayments
+          className="mb-3"
+          items={overdueList}
+          byPayment={byPayment}
+          onSelect={handleSelect}
+        />
+      )}
+
       {/* Summary - one card: how far through the month's bills we are. */}
       {!searchActive && combinedList.length > 0 ? (
         summary.type === "all" ? (
@@ -471,7 +494,9 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
                   </span>
                 </span>
               ) : (
-                <span className="font-semibold text-pos">Sve je plaćeno 🎉</span>
+                <span className="font-semibold text-pos">
+                  {overdueList.length > 0 ? "Za ovaj mesec je sve plaćeno" : "Sve je plaćeno 🎉"}
+                </span>
               )}
               {monthStats?.nextDue && summary.unpaidTotal > 0 ? (
                 <span>Sledeće: {formatDate(monthStats.nextDue)}</span>

@@ -5,22 +5,17 @@ import { ExclamationTriangleIcon } from "@heroicons/react/24/outline";
 import { AgendaDateHeader } from "@/components/dashboard/AgendaDateHeader";
 import { MemberBadges } from "@/components/common/MemberBadges";
 import { cn } from "@/lib/cn";
-import type { PaymentListItemUnion } from "@/components/payments/paymentRowTypes";
+import type { PaymentListItemUnion, PaymentRowItem } from "@/components/payments/paymentRowTypes";
 import { useToday } from "@/hooks/useToday";
 import { addDays, formatDate, isOverdue } from "@/utils/date";
 import { Amount, AmountOriginal } from "@/components/common/Amount";
 import { recurrenceLabel } from "@/utils/payment";
 
 /**
- * The /payments list, rendered as an agenda-style timeline: an overdue
- * section for overdue unpaid bills up top, then everything else grouped under a
- * shared day header (reuses `AgendaDateHeader`). Rows are compact and tappable -
- * every action lives in the detail popup the tap opens, so no row carries inline
- * buttons. Resolved / paused / upcoming occurrences render dimmed in place and
- * are hidden by the hide-paid toggle upstream.
- *
- * `flat` (search mode) drops the grouping and the overdue split - results span
- * every month, newest first, so day headers would only add noise.
+ * The two lists of the payments page: `OverduePayments`, the late bills on top,
+ * and `PaymentTimeline`, everything else day by day. Rows are compact and
+ * tappable - every action lives in the detail popup the tap opens, so no row
+ * carries inline buttons.
  */
 export type PaymentTimelineProps = {
   items: PaymentListItemUnion[];
@@ -41,17 +36,6 @@ const CHIP_TONE: Record<ChipTone, string> = {
 
 function overrideOf(item: PaymentListItemUnion) {
   return "override" in item ? (item.override ?? null) : null;
-}
-
-/** Overdue = an unpaid, un-paused, un-canceled LIVE occurrence past its due date. */
-function isOverdueLive(item: PaymentListItemUnion): boolean {
-  return (
-    item.type === "payment" &&
-    !item.is_paid &&
-    !item.is_paused &&
-    overrideOf(item)?.action !== "cancel" &&
-    isOverdue(item.due_date)
-  );
 }
 
 function isDimmed(item: PaymentListItemUnion): boolean {
@@ -188,6 +172,58 @@ function paymentIdForItem(item: PaymentListItemUnion): string {
   return item.payment_id;
 }
 
+/**
+ * The red block of late bills, with their total and count. Draws nothing when no
+ * bill is late.
+ */
+export function OverduePayments({
+  items,
+  byPayment,
+  onSelect,
+  className,
+}: Pick<PaymentTimelineProps, "byPayment" | "onSelect"> & {
+  items: PaymentRowItem[];
+  className?: string;
+}) {
+  if (items.length === 0) return null;
+
+  return (
+    <section className={cn("rounded-xl border border-neg/25 bg-neg-soft p-3", className)}>
+      <h2 className="flex items-center gap-2 text-sm font-bold text-neg">
+        <ExclamationTriangleIcon className="size-4" />
+        Prekoračeno
+        <span className="ml-auto flex items-center gap-2">
+          <span className="text-xs font-bold tracking-[-0.01em] tabular-nums">
+            <Amount value={items.reduce((sum, i) => sum + i.amount, 0)} />
+          </span>
+          <span className="rounded-full bg-neg/15 px-2 py-[3px] text-[10.5px] font-bold tabular-nums">
+            {items.length}
+          </span>
+        </span>
+      </h2>
+      <ul className="mt-1.5 space-y-0.5">
+        {items.map((item) => (
+          <PaymentTimelineRow
+            key={item.id}
+            item={item}
+            personIds={byPayment.get(item.id) ?? []}
+            inOverdue
+            onSelect={onSelect}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * The rows grouped under a shared day header (reuses `AgendaDateHeader`).
+ * Resolved / paused / upcoming occurrences render dimmed in place and are hidden
+ * by the hide-paid toggle upstream.
+ *
+ * `flat` (search mode) drops the grouping - results span every month, newest
+ * first, so day headers would only add noise.
+ */
 export function PaymentTimeline({
   items,
   byPayment,
@@ -197,22 +233,16 @@ export function PaymentTimeline({
   const { str: today, date: todayDate } = useToday();
   const tomorrow = useMemo(() => format(addDays(todayDate, 1), "yyyy-MM-dd"), [todayDate]);
 
-  const { overdueItems, dayGroups } = useMemo(() => {
-    if (flat) return { overdueItems: [], dayGroups: [] as [string, PaymentListItemUnion[]][] };
-    const overdue: PaymentListItemUnion[] = [];
+  const dayGroups = useMemo(() => {
+    if (flat) return [];
     const byDay = new Map<string, PaymentListItemUnion[]>();
     for (const item of items) {
-      if (isOverdueLive(item)) {
-        overdue.push(item);
-        continue;
-      }
       const key = item.due_date;
       const bucket = byDay.get(key);
       if (bucket) bucket.push(item);
       else byDay.set(key, [item]);
     }
-    const groups = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    return { overdueItems: overdue, dayGroups: groups };
+    return [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [items, flat]);
 
   if (flat) {
@@ -233,34 +263,6 @@ export function PaymentTimeline({
 
   return (
     <div className="space-y-6">
-      {overdueItems.length > 0 ? (
-        <section className="rounded-xl border border-neg/25 bg-neg-soft p-3">
-          <h2 className="flex items-center gap-2 text-sm font-bold text-neg">
-            <ExclamationTriangleIcon className="size-4" />
-            Prekoračeno
-            <span className="ml-auto flex items-center gap-2">
-              <span className="text-xs font-bold tracking-[-0.01em] tabular-nums">
-                <Amount value={overdueItems.reduce((sum, i) => sum + i.amount, 0)} />
-              </span>
-              <span className="rounded-full bg-neg/15 px-2 py-[3px] text-[10.5px] font-bold tabular-nums">
-                {overdueItems.length}
-              </span>
-            </span>
-          </h2>
-          <ul className="mt-1.5 space-y-0.5">
-            {overdueItems.map((item) => (
-              <PaymentTimelineRow
-                key={item.id}
-                item={item}
-                personIds={byPayment.get(paymentIdForItem(item)) ?? []}
-                inOverdue
-                onSelect={onSelect}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
       {dayGroups.map(([day, dayItems]) => (
         <section key={day}>
           <AgendaDateHeader day={day} today={today} tomorrow={tomorrow} />

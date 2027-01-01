@@ -1,16 +1,24 @@
 import type {
   HistoryRowItem,
   PaymentListItemUnion,
+  PaymentRowItem,
   UpcomingRowItem,
 } from "@/components/payments/paymentRowTypes";
 import type { Payment, PaymentHistory, PaymentOverride } from "@/types/database";
 import { currentMonthYYYYMM } from "@/utils/date";
-import { overrideKey, paymentOccurrencesInMonth } from "@/utils/payment";
+import {
+  effectivePaymentDueDate,
+  isPaymentOverdue,
+  overrideKey,
+  paymentOccurrencesInMonth,
+} from "@/utils/payment";
 
 /**
- * What the payments page shows, as plain data: the totals of its summary card
- * (`computeSummary`) and the rows of its list (`computeCombinedList`). Both read
- * the same bills, history and overrides, and have to agree with each other.
+ * What the payments page shows, as plain data: the late bills on top
+ * (`computeOverdueList`), the totals of the month's summary card
+ * (`computeSummary`) and the rows of the month's list (`computeCombinedList`).
+ * The last two read the same bills, history and overrides, and have to agree
+ * with each other.
  *
  * Pure, and free of any import chain reaching `lib/supabase` - CI has no
  * Supabase env.
@@ -34,6 +42,53 @@ function isClosedInHistory(payment: Payment, history: readonly PaymentHistory[])
     payment.is_paid &&
     history.some((e) => e.payment_id === payment.id && e.paid_date === payment.paid_date)
   );
+}
+
+/**
+ * The row of a bill's live instalment, drawn on the date it was moved to if it
+ * was moved. Display only: the bill and paying it are untouched.
+ */
+export function livePaymentRow(
+  payment: Payment,
+  overridesByKey: Map<string, PaymentOverride>,
+): PaymentRowItem {
+  return {
+    ...payment,
+    type: "payment",
+    occurrenceDate: payment.due_date,
+    override: overridesByKey.get(overrideKey(payment.id, payment.due_date)) ?? null,
+    due_date: effectivePaymentDueDate(payment.id, payment.due_date, overridesByKey),
+  };
+}
+
+/* --- Late bills ----------------------------------------------------------- */
+
+/**
+ * The late bills, longest waiting first. The current month has those of every
+ * month: a bill nobody paid in December is still owed on January 1, and the
+ * banner on Danas that counts it leads here. Any other month has only its own.
+ *
+ * Late is `isPaymentOverdue`, as on Danas and in the calendar, so all three
+ * name the same bills.
+ */
+export function computeOverdueList({
+  payments,
+  selectedMonth,
+  overridesByKey,
+  today,
+}: {
+  payments: Payment[];
+  selectedMonth: string;
+  overridesByKey: Map<string, PaymentOverride>;
+  /** YYYY-MM-DD */
+  today: string;
+}): PaymentRowItem[] {
+  const hasEveryMonth = selectedMonth === "all" || selectedMonth === today.slice(0, 7);
+  return payments
+    .filter((p) => hasEveryMonth || p.due_date.startsWith(selectedMonth))
+    .filter((p) => isPaymentOverdue(p, overridesByKey, today))
+    .map((p) => livePaymentRow(p, overridesByKey))
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
 }
 
 /* --- Summary computation -------------------------------------------------- */
@@ -161,28 +216,15 @@ export function computeCombinedList({
   const paymentNameMap = new Map<string, string>();
   for (const p of payments) paymentNameMap.set(p.id, p.name);
 
-  // 1. Payments (real rows: due in this month, or all when "Sva").
-  //    A per-occurrence override moves (reschedule) or marks (cancel) the
-  //    live occurrence at `payment.due_date` - display only; the DB row and
-  //    mark-paid accounting are untouched. A month leaves out a bill closed in
-  //    history: its entry is one of the rows in step 2.
+  // 1. Payments (real rows: due in this month, or all when "Sva"). A month
+  //    leaves out a bill closed in history: its entry is one of the rows in
+  //    step 2.
   for (const payment of payments) {
     if (selectedMonth !== "all") {
       if (!payment.due_date.startsWith(selectedMonth)) continue;
       if (isClosedInHistory(payment, history)) continue;
     }
-    const override = overridesByKey.get(overrideKey(payment.id, payment.due_date)) ?? null;
-    const effectiveDate =
-      override?.action === "reschedule" && override.override_date
-        ? override.override_date
-        : payment.due_date;
-    items.push({
-      ...payment,
-      type: "payment",
-      occurrenceDate: payment.due_date,
-      override,
-      due_date: effectiveDate,
-    });
+    items.push(livePaymentRow(payment, overridesByKey));
   }
 
   // 2. History + upcoming only when filtering by month

@@ -12,8 +12,8 @@ import type {
  *   - "history"  - a past paid or skipped occurrence, frozen in payment_history.
  *   - "upcoming" - a projected future repetition, synthesized client-side.
  *
- * `computeCombinedList` in `paymentsPageModel` builds them; `PaymentTimeline`
- * renders them.
+ * `paymentsPageModel` builds them; `OverduePayments` and `PaymentTimeline`
+ * render them.
  */
 
 export type PaymentRowItem = Payment & {
