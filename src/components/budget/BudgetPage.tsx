@@ -23,6 +23,10 @@ import { FilterChip, FilterChipRow } from "@/components/common/FilterChips";
 import { MemberFilterChips } from "@/components/common/MemberFilterChips";
 import { useToday } from "@/hooks/useToday";
 import { BudgetAddMenu } from "@/components/budget/BudgetAddMenu";
+import {
+  CategoryBreakdownRow,
+  type CategoryBreakdown,
+} from "@/components/budget/CategoryBreakdownRow";
 import { CategoryDetailSheet } from "@/components/budget/CategoryDetailSheet";
 import { ExpenseFormDialog } from "@/components/budget/ExpenseFormDialog";
 import { ExpenseDetailSheet } from "@/components/budget/ExpenseDetailSheet";
@@ -73,15 +77,6 @@ import {
 } from "@/utils/budget";
 import { UNCATEGORIZED, matchesCategoryFilter } from "@/utils/categoryFilter";
 import { cn } from "@/lib/cn";
-
-type CategoryBreakdown = {
-  key: string;
-  name: string;
-  color: string;
-  icon: string;
-  total: number;
-  count: number;
-};
 
 /**
  * One-tap starter set offered while the family has no categories (a new
@@ -824,77 +819,15 @@ export function BudgetPage({
                 }
               />
               <MoneyCard className="px-3.5 py-1.5">
-                {breakdown.map((row) => {
-                  const Icon = categoryIcon(row.icon);
-                  const limitInfo = limitByCategory.get(row.key);
-                  const limit = limitInfo?.limit ?? null;
-                  // One scale for every bar: length ∝ spend, tick = limit.
-                  const fillPct = barScaleMax > 0 ? (row.total / barScaleMax) * 100 : 0;
-                  const tickPct =
-                    limit != null && barScaleMax > 0 ? (limit / barScaleMax) * 100 : null;
-                  const overLimit = limit != null && row.total >= limit;
-                  const nearLimit = limit != null && !overLimit && row.total >= 0.8 * limit;
-                  return (
-                    <button
-                      key={row.key}
-                      type="button"
-                      onClick={() => setCategoryDetail(row)}
-                      className="flex w-full items-center gap-[11px] border-b border-border py-[11px] text-left last:border-b-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    >
-                      <span
-                        className="grid size-[34px] shrink-0 place-items-center rounded-[11px]"
-                        style={{ backgroundColor: `${row.color}1f`, color: row.color }}
-                      >
-                        <Icon className="size-4" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-baseline justify-between gap-2 text-[13.5px] font-semibold">
-                          <span className="flex min-w-0 items-baseline gap-1.5">
-                            <span className="truncate">{row.name}</span>
-                            <span className="shrink-0 text-[11px] font-normal text-muted-foreground">
-                              · {row.count}
-                            </span>
-                          </span>
-                          <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
-                            <span className="font-bold text-foreground">
-                              <Amount value={row.total} />
-                            </span>
-                            {limit != null ? (
-                              <>
-                                {" / "}
-                                <Amount value={limit} />
-                              </>
-                            ) : null}
-                            {overLimit && limit != null ? (
-                              <span className="ml-1.5 font-bold text-neg">
-                                +<Amount value={row.total - limit} round />
-                              </span>
-                            ) : null}
-                          </span>
-                        </span>
-                        <span className="relative mt-1.5 block h-1.5 rounded-full bg-muted">
-                          <span
-                            className={cn(
-                              "absolute inset-y-0 left-0 rounded-full transition-[width]",
-                              overLimit ? "bg-neg" : nearLimit ? "bg-warn" : null,
-                            )}
-                            style={{
-                              width: `${Math.max(fillPct, 2)}%`,
-                              backgroundColor: overLimit || nearLimit ? undefined : row.color,
-                            }}
-                          />
-                          {tickPct != null ? (
-                            <span
-                              className="absolute -inset-y-0.5 w-0.5 rounded-full bg-foreground/70"
-                              style={{ left: `${tickPct}%` }}
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
+                {breakdown.map((row) => (
+                  <CategoryBreakdownRow
+                    key={row.key}
+                    row={row}
+                    limit={limitByCategory.get(row.key)?.limit ?? null}
+                    scaleMax={barScaleMax}
+                    onOpen={() => setCategoryDetail(row)}
+                  />
+                ))}
               </MoneyCard>
             </section>
           ) : null}
