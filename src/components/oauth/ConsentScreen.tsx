@@ -25,7 +25,8 @@ import { isAllowedRedirect, isAllowedRedirectUrl, redirectHost } from "@/utils/o
  *      back as a redirect, followed only to an allowed address.
  *   5. A known AI app: its redirect URI passes the allow list, else the
  *      request is denied.
- *   6. The family's switch is on.
+ *   6. The family's switch is on. If the family could not be read, that is not
+ *      known: the member can try again, and the request stays open.
  *   7. Consent: the member allows or refuses.
  *
  * A redirect is followed only after `isAllowedRedirectUrl` passes, never by
@@ -39,6 +40,8 @@ const EXPIRED = "Zahtev je istekao. Pokreni povezivanje ponovo iz aplikacije.";
 const FAILED = "Povezivanje nije uspelo. Pokreni ga ponovo iz aplikacije.";
 const INVALID = "Ovaj link za povezivanje nije ispravan. Pokreni povezivanje ponovo iz aplikacije.";
 const KID_REFUSAL = "Dečiji nalog ne može da poveže AI aplikacije.";
+const NOT_READ =
+  "Ne mogu da učitam podatke tvoje porodice. Proveri internet vezu i pokušaj ponovo.";
 const SWITCH_OFF =
   "Povezane aplikacije su isključene za tvoju porodicu. Uključuje ih administrator porodice: Podešavanja > Povezane aplikacije.";
 const MAY_DO =
@@ -128,9 +131,10 @@ function MemberConsent({
   authorizationId: string;
   email: string | null;
 }) {
-  const { profile, family, isLoading: profileLoading } = useProfile();
+  const { profile, family, isFamilyKnown, isLoading: profileLoading, refetch } = useProfile();
   const [request, setRequest] = useState<Request>({ kind: "loading" });
   const [deciding, setDeciding] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
   // Asked once per id. The ref survives StrictMode's double effect run, and
   // the answer lives in state, which survives it too.
@@ -175,6 +179,13 @@ function MemberConsent({
     setRequest(follow(data.redirect_url));
   }
 
+  /** Reads the profile and the family again, and leaves the request alone. */
+  async function retry() {
+    setRetrying(true);
+    await refetch();
+    setRetrying(false);
+  }
+
   switch (request.kind) {
     case "loading":
     case "leaving":
@@ -187,7 +198,25 @@ function MemberConsent({
       return <Notice text={unknownApp(request.host)} action={<HomeLink />} />;
   }
 
-  if (profileLoading) return <ConsentFrame />;
+  // While a retry runs, the message below stays.
+  if (profileLoading && !retrying) return <ConsentFrame />;
+
+  if (!isFamilyKnown) {
+    return (
+      <Notice
+        text={NOT_READ}
+        action={
+          <Button
+            className="h-12 w-full bg-blue-600 text-base font-bold text-white hover:bg-blue-700"
+            disabled={retrying}
+            onClick={() => void retry()}
+          >
+            {retrying ? "Proveravam…" : "Pokušaj ponovo"}
+          </Button>
+        }
+      />
+    );
+  }
 
   if (!family?.connected_apps_enabled) {
     return (

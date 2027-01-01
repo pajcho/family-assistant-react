@@ -16,7 +16,8 @@ import { readKidClaims } from "@/types/kid";
 
 export interface ProfileWithFamily {
   profile: Profile;
-  family: Family | null;
+  /** Null when there is none, undefined when it could not be read. */
+  family: Family | null | undefined;
 }
 
 export interface ProfileUpdateInput {
@@ -49,7 +50,9 @@ async function fetchProfileWithFamily(userId: string): Promise<ProfileWithFamily
 
   return {
     profile: typedProfile,
-    family: familyError ? null : (family as Family),
+    // Does not fail the query, unlike the profile: the app works without this
+    // row, since `familyId` comes from the profile.
+    family: familyError ? undefined : (family as Family),
   };
 }
 
@@ -110,11 +113,17 @@ export function useProfile() {
   return {
     profile,
     family,
+    /**
+     * Whether a null `family` means that there is none. False while it loads,
+     * and when it or the profile could not be read.
+     */
+    isFamilyKnown: query.data === null || query.data?.family !== undefined,
     familyId: profile?.family_id ?? null,
     familyName: family?.name ?? null,
     /** Whether the current user may manage the family roster / logins. */
     isAdmin: profile?.is_admin ?? false,
     isLoading: query.isLoading,
+    refetch: query.refetch,
     updateProfile: updateMutation.mutateAsync,
     isUpdating: updateMutation.isPending,
   };

@@ -10,11 +10,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const h = vi.hoisted(() => ({
   profile: vi.fn<() => Promise<{ data: unknown; error: { message: string } | null }>>(),
+  family: vi.fn<() => Promise<{ data: unknown; error: { message: string } | null }>>(),
 }));
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: h.profile }) }) }),
+    from: () => ({
+      select: () => ({ eq: () => ({ maybeSingle: h.profile, single: h.family }) }),
+    }),
   },
 }));
 
@@ -36,6 +39,7 @@ function setup() {
 
 beforeEach(() => {
   h.profile.mockReset();
+  h.family.mockReset();
 });
 
 describe("useProfile", () => {
@@ -53,6 +57,16 @@ describe("useProfile", () => {
     h.profile.mockResolvedValue({ data: null, error: null });
     const { hook, state } = setup();
     await waitFor(() => expect(state()?.status).toBe("success"));
-    expect(hook.result.current.profile).toBeNull();
+    expect(hook.result.current).toMatchObject({ profile: null, isFamilyKnown: true });
+  });
+
+  // Must not fail the query: without the profile there is no `familyId`, and
+  // every hook that waits for it would stay off.
+  it("keeps the family id when only the family cannot be read", async () => {
+    h.profile.mockResolvedValue({ data: { ...row, family_id: "fam-1" }, error: null });
+    h.family.mockResolvedValue({ data: null, error: { message: "TypeError: Failed to fetch" } });
+    const { hook } = setup();
+    await waitFor(() => expect(hook.result.current.familyId).toBe("fam-1"));
+    expect(hook.result.current).toMatchObject({ family: null, isFamilyKnown: false });
   });
 });
