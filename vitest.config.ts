@@ -3,7 +3,15 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    // This module comes from the PWA plugin, which the tests run without. A test
+    // that reaches it mocks it, and for that it has to exist.
+    {
+      name: "pwa-register-for-mocks",
+      resolveId: (id) => (id === "virtual:pwa-register/react" ? id : undefined),
+    },
+  ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
