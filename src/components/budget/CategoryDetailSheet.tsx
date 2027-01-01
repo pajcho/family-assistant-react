@@ -245,7 +245,7 @@ export function CategoryDetailSheet({
                   className="grid size-[50px] shrink-0 place-items-center rounded-[17px]"
                   style={{ backgroundColor: `${row.color}22` }}
                 >
-                  {/* oxlint-disable-next-line react/static-components -- categoryIcon() returns a module-level heroicon from a static map, never a component created during render */}
+                  {/* oxlint-disable-next-line react/static-components -- categoryIcon() returns a module-level icon from a static map, never a component created during render */}
                   <Icon className="size-6" style={{ color: row.color }} />
                 </span>
                 <div className="min-w-0 flex-1">

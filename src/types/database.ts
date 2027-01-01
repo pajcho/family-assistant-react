@@ -335,7 +335,7 @@ export interface Birthday extends AuditedByMember {
 
 /**
  * A family-editable spend bucket. `icon` is a short key the UI maps to a
- * heroicon (see `categoryIcon`); `color` is a hex string like profiles.color.
+ * drawing (see `categoryIcon`); `color` is a hex string like profiles.color.
  * `monthly_limit` (Faza 4) is an optional RSD ceiling - NULL = untracked.
  */
 export interface ExpenseCategory extends AuditedByMember {
