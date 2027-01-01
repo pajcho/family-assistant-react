@@ -1,9 +1,9 @@
 # 019 - MCP server for AI apps, scoped to the signed-in family
 
-**Status:** three releases DONE (live 2026-12-20 with PR #164, 2026-12-21 with PR #165 and #166, and 2026-12-23
-with PR #174). Release 3, the rest of the everyday work, is section 7.5. Release 4, the small gaps, is section 7.6,
-and release 5, bills and incomes, is section 7.7: both built on 2026-12-24, with the links of receipts added to
-release 4 on 2026-12-27, not live. Sections 1 to 7.4 are the plan of the first two releases: where 7.5, 7.6, 7.7 or
+**Status:** all five releases DONE (live 2026-12-20 with PR #164, 2026-12-21 with PR #165 and #166, 2026-12-23 with
+PR #174, and 2027-01-01 with PR #183 and then PR #185, which has #188 in it). Release 3, the rest of the everyday
+work, is section 7.5, release 4, the small gaps, is section 7.6, and release 5, bills and incomes, is section 7.7.
+Sections 1 to 7.4 are the plan of the first two releases: where 7.5, 7.6, 7.7 or
 `supabase/functions/_shared/mcp/texts.ts` says something else, those are right.
 **Priority:** P2 (feature)
 **Effort:** L (about 2.5 to 3 weeks of agent work plus the owner's release steps, see section 12)
@@ -183,8 +183,8 @@ Prod (`tiokicffpbzqgrsqrkgt`), from the dashboard and public GETs (ticket 04):
   `168eb855`, the only key in the JWKS.
 - The project has a `default` publishable and a `default` secret key. Since
   2026-12-19 the web app and every edge function run on them (PR #161 and
-  #162); the legacy `anon` and `service_role` keys stay active until the legacy
-  keys effort turns them off. `@supabase/server` reads only the new keys
+  #162); the legacy `anon` and `service_role` keys are off since 2026-12-27.
+  `@supabase/server` reads only the new keys
   (`SUPABASE_PUBLISHABLE_KEYS`, `SUPABASE_SECRET_KEYS`) and the JWKS, and
   answers 500 without a publishable key.
 - The OAuth server is off: both discovery URLs answer 404 `feature_disabled`.
