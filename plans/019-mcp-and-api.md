@@ -1598,7 +1598,7 @@ added has no mark either.
 
 Until this release an AI app could list unpaid bills, mark one paid and read the
 sum of the incomes. On 2026-12-24 the owner agreed to the rest (ticket 26): 2
-reads and 7 writes, 36 tools in all, and one migration. It is one PR, branch
+reads and 7 writes, 37 tools in all, and one migration. It is one PR, branch
 `feat/mcp-bills-and-incomes`. The new tools have a file of their own,
 `functions/mcp/billTools.ts`, with their rules in `_shared/mcp/bills.ts` and
 `_shared/mcp/incomes.ts`.
@@ -1940,7 +1940,7 @@ Go-live:
 - **One family:** its switch off. Nothing is deleted; the same connections work
   again when it is back on.
 - **Release 5's tools:** redeploy `mcp` from PR 5's squash commit, `main` before
-  PR 6, with the `git archive` recipe in 9.2. Release 4's 27 tools stay.
+  PR 6, with the `git archive` recipe in 9.2. Release 4's 28 tools stay.
 - **Release 4's changes:** redeploy `mcp` from `0fd3e76`, `main` before PR 5, the
   same way. Release 3's 26 tools stay.
 - **Release 3's tools:** redeploy `mcp` from `2a0ef54`, `main` before PR 4, the
