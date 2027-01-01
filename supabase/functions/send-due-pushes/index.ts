@@ -10,7 +10,7 @@
 //   4. send whatever the claim granted
 //   5. one delete for subscriptions the push services reported as gone
 //
-// That is a fixed ~15 queries per tick no matter how many families exist. The
+// That is a fixed ~16 queries per tick no matter how many families exist. The
 // shape before this rewrite was N+1 per user per item: 512 PostgREST requests
 // per tick at 40 users, growing linearly with the number of families.
 //
@@ -45,6 +45,7 @@ import {
   type ExternalLocalRow,
   type ParticipantRow,
   PAYMENT_WINDOW_DAYS_AFTER,
+  type PaymentChangeRow,
   type PaymentRow,
   type PlannedClaim,
   planDispatch,
@@ -118,6 +119,7 @@ interface DispatchContext {
   subs: PushSubRow[];
   events: EventRow[];
   payments: PaymentRow[];
+  paymentChanges: PaymentChangeRow[];
   birthdays: BirthdayRow[];
   externalLocals: ExternalLocalRow[];
   externalEvents: ExternalEventRow[];
@@ -156,12 +158,24 @@ async function loadDispatchContext(
   const paymentWindowEnd = addDays(utcToday, PAYMENT_WINDOW_DAYS_AFTER);
   const taskWindowEnd = addDays(utcToday, TASK_WINDOW_DAYS_AFTER);
 
-  const [prefsRes, profilesRes, subsRes] = await Promise.all([
+  const [prefsRes, profilesRes, subsRes, paymentChangesRes] = await Promise.all([
     supabase
       .from("notification_preferences")
       .select("user_id, morning_enabled, morning_time, evening_enabled, evening_time, timezone"),
     supabase.from("profiles").select("id, family_id, first_name, last_name"),
     supabase.from("push_subscriptions").select("id, user_id, endpoint, p256dh, auth"),
+    // Moved and cancelled instalments of the bills read below, plus the ones
+    // moved INTO the window, whose bill that read does not bring.
+    supabase
+      .from("payment_overrides")
+      .select(
+        "payment_id, occurrence_date, action, override_date, payments!inner(id, family_id, name, amount, due_date, remind_days_before)",
+      )
+      .eq("payments.is_paid", false)
+      .eq("payments.is_paused", false)
+      .or(
+        `and(occurrence_date.gte.${windowStart},occurrence_date.lte.${paymentWindowEnd}),and(override_date.gte.${windowStart},override_date.lte.${paymentWindowEnd})`,
+      ),
   ]);
 
   const [eventsRes, paymentsRes, birthdaysRes, localsRes] = await Promise.all([
@@ -276,6 +290,8 @@ async function loadDispatchContext(
     subsRes,
     eventsRes,
     paymentsRes,
+    // Without the moved and cancelled ones, a bill would remind on its old date.
+    paymentChangesRes,
     birthdaysRes,
     externalRes,
     actsRes,
@@ -295,6 +311,7 @@ async function loadDispatchContext(
     subs: (subsRes.data ?? []) as PushSubRow[],
     events: (eventsRes.data ?? []) as EventRow[],
     payments: (paymentsRes.data ?? []) as PaymentRow[],
+    paymentChanges: (paymentChangesRes.data ?? []) as unknown as PaymentChangeRow[],
     birthdays: (birthdaysRes.data ?? []) as BirthdayRow[],
     externalLocals: (localsRes.data ?? []) as ExternalLocalRow[],
     externalEvents: (externalRes.data ?? []) as ExternalEventRow[],

@@ -28,7 +28,7 @@ const WINTER: SchoolBreakRow = {
   start_month: 12,
   start_day: 30,
   end_month: 1,
-  end_day: 20,
+  end_day: 18,
 };
 
 const entry = (person_id: string, variant: "A" | "B", period_index: number, subject: string) => ({
@@ -88,7 +88,14 @@ describe("get_school", () => {
         },
       ],
       school_breaks: [
-        { name: "Zimski raspust", from: "2026-12-30", to: "2027-01-20", children: ["Luca"] },
+        {
+          name: "Zimski raspust",
+          from: "2026-12-30",
+          from_weekday: "Wednesday",
+          to: "2027-01-18",
+          to_weekday: "Monday",
+          children: ["Luca"],
+        },
       ],
     });
   });

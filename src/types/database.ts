@@ -298,7 +298,7 @@ export type PaymentOverrideAction = "cancel" | "reschedule";
  * by the frontend occurrence synthesizer (never mutates the live row or the
  * mark-paid accounting). Keyed by the ORIGINAL projected due date.
  */
-export interface PaymentOverride {
+export interface PaymentOverride extends AuditedByMember {
   id: string;
   payment_id: string;
   family_id: string;
@@ -309,6 +309,11 @@ export interface PaymentOverride {
   override_date: string | null;
   /** Optional free-text reason for either action. */
   reason: string | null;
+  /**
+   * The OAuth client of the connected app (AI app) that made the last change,
+   * NULL when it was made in the app. Stamped by a trigger from the token.
+   */
+  via_client_id: string | null;
   created_at: string;
   updated_at: string;
 }

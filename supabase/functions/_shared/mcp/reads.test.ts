@@ -10,7 +10,7 @@ import {
   type ExpenseRow,
   familyAnswer,
   paymentsAnswer,
-  type PaymentRow,
+  type UnpaidPaymentRow,
   searchAnswer,
   type SearchInput,
   tasksAnswer,
@@ -50,7 +50,7 @@ const horMonday = {
 };
 const horWednesday = { ...horMonday, id: "hor-wed", day_of_week: 2 };
 
-function payment(over: Partial<PaymentRow>): PaymentRow {
+function payment(over: Partial<UnpaidPaymentRow>): UnpaidPaymentRow {
   return {
     id: "p",
     name: "Struja",
@@ -65,6 +65,8 @@ function payment(over: Partial<PaymentRow>): PaymentRow {
     is_paid: false,
     is_paused: false,
     is_variable_amount: false,
+    category_id: null,
+    payment_participants: [],
     ...over,
   };
 }
@@ -212,7 +214,10 @@ describe("get_agenda", () => {
         person: "Mia",
         person_id: "mia",
         time: "17:00-18:00",
-        change: { moved_to: { date: "2026-12-22", time: "16:00-17:30" }, note: null },
+        change: {
+          moved_to: { date: "2026-12-22", weekday: "Tuesday", time: "16:00-17:30" },
+          note: null,
+        },
       },
     ]);
     expect(day(answer, "2026-12-22").termins_moved_here).toEqual([
@@ -223,7 +228,7 @@ describe("get_agenda", () => {
         person: "Mia",
         person_id: "mia",
         time: "16:00-17:30",
-        moved_from: { date: "2026-12-21", time: "17:00-18:00" },
+        moved_from: { date: "2026-12-21", weekday: "Monday", time: "17:00-18:00" },
       },
     ]);
     // Wednesday is untouched.
@@ -255,7 +260,9 @@ describe("get_agenda", () => {
     expect((day(answer, "2026-12-22").events as object[])[0]).toMatchObject({
       event_id: "e1",
       first_day: "2026-12-21",
+      first_weekday: "Monday",
       last_day: "2026-12-23",
+      last_weekday: "Wednesday",
     });
   });
 
@@ -565,6 +572,7 @@ describe("search", () => {
         event_id: "e1",
         title: "Roditeljski sastanak",
         date: "2026-12-23",
+        weekday: "Wednesday",
         participants: ["Luka"],
         link: "https://app.example/family/calendar?day=2026-12-23",
       },
@@ -572,9 +580,43 @@ describe("search", () => {
         event_id: "e2",
         title: "Sastanak kod direktora",
         date: "2026-12-28",
+        weekday: "Monday",
         participants: [],
         cancelled: true,
         link: "https://app.example/family/events",
+      },
+    ]);
+  });
+
+  it("gives the day of the week of an event's first and last day", () => {
+    const answer = searchAnswer({
+      appUrl: APP,
+      callerId: "nikola",
+      query: "skijanje",
+      members,
+      events: [
+        {
+          id: "e1",
+          name: "Skijanje",
+          date: "2027-02-05",
+          end_date: "2027-02-09",
+          canceled_at: null,
+          event_participants: [],
+        },
+      ],
+      activities: [],
+      lists: [],
+      tasks: [],
+      payments: [],
+      birthdays: [],
+      external: [],
+    });
+    expect(answer.events).toMatchObject([
+      {
+        date: "2027-02-05",
+        weekday: "Friday",
+        last_day: "2027-02-09",
+        last_weekday: "Tuesday",
       },
     ]);
   });
@@ -621,6 +663,7 @@ describe("search", () => {
       payments: [
         {
           ...payment({ id: "p1", name: "Voda" }),
+          paid_date: null,
           // Moved, so it is due on the day mark_payment_paid asks for.
           payment_overrides: [
             {
@@ -628,8 +671,33 @@ describe("search", () => {
               occurrence_date: "2026-12-22",
               action: "reschedule",
               override_date: "2026-12-28",
+              reason: null,
             },
           ],
+        },
+        {
+          ...payment({ id: "p2", name: "Voda, stari stan" }),
+          paid_date: null,
+          payment_overrides: [
+            {
+              payment_id: "p2",
+              occurrence_date: "2026-12-22",
+              action: "cancel",
+              override_date: null,
+              reason: "Stan je prodat",
+            },
+          ],
+        },
+        {
+          ...payment({ id: "p3", name: "Voda za letovanje", is_paid: true }),
+          paid_date: "2026-12-20T10:00:00Z",
+          payment_overrides: [],
+        },
+        {
+          // Its last instalment was skipped.
+          ...payment({ id: "p4", name: "Voda na rate", is_paid: true }),
+          paid_date: null,
+          payment_overrides: [],
         },
       ],
       birthdays: [],
@@ -640,8 +708,18 @@ describe("search", () => {
       { task_id: "t2", title: "Voda", list: "Inbox", repeats: true },
       { task_id: "t3", title: "Voda", list: "Kupovina", done: true },
     ]);
-    expect(answer.payments).toMatchObject([
-      { payment_id: "p1", name: "Voda", due_date: "2026-12-28" },
+    expect(answer.payments).toEqual([
+      { payment_id: "p1", name: "Voda", amount_rsd: 5000, due_date: "2026-12-28" },
+      {
+        payment_id: "p2",
+        name: "Voda, stari stan",
+        amount_rsd: 5000,
+        due_date: "2026-12-22",
+        cancelled: true,
+        cancel_reason: "Stan je prodat",
+      },
+      expect.objectContaining({ payment_id: "p3", paid: true }),
+      expect.objectContaining({ payment_id: "p4", ended: true }),
     ]);
   });
 });
@@ -709,6 +787,7 @@ describe("get_family", () => {
       tasks_without_list: "https://app.example/family/tasks/inbox",
       expenses: "https://app.example/family/money?tab=expenses",
       payments: "https://app.example/family/money?tab=payments",
+      budget_and_incomes: "https://app.example/family/money?tab=overview",
     });
   });
 });
@@ -918,12 +997,16 @@ describe("list_payments", () => {
     const answer = paymentsAnswer({
       now: NOW,
       appUrl: APP,
+      members,
+      categories: [{ id: "home", name: "Kuća", monthly_limit: null }],
       payments: [
         payment({
           id: "late",
           name: "Internet",
           due_date: "2026-12-10",
           recurrence_period: "monthly",
+          category_id: "home",
+          payment_participants: [{ person_id: "luka" }, { person_id: "mia" }],
         }),
         payment({ id: "moved", name: "Vrtić", due_date: "2026-12-15" }),
         payment({ id: "cancelled", name: "Teretana", due_date: "2026-12-28" }),
@@ -935,12 +1018,14 @@ describe("list_payments", () => {
           occurrence_date: "2026-12-15",
           action: "reschedule",
           override_date: "2026-12-29",
+          reason: "Kasni plata",
         },
         {
           payment_id: "cancelled",
           occurrence_date: "2026-12-28",
           action: "cancel",
           override_date: null,
+          reason: null,
         },
       ],
     });
@@ -949,6 +1034,8 @@ describe("list_payments", () => {
         payment_id: "late",
         name: "Internet",
         amount_rsd: 5000,
+        category: "Kuća",
+        for: ["Luka", "Mia"],
         due_date: "2026-12-10",
         overdue: true,
         repeats: "monthly",
@@ -957,7 +1044,10 @@ describe("list_payments", () => {
         payment_id: "moved",
         name: "Vrtić",
         amount_rsd: 5000,
+        category: null,
         due_date: "2026-12-29",
+        moved_from: "2026-12-15",
+        move_reason: "Kasni plata",
         overdue: false,
         repeats: "one-time",
       },
@@ -1048,6 +1138,8 @@ describe("descriptions, notes and reminders", () => {
     const { unpaid } = paymentsAnswer({
       now: NOW,
       appUrl: APP,
+      members,
+      categories: [],
       payments: bills,
       paymentOverrides: [],
     });
@@ -1064,7 +1156,9 @@ describe("descriptions, notes and reminders", () => {
       activities: [{ id: "a1", name: "Zubar", ...texts, remind_minutes_before: 15 }],
       lists: [{ ...list, description: "Za selidbu" }],
       tasks: [{ ...task({ description: "Plava kanta", remind_days_before: 1 }), list_name: null }],
-      payments: [{ ...payment({ description: "Račun 12-34" }), payment_overrides: [] }],
+      payments: [
+        { ...payment({ description: "Račun 12-34" }), paid_date: null, payment_overrides: [] },
+      ],
       birthdays: [{ name: "Mira", birth_date: "1980-12-21", description: "Kuma" }],
       external: [
         {
@@ -1085,7 +1179,13 @@ describe("descriptions, notes and reminders", () => {
       birthdays: [{ description: "Kuma" }],
     });
     expect(answer.google_events).toEqual([
-      { title: "Zubar", date: "2026-12-21", source: "google", read_only: true },
+      {
+        title: "Zubar",
+        date: "2026-12-21",
+        weekday: "Monday",
+        source: "google",
+        read_only: true,
+      },
     ]);
   });
 });

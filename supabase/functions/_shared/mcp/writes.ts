@@ -2,13 +2,13 @@
 //
 // What the tools that add, move and cancel check, write and answer (plan 019,
 // 7.3 and 7.4): events, termins, new tasks and new expenses. taskChanges.ts,
-// moneyChanges.ts and eventChanges.ts hold the rules of the newer write tools
-// (7.5 and 7.6). The shell (functions/mcp/index.ts) loads the rows these
-// functions read and sends the writes they plan; the rules live here. Each
-// write mirrors the app code that makes the same change, column for column:
-// `useCreateEvent` with `replaceEventParticipants`, `useCreateTask` with
-// `taskDraftColumns` and `replaceTaskAssignees`, `useCreateExpense`, the event
-// detail dialog's move, cancel and restore, and `useUpsertActivityOverride`.
+// moneyChanges.ts, eventChanges.ts, bills.ts and incomes.ts hold the rules of
+// the newer write tools (7.5 to 7.7). The shell (functions/mcp/index.ts) loads
+// the rows these functions read and sends the writes they plan; the rules live
+// here. Each write mirrors the app code that makes the same change, column for
+// column: `useCreateEvent` with `replaceEventParticipants`, `useCreateTask`
+// with `taskDraftColumns` and `replaceTaskAssignees`, `useCreateExpense`, the
+// event detail dialog's move, cancel and restore, and `useUpsertActivityOverride`.
 //
 // Every answer is `{ done, fix_in_app, ...id }`: `done` is one Serbian
 // sentence the AI app relays to the member, and `fix_in_app` the link where
@@ -39,7 +39,7 @@ import {
   timeOf,
   type Today,
 } from "./dates.ts";
-import { type Named, resolveByName } from "./names.ts";
+import { type Named, nameList, resolveByName } from "./names.ts";
 import { appLinks, type ListRow, type MemberRow, memberName } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import {
@@ -87,8 +87,8 @@ export function cleanText(value: string | null | undefined): string | null {
 }
 
 /**
- * A title, or a text of an event or an expense. The app keeps those in a field
- * of one line, which drops a line break and joins the words around it.
+ * A title, or a text of an event, an expense or a bill. The app keeps those in a
+ * field of one line, which drops a line break and joins the words around it.
  */
 export function oneLine(value: string | null | undefined): string | null {
   return cleanText(value?.replace(/\s+/g, " "));
@@ -113,12 +113,26 @@ export function changedText(
   return text === clean(now) ? now : text;
 }
 
+/** The name of a bill or an income, by the same rule, except that a name is never taken off. */
+export function changedName(given: string | undefined, now: string): string {
+  if (given === undefined) return now;
+  const name = oneLine(given);
+  if (!name) throw new ToolError("new_name is empty.");
+  return name === oneLine(now) ? now : name;
+}
+
+/** The refusal of a call that sets a field and takes it off with `remove` at once. */
+export function removeClash(): ToolError {
+  return new ToolError("remove names something this call also sets. Pass one of the two.");
+}
+
 /** Members as names resolve them: the app's display name. */
 export function namedMembers(members: MemberRow[]): Named[] {
   return members.map((m) => ({ id: m.id, name: memberName(m) }));
 }
 
-function uniqueById<T extends Named>(items: T[]): T[] {
+/** Each member once, when a call names one twice. */
+export function uniqueById<T extends Named>(items: T[]): T[] {
   const seen = new Set<string>();
   return items.filter((item) => {
     if (seen.has(item.id)) return false;
@@ -259,7 +273,7 @@ export function addEventResult(input: {
   appUrl: string;
 }) {
   const { event, today, reminder } = input;
-  const names = input.participants.map((p) => p.name).join(", ");
+  const names = nameList(input.participants);
   const who =
     input.participants.length === 0
       ? ""
@@ -509,11 +523,14 @@ export function addTasksResult(input: {
 
 // ──── add_expense ────
 
-export type ExpenseCurrency = "RSD" | "EUR" | "USD";
+/** What an expense or a bill can be in. An income is always in RSD. */
+export const CURRENCIES = ["RSD", "EUR", "USD"] as const;
+
+export type Currency = (typeof CURRENCIES)[number];
 
 export interface AddExpenseArgs {
   amount: number;
-  currency?: ExpenseCurrency;
+  currency?: Currency;
   spent_on?: string;
   category: string;
   person?: string;
@@ -523,7 +540,7 @@ export interface AddExpenseArgs {
 export interface PlannedExpense {
   /** In `currency`, rounded to 2 decimals. */
   amount: number;
-  currency: ExpenseCurrency;
+  currency: Currency;
   spentOn: string;
   category: Named;
   person: Named | null;
@@ -592,6 +609,20 @@ export function moneyColumns(amount: number, currency: string, rate: number | nu
     original_amount: foreign ? amount : null,
     exchange_rate: foreign ? rate : null,
   };
+}
+
+/**
+ * What a change writes of an amount: all four columns, or none when it stays
+ * the same. They describe one amount, so two members who correct it at once
+ * never leave one's amount with the other's rate.
+ */
+export function moneyPatch(
+  before: MoneyColumns,
+  after: MoneyColumns | null,
+): Partial<MoneyColumns> {
+  if (!after) return {};
+  const columns = Object.keys(after) as (keyof MoneyColumns)[];
+  return columns.some((column) => after[column] !== before[column]) ? after : {};
 }
 
 /** "3200 RSD", or "50 EUR (5858,76 RSD po kursu 117,1752)". */

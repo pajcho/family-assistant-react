@@ -1,7 +1,8 @@
--- Verification for paying, skipping and undoing a bill: pay_bill(), skip_bill()
--- and undo_bill_entry() (20261223203746_bills_in_one_call.sql), as the app calls
--- them. What a connected app may do with them is in
--- connected_apps_verification.sql, sections 5 and 11.
+-- Verification for paying, skipping and undoing a bill, as the app does it:
+-- pay_bill() and undo_bill_entry() (20261223203746_bills_in_one_call.sql), and
+-- skip_bill() (20261224184545_connected_app_bills_and_incomes.sql). What a
+-- connected app may do with them is in connected_apps_verification.sql,
+-- sections 5, 11 and 12.
 --
 -- Run by hand against a LOCAL database, never against prod; CI has no Supabase
 -- instance, so none of this can live in vitest:
@@ -230,6 +231,11 @@ SELECT pg_temp.round_trip('a moved instalment', pg_temp.bill('monthly', '2027-01
 SELECT pg_temp.round_trip('a moved last instalment', pg_temp.bill('limited', '2027-01-31', 1, moved_to => '2027-02-10'), NULL,
   '4000 due 2027-01-31, paid, 0 left; paid 4000 for 2027-02-10; expense 4000 on 2027-02-10',
   '4000 due 2027-01-31, closed, 0 left; canceled 4000 for 2027-01-31');
+-- Undoing the payment above took the move with it, so one that is still moved is skipped here.
+SELECT pg_temp.bill('limited', '2027-01-31', 1, moved_to => '2027-02-10') AS b \gset
+SELECT public.skip_bill(:'b', '2027-01-31', NULL) \g /dev/null
+SELECT pg_temp.expect('a last instalment that is still moved is skipped on its new day', pg_temp.state(:'b'),
+  '4000 due 2027-01-31, closed, 0 left; canceled 4000 for 2027-02-10');
 
 -- The amount really paid goes to the history and the expense. The bill keeps its own.
 SELECT pg_temp.bill('monthly', '2027-01-31') AS variable,

@@ -24,7 +24,7 @@ import {
   taskOccurrenceKey,
 } from "../expandTask.ts";
 import { assertDate, assertTime, hhmm, type Today } from "./dates.ts";
-import { fold, foldLoose, type Named } from "./names.ts";
+import { type Named, sameName } from "./names.ts";
 import { appLinks, type ListRow, type TaskRow } from "./reads.ts";
 import { MemberRefusal, ToolError } from "./results.ts";
 import {
@@ -40,19 +40,20 @@ import {
   taskReminder,
 } from "./schedule.ts";
 import { PUSHED, quoted, sentence, srDate, srList, wasNow } from "./serbian.ts";
-import { assertId, changedText, cleanText, MAX_TASK_ITEMS, oneLine } from "./writes.ts";
+import {
+  assertId,
+  changedText,
+  cleanText,
+  MAX_TASK_ITEMS,
+  oneLine,
+  removeClash,
+} from "./writes.ts";
 
 // ──── create_list ────
 
 export interface NewList {
   name: string;
   scope: "family" | "personal";
-}
-
-/** Whether two list names are the same to a member: case and diacritics ignored. */
-function sameName(a: string, b: string): boolean {
-  // A name of emoji alone folds to nothing.
-  return fold(a) && fold(b) ? foldLoose(a) === foldLoose(b) : a.trim() === b.trim();
 }
 
 /**
@@ -474,8 +475,7 @@ export function planChangeTask(
     (remove.has("time") && args.new_time) ||
     (remove.has("reminder") && remindGiven) ||
     (remove.has("description") && args.new_description !== undefined);
-  if (clash)
-    throw new ToolError("remove names something this call also sets. Pass one of the two.");
+  if (clash) throw removeClash();
 
   const repeats = isRecurringTask(task);
   if (repeats && (args.new_date || remove.has("date"))) {

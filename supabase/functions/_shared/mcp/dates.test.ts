@@ -40,6 +40,14 @@ describe("date arguments", () => {
     expect(() => assertMonth("2026-13", "month")).toThrow("Use YYYY-MM.");
   });
 
+  it("stops at the year 2099, before dates no longer compare as text", () => {
+    expect(assertDate("2099-12-31", "to")).toBe("2099-12-31");
+    expect(() => assertDate("9999-12-31", "to")).toThrow(
+      'to: "9999-12-31" is too far ahead. The last year is 2099.',
+    );
+    expect(() => assertMonth("2100-01", "month")).toThrow("is too far ahead.");
+  });
+
   it("caps a range at its days, counting both ends", () => {
     expect(() => assertRange("2026-12-01", "2026-12-31", 31)).not.toThrow();
     expect(() => assertRange("2026-12-01", "2027-01-01", 31)).toThrow("At most 31 days per call");

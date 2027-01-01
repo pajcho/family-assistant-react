@@ -2,7 +2,8 @@
 //
 // What the read tools answer (plan 019, 6.6), built from rows the shell
 // (functions/mcp/index.ts) has already fetched with the member's own token. The
-// newer reads have their own files: receiptItems.ts and schoolDays.ts.
+// newer reads are in files of their own: receiptItems.ts, schoolDays.ts,
+// bills.ts (`list_payment_history`) and incomes.ts (`list_incomes`).
 // Each answer mirrors an app screen, so an AI app and the app never disagree:
 // `get_agenda` is `useAgenda`, `list_expenses` and `get_budget_month` are the
 // Money and Budget pages, `search` is the global search. Two answers hold more
@@ -143,6 +144,17 @@ export interface PaymentParticipantRow {
   person_id: string;
 }
 
+/** One instalment of a bill moved or cancelled, with why. */
+export interface BillOverrideRow extends PaymentOverrideRow {
+  reason: string | null;
+}
+
+/** An unpaid bill, with what only list_payments shows of it. */
+export interface UnpaidPaymentRow extends PaymentRow {
+  category_id: string | null;
+  payment_participants: { person_id: string }[];
+}
+
 export interface BirthdayRow extends DetailColumns {
   id: string;
   name: string;
@@ -179,7 +191,7 @@ export function memberName(member: Pick<MemberRow, "first_name" | "last_name">):
   return last || "?";
 }
 
-function namesById(members: MemberRow[]): Map<string, string> {
+export function namesById(members: MemberRow[]): Map<string, string> {
   return new Map(members.map((m) => [m.id, memberName(m)]));
 }
 
@@ -235,7 +247,8 @@ function timeText(start: string | null | undefined, end: string | null | undefin
  * Links into the app (plan 019, section 4, "Links"): a day, a list, the Inbox,
  * "Završeno" (where a wrong tick is taken back), a money tab, the school page,
  * and the two pages that still show a cancelled item, which the Kalendar leaves
- * out: the events list and the Aktivnosti week of a date.
+ * out: the events list and the Aktivnosti week of a date. The incomes sheet has
+ * no address of its own: `budget` is the tab it opens from.
  */
 export function appLinks(appUrl: string) {
   const base = appUrl.replace(/\/+$/, "");
@@ -250,6 +263,7 @@ export function appLinks(appUrl: string) {
     finishedTasks: `${base}/tasks/done`,
     expenses: `${base}/money?tab=expenses`,
     payments: `${base}/money?tab=payments`,
+    budget: `${base}/money?tab=overview`,
   };
 }
 
@@ -293,7 +307,8 @@ export function taskRepeat(task: TaskSeries): string | null {
   return task.recurrence_until ? `${text}, until ${task.recurrence_until}` : text;
 }
 
-function money(row: {
+/** An amount in RSD, with the amount and currency it was typed in when that is another one. */
+export function money(row: {
   amount: number;
   currency: string | null;
   original_amount: number | null;
@@ -389,6 +404,7 @@ export function familyAnswer(input: FamilyInput) {
       tasks_without_list: links.inbox,
       expenses: links.expenses,
       payments: links.payments,
+      budget_and_incomes: links.budget,
     },
   };
 }
@@ -519,7 +535,14 @@ export function agendaAnswer(input: AgendaInput) {
           ...details(e),
           // On a multi-day span the start belongs to the first day, the end to the last.
           time: timeText(date === e.date ? e.start_time : null, date === last ? e.end_time : null),
-          ...(last !== e.date ? { first_day: e.date, last_day: last } : {}),
+          ...(last !== e.date
+            ? {
+                first_day: e.date,
+                first_weekday: weekdayOf(e.date),
+                last_day: last,
+                last_weekday: weekdayOf(last),
+              }
+            : {}),
           participants: namesOf(
             (eventPeople.get(e.id) ?? []).map((p) => p.person_id),
             names,
@@ -553,7 +576,11 @@ export function agendaAnswer(input: AgendaInput) {
         person: names.get(m.personId) ?? m.personId,
         person_id: m.personId,
         time: timeText(m.override.override_start_time, m.override.override_end_time),
-        moved_from: { date: m.override.date, time: timeText(m.rule.start_time, m.rule.end_time) },
+        moved_from: {
+          date: m.override.date,
+          weekday: weekdayOf(m.override.date),
+          time: timeText(m.rule.start_time, m.rule.end_time),
+        },
         ...(m.override.note ? { note: m.override.note } : {}),
       }));
 
@@ -639,21 +666,19 @@ function terminChange(
   if (override.action === "cancel") {
     return { change: { cancelled: true, note, link: links.activityWeek(date) } };
   }
+  // The new day is often outside the range the AI app asked for, so its weekday
+  // is nowhere else in the answer.
+  const movedTo = (day: string, time: string | null) => ({
+    change: { moved_to: { date: day, weekday: weekdayOf(day), time }, note },
+  });
   const sameDay = sameDayReschedule(override, date);
-  if (sameDay) {
-    return { change: { moved_to: { date, time: `${sameDay.start}-${sameDay.end}` }, note } };
-  }
-  if (movedAway(override, date)) {
+  if (sameDay) return movedTo(date, `${sameDay.start}-${sameDay.end}`);
+  if (override.override_date && movedAway(override, date)) {
     const both = override.override_start_time && override.override_end_time;
-    return {
-      change: {
-        moved_to: {
-          date: override.override_date,
-          time: both ? timeText(override.override_start_time, override.override_end_time) : null,
-        },
-        note,
-      },
-    };
+    return movedTo(
+      override.override_date,
+      both ? timeText(override.override_start_time, override.override_end_time) : null,
+    );
   }
   // A reschedule with half its times written: the app keeps the rule's times.
   return {};
@@ -702,7 +727,7 @@ export interface SearchInput {
     | keyof ReminderColumns
   > & { list_name: string | null })[];
   payments: (Pick<PaymentRow, "id" | "name" | "amount" | "due_date" | "is_paid"> &
-    DetailColumns & { payment_overrides: PaymentOverrideRow[] })[];
+    DetailColumns & { paid_date: string | null; payment_overrides: BillOverrideRow[] })[];
   birthdays: (Pick<BirthdayRow, "name" | "birth_date"> & DetailColumns)[];
   external: Pick<ExternalRow, "title" | "local_date" | "visibility" | "owner_user_id">[];
 }
@@ -712,20 +737,24 @@ export function searchAnswer(input: SearchInput) {
   const links = appLinks(input.appUrl);
   return {
     query: input.query,
-    events: input.events.map((e) => ({
-      event_id: e.id,
-      title: e.name,
-      ...details(e),
-      date: e.date,
-      ...(eventLastDay(e) !== e.date ? { last_day: eventLastDay(e) } : {}),
-      participants: namesOf(
-        e.event_participants.map((p) => p.person_id),
-        names,
-      ),
-      ...(e.canceled_at ? { cancelled: true } : {}),
-      // A cancelled event is not on its day in the Kalendar, only in the events list.
-      link: e.canceled_at ? links.events : links.day(e.date),
-    })),
+    events: input.events.map((e) => {
+      const last = eventLastDay(e);
+      return {
+        event_id: e.id,
+        title: e.name,
+        ...details(e),
+        date: e.date,
+        weekday: weekdayOf(e.date),
+        ...(last !== e.date ? { last_day: last, last_weekday: weekdayOf(last) } : {}),
+        participants: namesOf(
+          e.event_participants.map((p) => p.person_id),
+          names,
+        ),
+        ...(e.canceled_at ? { cancelled: true } : {}),
+        // A cancelled event is not on its day in the Kalendar, only in the events list.
+        link: e.canceled_at ? links.events : links.day(e.date),
+      };
+    }),
     activities: input.activities.map((a) => ({ id: a.id, name: a.name, ...details(a) })),
     lists: input.lists
       .filter((l) => l.scope === "family" || l.owner_id === input.callerId)
@@ -741,18 +770,25 @@ export function searchAnswer(input: SearchInput) {
         ...(isRecurringTask(t) ? { repeats: true } : t.due_date ? { due_date: t.due_date } : {}),
         ...(t.is_completed ? { done: true } : {}),
       })),
-    payments: input.payments.map((p) => ({
-      payment_id: p.id,
-      name: p.name,
-      ...details(p),
-      amount_rsd: p.amount,
-      due_date: effectivePaymentDueDate(
-        p.id,
-        p.due_date,
-        paymentOverridesByKey(p.payment_overrides),
-      ),
-      ...(p.is_paid ? { paid: true } : {}),
-    })),
+    payments: input.payments.map((p) => {
+      const overrides = paymentOverridesByKey(p.payment_overrides);
+      const change = overrides.get(paymentOverrideKey(p.id, p.due_date));
+      const cancelled = {
+        cancelled: true,
+        ...(change?.reason ? { cancel_reason: change.reason } : {}),
+      };
+      // A bill whose last instalment was skipped is closed with no payment.
+      const closed = p.paid_date ? { paid: true } : { ended: true };
+      return {
+        payment_id: p.id,
+        name: p.name,
+        ...details(p),
+        amount_rsd: p.amount,
+        due_date: effectivePaymentDueDate(p.id, p.due_date, overrides),
+        // list_payments leaves all of these out.
+        ...(p.is_paid ? closed : change?.action === "cancel" ? cancelled : {}),
+      };
+    }),
     birthdays: input.birthdays.map((b) => ({
       name: b.name,
       ...details(b),
@@ -760,7 +796,13 @@ export function searchAnswer(input: SearchInput) {
     })),
     google_events: input.external
       .filter((x) => externalVisibleTo(x, input.callerId))
-      .map((x) => ({ title: x.title, date: x.local_date, source: "google", read_only: true })),
+      .map((x) => ({
+        title: x.title,
+        date: x.local_date,
+        weekday: weekdayOf(x.local_date),
+        source: "google",
+        read_only: true,
+      })),
   };
 }
 
@@ -919,27 +961,38 @@ export function expensesAnswer(input: ExpensesInput) {
 export interface PaymentsInput {
   now: Date;
   appUrl: string;
-  payments: PaymentRow[];
-  paymentOverrides: PaymentOverrideRow[];
+  members: MemberRow[];
+  categories: CategoryRow[];
+  payments: UnpaidPaymentRow[];
+  paymentOverrides: BillOverrideRow[];
 }
 
-/** Unpaid payments, each at its live occurrence, soonest first. No history. */
+/** Unpaid payments, each at its live occurrence, soonest first. */
 export function paymentsAnswer(input: PaymentsInput) {
   const today = belgradeToday(input.now).date;
   const overrides = paymentOverridesByKey(input.paymentOverrides);
+  const names = namesById(input.members);
+  const categories = new Map(input.categories.map((c) => [c.id, c.name]));
   const unpaid = input.payments
     .filter((p) => !p.is_paid)
     // A cancelled live occurrence is not to be paid.
     .filter((p) => overrides.get(paymentOverrideKey(p.id, p.due_date))?.action !== "cancel")
     .map((p) => {
       const due = effectivePaymentDueDate(p.id, p.due_date, overrides);
+      const change = overrides.get(paymentOverrideKey(p.id, p.due_date));
+      const people = p.payment_participants.map((x) => x.person_id);
       return {
         payment_id: p.id,
         name: p.name,
         ...details(p),
         ...money(p),
         ...(p.is_variable_amount ? { amount_changes: true } : {}),
+        category: p.category_id ? (categories.get(p.category_id) ?? null) : null,
+        ...(people.length > 0 ? { for: namesOf(people, names) } : {}),
         due_date: due,
+        ...(due !== p.due_date
+          ? { moved_from: p.due_date, ...(change?.reason ? { move_reason: change.reason } : {}) }
+          : {}),
         overdue: isPaymentOverdue(p, overrides, today),
         repeats: paymentRepeat(p),
         ...(p.is_paused ? { paused: true } : {}),
