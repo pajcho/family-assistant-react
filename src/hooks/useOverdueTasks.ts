@@ -31,9 +31,9 @@ import { isRecurringTask, isTaskOverdue, lateOccurrences } from "@/utils/task";
  * one deadline to have missed - see its comment in utils/task.ts.
  *
  * Sits beside `useAgenda` for the same reason `useOverduePayments` does: overdue
- * lives BEFORE any agenda window (`[today, ...]`), so it is not "in range". Every
- * query it reads is already in the cache for the screens that mount it, so the
- * extra arm costs no fetch.
+ * shows in full, however old it is, while an agenda window holds only its own
+ * dates. Every query it reads is already in the cache for the screens that mount
+ * it, so the extra arm costs no fetch.
  */
 export interface UseOverdueTasksResult {
   items: AgendaItem[];

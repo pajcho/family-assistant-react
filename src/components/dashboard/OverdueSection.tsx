@@ -26,6 +26,9 @@ function overdueDateLabel(date: string): string {
   return format(parseISO(date + "T12:00:00"), "d. MMM", { locale: srLocale });
 }
 
+/** The block's `id` - the agenda's scroll-spy reads where it starts. */
+export const OVERDUE_SECTION_ID = "agenda-overdue";
+
 export function OverdueSection({
   items,
   onSelect,
@@ -46,7 +49,7 @@ export function OverdueSection({
     // no section. `mb-0` is what drops the agenda list's `space-y-5` here
     // (Tailwind puts it on the child, at zero specificity); the gap itself is
     // the row list's `pb-5`, inside the section - see `SectionHeading`.
-    <section className="mb-0">
+    <section id={OVERDUE_SECTION_ID} className="mb-0">
       {/* Pinned like the day headers below it, by the same shared recipe - what
           is late stays named while you scroll through it. */}
       <SectionHeading as="h3" tone="neg" count={items.length} sticky>
