@@ -87,9 +87,13 @@ describe("Toaster", () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it("leaves the focus in the popup, so that typing can go on", async () => {
+  it("does not move the focus, which the popup would take back with the text selected", async () => {
     const button = await showToast(<DialogForm />);
     // A browser moves the focus after "mousedown", unless that is prevented.
+    expect(fireEvent.mouseDown(button)).toBe(false);
+
+    // Closing the keyboard of a phone takes the focus out of the field.
+    act(() => screen.getByLabelText("note").blur());
     expect(fireEvent.mouseDown(button)).toBe(false);
   });
 });

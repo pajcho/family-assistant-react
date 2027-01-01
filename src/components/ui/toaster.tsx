@@ -18,9 +18,10 @@ export function Toaster() {
       // On a touch screen a popup closes on the click that follows the press.
       onClick={(event) => event.stopPropagation()}
       onMouseDown={(event) => {
-        // A popup takes a lost focus back with the whole field selected, and the
-        // next key would then replace what was typed. So the focus stays put.
-        if (document.activeElement?.closest('[role="dialog"]')) event.preventDefault();
+        // A popup takes back a focus that leaves it, with the whole field selected:
+        // a phone opens its keyboard, and the next key replaces what was typed. So
+        // a press does not move the focus while one is open.
+        if (document.querySelector('[role="dialog"]')) event.preventDefault();
       }}
     >
       <SonnerToaster richColors position="top-center" />
