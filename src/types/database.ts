@@ -93,10 +93,11 @@ export interface Profile {
  * can be the author. Filled by the `set_audit_actor` / `update_audit_actor`
  * triggers, so no form ever sends them.
  *
- * NULL is normal and has two meanings the UI must not confuse with an error:
+ * NULL is normal and has three meanings the UI must not confuse with an error:
  * the row predates the columns (nothing records who wrote it, and inventing an
- * author would be worse than admitting we do not know), or it was written with
- * no acting user - a pg_cron job or an edge function on the service role.
+ * author would be worse than admitting we do not know), it was written with no
+ * acting user - a pg_cron job or an edge function on the service role - or the
+ * member was removed from the family since.
  *
  * `lists` and `tasks` carry the same pair from an older migration and declare
  * it on their own interfaces; they are not folded in here because `lists` names

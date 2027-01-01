@@ -61,6 +61,14 @@ export function DetailAuditLine({ row, onOpenHistory, className }: DetailAuditLi
   // edited" if we compared authors.
   const wasEdited = row.updated_at !== row.created_at;
   const sameAuthor = row.created_by_id != null && row.created_by_id === row.updated_by_id;
+  // A bare "izmenjeno pre 3 dana" after "Dodato: Marija" reads as Marija's own
+  // edit. NULL means that nobody knows who made it, as a rule somebody who was
+  // removed from the family since, and then the line says so. An id without a
+  // name stays bare: on a task it may be a child in kid mode, whose login is
+  // not a member.
+  const editedBy = sameAuthor
+    ? null
+    : (editor ?? (creator && row.updated_by_id === null ? "nepoznat korisnik" : null));
 
   // An exact date for the creation (eight months on, "pre 8 meseci" is worse
   // than "12.01.2026") and a relative one for the edit, where recency is the
@@ -70,8 +78,8 @@ export function DetailAuditLine({ row, onOpenHistory, className }: DetailAuditLi
     : `Dodato ${formatDate(row.created_at)}`;
   const edited = !wasEdited
     ? null
-    : editor && !sameAuthor
-      ? `izmenjeno: ${editor} · ${formatRelative(row.updated_at)}`
+    : editedBy
+      ? `izmenjeno: ${editedBy} · ${formatRelative(row.updated_at)}`
       : `izmenjeno ${formatRelative(row.updated_at)}`;
 
   const body = (

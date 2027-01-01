@@ -5,9 +5,11 @@ import { describe, expect, it, vi } from "vitest";
  * What is pinned here is the reason this component exists and the two ways it
  * is easy to get wrong:
  *
- *   * NULL authorship is normal - rows written before the columns existed, and
- *     rows written by pg_cron or an edge function with no acting user. The line
- *     must degrade to the date rather than render "nepoznat" or a raw UUID.
+ *   * NULL authorship is normal - rows written before the columns existed, rows
+ *     written by pg_cron or an edge function with no acting user, and rows of a
+ *     member who was removed from the family. The line must degrade to the date
+ *     rather than render a raw UUID, and says "nepoznat korisnik" only where
+ *     the date alone would pass the edit off as the creator's.
  *   * Serbian past participles are gendered and the app does not know a
  *     member's gender, so no copy here may ever say "Dodao" or "Dodala".
  */
@@ -63,10 +65,29 @@ describe("DetailAuditLine", () => {
     expect(screen.getByText(/izmenjeno pre/)).toBeInTheDocument();
   });
 
-  it("falls back to the bare date when the author is unknown", () => {
-    render(<DetailAuditLine row={row({ created_by_id: null, updated_by_id: null })} />);
+  it("does not pass a removed member's edit off as the creator's", () => {
+    render(
+      <DetailAuditLine
+        row={row({ updated_by_id: null, updated_at: "2026-06-01T09:00:00.000Z" })}
+      />,
+    );
+    expect(screen.getByText(/Dodato: Marija/)).toBeInTheDocument();
+    expect(screen.getByText(/izmenjeno: nepoznat korisnik · pre/)).toBeInTheDocument();
+  });
+
+  it("falls back to the bare dates when nobody is known", () => {
+    render(
+      <DetailAuditLine
+        row={row({
+          created_by_id: null,
+          updated_by_id: null,
+          updated_at: "2026-06-01T09:00:00.000Z",
+        })}
+      />,
+    );
     expect(screen.getByText(/Dodato 12\.01\.2026/)).toBeInTheDocument();
-    expect(screen.queryByText(/Dodato:/)).not.toBeInTheDocument();
+    expect(screen.getByText(/izmenjeno pre/)).toBeInTheDocument();
+    expect(screen.queryByText(/Dodato:|nepoznat/)).not.toBeInTheDocument();
   });
 
   it("survives an author who is no longer in the family", () => {
