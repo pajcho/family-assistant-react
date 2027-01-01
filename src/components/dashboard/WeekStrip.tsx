@@ -42,6 +42,9 @@ const WEEKDAY_INITIALS = ["Pon", "Uto", "Sre", "Čet", "Pet", "Sub", "Ned"] as c
 /** Load dots are capped so a heavy day doesn't grow the row. */
 const MAX_DOTS = 3;
 
+/** How many weeks back the strip goes, in both views that mount it. */
+export const STRIP_WEEKS_BACK = 26;
+
 /** A swipe counts as a page change past this fraction of the strip width… */
 const SWIPE_DISTANCE_RATIO = 0.2;
 /** …or if it's a quick flick: under this many ms with at least a little travel. */
@@ -54,8 +57,6 @@ export type WeekStripProps = {
   /** Week-start Mondays (yyyy-MM-dd), ascending - one page each. */
   weeks: string[];
   today: string;
-  /** First selectable day - days before it render dimmed and disabled. */
-  from: string;
   /** The day the strip marks as selected (scroll-spy / focused column). */
   activeDay: string | null;
   /** day (yyyy-MM-dd) → item count, for the load dots. */
@@ -64,13 +65,11 @@ export type WeekStripProps = {
   monthLabel: string;
   /** Last jumpable day - the mini-calendar's far bound. */
   maxDay: string;
-  onSelectDay: (day: string) => void;
   /**
-   * A day was picked in the month-picker popover. Unlike `onSelectDay`, the
-   * target may lie beyond the loaded window - the owner grows the horizon
-   * first, then scrolls.
+   * A day was tapped, swiped to, or picked in the month-picker popover. It may
+   * lie outside what the owner has loaded - the owner loads it first.
    */
-  onJumpToDay: (day: string) => void;
+  onSelectDay: (day: string) => void;
   /** Fired when the pager is swiped to its last week - load more. */
   onReachEnd: () => void;
   /** The "vrati na sada" pill - rendered in the header line while `show`. */
@@ -82,13 +81,11 @@ export type WeekStripProps = {
 export function WeekStrip({
   weeks,
   today,
-  from,
   activeDay,
   countByDay,
   monthLabel,
   maxDay,
   onSelectDay,
-  onJumpToDay,
   onReachEnd,
   nowPill,
   showArrows = false,
@@ -117,17 +114,16 @@ export function WeekStrip({
   // Month-picker popover state + bounds. Selecting a day closes the popover
   // and hands off to the owner's jump mechanics.
   const [pickerOpen, setPickerOpen] = useState(false);
-  const fromDate = useMemo(() => parseISO(from + "T12:00:00"), [from]);
+  const fromDate = useMemo(() => parseISO(weeks[0] + "T12:00:00"), [weeks]);
   const maxDate = useMemo(() => parseISO(maxDay + "T12:00:00"), [maxDay]);
   const activeDate = activeDay ? parseISO(activeDay + "T12:00:00") : undefined;
 
   const restingTransform = (i: number) => `translateX(${-i * 100}%)`;
 
   // A user swipe/wheel/arrow paged the strip. Carry the selection across:
-  // select the same weekday in the week we moved to (Thu → next/prev Thu),
-  // clamped to the first selectable day. NOT used by the follow effect above,
-  // so the owner's own updates page the strip without re-selecting (no
-  // feedback loop).
+  // select the same weekday in the week we moved to (Thu → next/prev Thu). NOT
+  // used by the follow effect above, so the owner's own updates page the strip
+  // without re-selecting (no feedback loop).
   const goToPage = (target: number) => {
     const next = Math.min(Math.max(target, 0), lastIndex);
     if (next === page) return;
@@ -139,8 +135,7 @@ export function WeekStrip({
         parseISO(refDay + "T12:00:00"),
         parseISO(getWeekStart(refDay) + "T12:00:00"),
       );
-      const sameWeekday = format(addDays(parseISO(monday + "T12:00:00"), dow), "yyyy-MM-dd");
-      onSelectDay(sameWeekday < from ? from : sameWeekday);
+      onSelectDay(format(addDays(parseISO(monday + "T12:00:00"), dow), "yyyy-MM-dd"));
     }
     if (next === lastIndex) onReachEnd();
   };
@@ -254,7 +249,7 @@ export function WeekStrip({
             onSelect={(date) => {
               if (!date) return;
               setPickerOpen(false);
-              onJumpToDay(format(date, "yyyy-MM-dd"));
+              onSelectDay(format(date, "yyyy-MM-dd"));
             }}
           />
         </PickerOverlay>
@@ -303,14 +298,12 @@ export function WeekStrip({
                   const dots = Math.min(count, MAX_DOTS);
                   const isToday = day === today;
                   const isActive = day === activeDay;
-                  const selectable = day >= from;
                   // Humanized for screen readers: "ponedeljak, 20. jul - 6 stavki".
                   const spokenDay = format(date, "EEEE, d. MMMM", { locale: srLocale });
                   return (
                     <button
                       key={day}
                       type="button"
-                      disabled={!selectable}
                       aria-current={isToday ? "date" : undefined}
                       aria-label={
                         count > 0 ? `${spokenDay} - ${count} ${stavkeLabel(count)}` : spokenDay
@@ -318,14 +311,11 @@ export function WeekStrip({
                       onClick={() => onSelectDay(day)}
                       className={cn(
                         "min-w-0 rounded-md border border-transparent py-1 text-center transition-colors",
-                        !selectable && "cursor-default opacity-40",
                         isActive
                           ? "border-accent bg-accent text-accent-foreground"
                           : isToday
                             ? "border-accent/40 bg-accent-soft text-accent-deep"
-                            : selectable
-                              ? "text-muted-foreground hover:bg-muted/60"
-                              : "text-muted-foreground",
+                            : "text-muted-foreground hover:bg-muted/60",
                       )}
                     >
                       <span className="block text-[9px] font-bold tracking-wide uppercase opacity-85">

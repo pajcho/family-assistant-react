@@ -33,9 +33,9 @@ export function AgendaDateHeader({
   today: string;
   tomorrow: string;
   /**
-   * Only the backwards-looking lists pass this (Završeno). Everywhere else the
-   * day before today is just a date, and "Juče" on a to-do list would read as
-   * an instruction rather than a label.
+   * Only the lists that look back pass this (Završeno, the calendar's agenda).
+   * Everywhere else the day before today is just a date, and "Juče" on a to-do
+   * list would read as an instruction rather than a label.
    */
   yesterday?: string;
   /** The bubble on the right - the task lists count their rows, the agenda does not. */

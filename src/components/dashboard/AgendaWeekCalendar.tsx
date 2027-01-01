@@ -5,7 +5,7 @@ import { AcademicCapIcon, BookOpenIcon } from "@heroicons/react/24/outline";
 
 import { EmptyState } from "@/components/common/EmptyState";
 import { FilterChip, FilterChipRow } from "@/components/common/FilterChips";
-import { WeekStrip } from "@/components/dashboard/WeekStrip";
+import { STRIP_WEEKS_BACK, WeekStrip } from "@/components/dashboard/WeekStrip";
 import { useAgendaDetails } from "@/components/dashboard/AgendaDetailDialogs";
 import {
   AllDayChip,
@@ -86,9 +86,8 @@ export type AgendaWeekCalendarProps = {
   onEditBirthday: (birthday: Birthday) => void;
 };
 
-/** Strip range: 26 weeks back, 26 forward - a year of weeks, half each way. */
-const STRIP_WEEKS_BACK = 26;
-const STRIP_WEEKS_FORWARD = 26;
+/** As many weeks forward as back - a year of weeks on the strip, half each way. */
+const STRIP_WEEKS_FORWARD = STRIP_WEEKS_BACK;
 
 /** All-day chips a day shows before collapsing the rest into "+ N more" (the
  *  month view's MAX_CHIPS rule, so the two grids behave alike). */
@@ -416,13 +415,11 @@ export function AgendaWeekCalendar({
             <WeekStrip
               weeks={stripWeeks}
               today={todayStr}
-              from={stripWeeks[0]}
               activeDay={activeDay}
               countByDay={countByDay}
               monthLabel={monthLabel}
               maxDay={stripMaxDay}
               onSelectDay={handleStripDay}
-              onJumpToDay={handleStripDay}
               onReachEnd={() => {}}
               nowPill={{
                 label: "Ova sedmica",
