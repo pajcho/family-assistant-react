@@ -76,8 +76,10 @@ function registerTool<S extends z.ZodObject>(
 ): void {
   // The SDK types the callback from the schema's type, which a generic `S`
   // leaves unresolved: register the schema as a plain object schema, and give
-  // `run` its own type back with the cast below.
-  const schema: z.ZodObject = inputSchema;
+  // `run` its own type back with the cast below. Strict, so that an argument
+  // the tool does not have is an error the AI app can fix, not a text that is
+  // silently not saved.
+  const schema: z.ZodObject = inputSchema.strict();
   server.registerTool(
     name,
     {

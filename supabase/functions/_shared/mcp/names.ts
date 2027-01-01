@@ -5,7 +5,8 @@
 // Match by id, then the exact name, then case-insensitive with diacritics
 // folded on both sides (č and ć to c, š to s, ž to z, đ to dj), then with đ
 // read as d. No match, or more than one: a `ToolError` that lists the choices,
-// so the AI app can retry or ask the member.
+// so the AI app can retry or ask the member. Also the pattern `search` looks
+// titles up with.
 
 import { transliterateToLatin } from "../receipt/transliterate.ts";
 import { ToolError } from "./results.ts";
@@ -62,4 +63,25 @@ export function resolveByName<T extends Named>(items: T[], value: string, what: 
 
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * The `ilike` patterns for a search: `exact` is the one the app's own search
+ * uses. Serbian changes the ending of a word, so `loose` leaves out the last
+ * vowel of a longer one and lets other words stand in between: "Avala" also
+ * finds "Izlet na Avalu".
+ */
+export function titlePatterns(query: string): { exact: string; loose: string } {
+  const literal = (text: string) => text.replace(/[\\%_]/g, "\\$&");
+  const words = query
+    .trim()
+    .split(/\s+/)
+    .map((word) => (word.length > 3 ? word.replace(/[aeiou]$/i, "") : word));
+  return { exact: `%${literal(query.trim())}%`, loose: `%${words.map(literal).join("%")}%` };
+}
+
+/** The exact hits, then the loose ones that are not among them. */
+export function exactFirst<T extends { id: string }>(exact: T[], loose: T[]): T[] {
+  const ids = new Set(exact.map((hit) => hit.id));
+  return [...exact, ...loose.filter((hit) => !ids.has(hit.id))];
 }

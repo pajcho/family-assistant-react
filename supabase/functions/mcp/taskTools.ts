@@ -10,6 +10,7 @@ import { z } from "npm:zod@4.6.7";
 
 import type { TaskOccurrenceRecord } from "../_shared/expandTask.ts";
 import { belgradeToday } from "../_shared/mcp/dates.ts";
+import type { TaskRow } from "../_shared/mcp/reads.ts";
 import {
   assertTaskId,
   type ChangeTaskArgs,
@@ -27,10 +28,9 @@ import {
   planReopenTask,
   planSkipRepeat,
   prepareCreateList,
-  REMOVABLE,
   reopenTaskResult,
   skipRepeatResult,
-  type StoredTask,
+  TASK_REMOVABLE,
   type TaskContext,
 } from "../_shared/mcp/taskChanges.ts";
 import { WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
@@ -75,7 +75,7 @@ export function registerTaskTools(server: McpServer, deps: Deps): void {
     z.object({
       tasks: z
         .array(
-          z.object({
+          z.strictObject({
             task_id: z.string().describe(w.complete_tasks.args["tasks.task_id"]),
             repeat_date: z.string().optional().describe(w.complete_tasks.args["tasks.repeat_date"]),
           }),
@@ -102,6 +102,7 @@ export function registerTaskTools(server: McpServer, deps: Deps): void {
     z.object({
       task_id: z.string().describe(w.change_task.args.task_id),
       new_title: z.string().optional().describe(w.change_task.args.new_title),
+      new_description: z.string().optional().describe(w.change_task.args.new_description),
       new_date: z.string().optional().describe(w.change_task.args.new_date),
       new_time: z.string().optional().describe(w.change_task.args.new_time),
       remind_minutes_before: z
@@ -114,7 +115,7 @@ export function registerTaskTools(server: McpServer, deps: Deps): void {
         .int()
         .optional()
         .describe(w.change_task.args.remind_days_before),
-      remove: z.array(z.enum(REMOVABLE)).optional().describe(w.change_task.args.remove),
+      remove: z.array(z.enum(TASK_REMOVABLE)).optional().describe(w.change_task.args.remove),
     }),
     (family, args) => changeTask(deps, family, args.task_id, args),
   );
@@ -186,11 +187,7 @@ async function loadTasks(
   ids: string[],
 ): Promise<Map<string, TaskContext>> {
   const [tasks, assigned, occurrences, members] = await Promise.all([
-    db
-      .from("tasks")
-      .select(`${TASK_COLUMNS}, remind_minutes_before, remind_days_before`)
-      .eq("family_id", familyId)
-      .in("id", ids),
+    db.from("tasks").select(TASK_COLUMNS).eq("family_id", familyId).in("id", ids),
     db
       .from("task_assignees")
       .select("task_id, person_id")
@@ -210,7 +207,7 @@ async function loadTasks(
   const named = namedMembers(members);
   const people = rows(assigned) as { task_id: string; person_id: string }[];
   return new Map(
-    (rows(tasks) as StoredTask[]).map((task): [string, TaskContext] => {
+    (rows(tasks) as TaskRow[]).map((task): [string, TaskContext] => {
       const assigneeIds = new Set(
         people.filter((a) => a.task_id === task.id).map((a) => a.person_id),
       );

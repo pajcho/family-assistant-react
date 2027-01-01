@@ -24,6 +24,7 @@ import {
   type StoredExpense,
   type StoredReceipt,
 } from "./moneyChanges.ts";
+import { receiptLinkSpellings } from "@/utils/receiptLink";
 
 const APP = "https://pajcho.github.io/family-assistant-react";
 /** A Sunday. */
@@ -62,7 +63,8 @@ const IN_EUR: StoredExpense = {
 /** The money columns of an amount in dinars, besides the amount. */
 const RSD = { currency: "RSD", original_amount: null, exchange_rate: null };
 
-const CTX = { categories: CATEGORIES, members: MEMBERS, today: TODAY };
+const ALIASES = [{ merchant: "STEFAN PRO 95", display_name: "Market kod škole" }];
+const CTX = { categories: CATEGORIES, members: MEMBERS, aliases: ALIASES, today: TODAY };
 
 /** The whole change as the shell runs it: the patch, `done`, and the rate it asked for. */
 function change(expense: StoredExpense, args: ChangeExpenseArgs, rate: number | null = null) {
@@ -89,7 +91,7 @@ describe("change_expense", () => {
         new_date: "2026-12-18",
         new_category: "kuca",
         new_person: "Luca",
-        new_note: " Pica za rođendan ",
+        new_note: " Pica\nza rođendan ",
       }),
     ).toMatchObject({
       patch: {
@@ -149,12 +151,34 @@ describe("change_expense", () => {
     });
   });
 
-  it("leaves an expense made by a receipt or a bill to the app, but not one whose bill is gone", () => {
-    expect(() =>
-      change({ ...EXPENSE, source: "receipt", merchant: "Lidl", note: null }, { new_amount: 1 }),
-    ).toThrow(
-      'Trošak „Lidl" (subota 19. decembra, 3200 RSD) je sa fiskalnog računa, pa se menja u aplikaciji, na tom računu. Ništa nije promenjeno.',
+  it("changes the category, person and note of a receipt's expense, never its amount or date", () => {
+    const fromReceipt = { ...EXPENSE, source: "receipt", merchant: "Lidl", note: null };
+    expect(
+      change(fromReceipt, { new_category: "Kuća", new_person: "Luca", new_note: "Za slavu" }),
+    ).toMatchObject({
+      patch: { category_id: HOME.id, person_id: LUCA.id, note: "Za slavu" },
+      done: 'Izmenjen trošak „Lidl" (subota 19. decembra, 3200 RSD): kategorija je bila Namirnice, sada je Kuća; osoba je sada Luca; napomena je sada „Za slavu".',
+    });
+    for (const args of [
+      { new_amount: 1 },
+      { new_currency: "EUR" },
+      { new_date: "2026-12-18", new_category: "Kuća" },
+    ] satisfies ChangeExpenseArgs[]) {
+      expect(() => change(fromReceipt, args)).toThrow(
+        'Trošak „Lidl" (subota 19. decembra, 3200 RSD) je sa fiskalnog računa: iznos i datum uzima od njega. Mogu da se promene samo kategorija, osoba i napomena. Za drugi iznos ili datum obriši ga u aplikaciji, pa ga upiši ručno. Ništa nije promenjeno.',
+      );
+    }
+  });
+
+  it("calls the shop what the family calls it, as list_expenses does", () => {
+    const renamed = { ...EXPENSE, source: "receipt", merchant: "STEFAN PRO 95", note: null };
+    expect(change(renamed, { new_category: "Kuća" }).done).toMatch(
+      /^Izmenjen trošak „Market kod škole"/,
     );
+    expect(() => change(renamed, { new_amount: 1 })).toThrow('Trošak „Market kod škole"');
+  });
+
+  it("leaves an expense made by a bill to the app, but not one whose bill is gone", () => {
     const fromBill = { ...EXPENSE, source: "payment", payment_id: "p1", note: "Struja" };
     expect(() => change(fromBill, { new_amount: 1 })).toThrow("je nastao iz plaćanja");
     expect(change({ ...fromBill, payment_id: null }, { new_amount: 1 }).patch.amount).toBe(1);
@@ -455,7 +479,7 @@ describe("add_receipt", () => {
         appUrl: APP,
       }),
     ).toEqual({
-      done: 'Sačuvan račun: Lidl kod kuće, 1289,97 RSD, subota 19. decembra, kategorija Namirnice, 2 stavke, Luca, „za slavu". Menja se i briše u aplikaciji.',
+      done: 'Sačuvan račun: Lidl kod kuće, 1289,97 RSD, subota 19. decembra, kategorija Namirnice, 2 stavke, Luca, „za slavu". Kategorija, osoba i napomena mogu da se isprave i ovde, a briše se u aplikaciji.',
       fix_in_app: `${APP}/money?tab=expenses`,
       expense_id: "e9",
     });
@@ -469,6 +493,8 @@ describe("add_receipt", () => {
       expect(receiptLink(`${link}&utm=1`)).toBe(link);
       expect(receiptLinkPattern(link).replace(/%+/g, "%")).toBe(`${page}A1%b%c%`);
       for (const other of spellings) expect(sameReceipt(link, other)).toBe(true);
+      // The app looks for it under the same ones.
+      expect(receiptLinkSpellings(link).sort()).toEqual([...spellings].sort());
     }
     // A "+" that arrived decoded.
     expect(receiptLink(`${page}A1%2Fb c==`)).toBe(`${page}A1%2Fb+c==`);

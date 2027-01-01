@@ -7,7 +7,7 @@
 import type { SupabaseContext } from "npm:@supabase/server@1.10.0";
 
 import { belgradeToday } from "../_shared/mcp/dates.ts";
-import type { CategoryRow, ListRow, MemberRow } from "../_shared/mcp/reads.ts";
+import type { CategoryRow, ListRow, MemberRow, ShopAliasRow } from "../_shared/mcp/reads.ts";
 import { MemberRefusal } from "../_shared/mcp/results.ts";
 
 /** The caller's client: their token plus the header. Never the admin client. */
@@ -116,7 +116,7 @@ export async function loadLists(db: Db, familyId: string): Promise<ListRow[]> {
   return rows(
     await db
       .from("lists")
-      .select("id, name, scope, owner_id, smart_sort_enabled")
+      .select("id, name, description, scope, owner_id, smart_sort_enabled")
       .eq("family_id", familyId)
       .order("sort_order")
       .order("created_at"),
@@ -134,8 +134,21 @@ export async function loadCategories(db: Db, familyId: string): Promise<Category
   );
 }
 
+/** The family's own names for shops, for all of them or for one. */
+export async function loadShopAliases(
+  db: Db,
+  familyId: string,
+  merchant?: string,
+): Promise<ShopAliasRow[]> {
+  const query = db
+    .from("merchant_aliases")
+    .select("merchant, display_name")
+    .eq("family_id", familyId);
+  return rows(await (merchant === undefined ? query : query.eq("merchant", merchant)));
+}
+
 export const TASK_COLUMNS =
-  "id, name, list_id, scope, owner_id, due_date, due_time, category, recurrence_period, recurrence_interval, recurrence_weekdays, recurrence_until, completion_mode, is_completed";
+  "id, name, description, list_id, scope, owner_id, due_date, due_time, category, recurrence_period, recurrence_interval, recurrence_weekdays, recurrence_until, completion_mode, is_completed, remind_minutes_before, remind_days_before";
 export const OCCURRENCE_COLUMNS = "task_id, occurrence_date, person_id, status, moved_to_date";
 export const SHIFT_ANCHOR_COLUMNS =
   "person_id, anchor_week_start, anchor_shift, flip_interval_weeks, is_alternating";

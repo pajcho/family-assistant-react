@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fold, resolveByName } from "./names.ts";
+import { exactFirst, fold, resolveByName, titlePatterns } from "./names.ts";
 
 const members = [
   { id: "m1", name: "Nikola" },
@@ -72,4 +72,27 @@ describe("resolveByName", () => {
       'More than one category is called "HRANA": Hrana (c1), hrana (c2). Pass the id instead.',
     );
   });
+});
+
+describe("titlePatterns", () => {
+  it("leaves out the ending that Serbian changes in the loose one, not in short words", () => {
+    expect(titlePatterns("Avala")).toEqual({ exact: "%Avala%", loose: "%Aval%" });
+    expect(titlePatterns(" roditeljski sastanak ")).toEqual({
+      exact: "%roditeljski sastanak%",
+      loose: "%roditeljsk%sastanak%",
+    });
+    expect(titlePatterns("Ana")).toEqual({ exact: "%Ana%", loose: "%Ana%" });
+  });
+
+  it("looks for the characters ilike reads as wildcards", () => {
+    expect(titlePatterns("50% i_o")).toEqual({
+      exact: "%50\\% i\\_o%",
+      loose: "%50\\%%i\\_o%",
+    });
+  });
+});
+
+it("puts the exact hits first and shows none twice", () => {
+  const [service, school, trip] = ["servis", "škola", "put"].map((id) => ({ id }));
+  expect(exactFirst([service], [school, service, trip])).toEqual([service, school, trip]);
 });

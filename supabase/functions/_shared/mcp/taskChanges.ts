@@ -39,8 +39,8 @@ import {
   repeatReminderText,
   taskReminder,
 } from "./schedule.ts";
-import { PUSHED, sentence, srDate, srList } from "./serbian.ts";
-import { assertId, cleanText, MAX_TASK_ITEMS } from "./writes.ts";
+import { PUSHED, quoted, sentence, srDate, srList, wasNow } from "./serbian.ts";
+import { assertId, changedText, cleanText, MAX_TASK_ITEMS, oneLine } from "./writes.ts";
 
 // ──── create_list ────
 
@@ -67,7 +67,7 @@ export function prepareCreateList(input: {
   lists: ListRow[];
   callerId: string;
 }): NewList {
-  const name = cleanText(input.name);
+  const name = oneLine(input.name);
   if (!name) throw new ToolError("name is empty.");
   const taken = input.lists.find(
     (l) => (l.scope === "family" || l.owner_id === input.callerId) && sameName(l.name, name),
@@ -96,11 +96,9 @@ export function createListResult(input: { list: NewList; listId: string; appUrl:
 
 // ──── Tasks as the change tools read them ────
 
-export interface StoredTask extends TaskRow, ReminderColumns {}
-
 /** One task with what its changes depend on. */
 export interface TaskContext {
-  task: StoredTask;
+  task: TaskRow;
   /** Who it was given to. */
   assignees: Named[];
   /** This task's rows of `task_occurrences`. */
@@ -172,7 +170,7 @@ function findRepeat(ctx: TaskContext, value: string | undefined, today: string):
 }
 
 /** Throws unless the task repeats. */
-function assertRepeats(task: StoredTask): void {
+function assertRepeats(task: TaskRow): void {
   if (!isRecurringTask(task)) {
     throw new ToolError(
       `"${task.name}" does not repeat. Change its date with change_task, or finish it with complete_tasks.`,
@@ -250,7 +248,7 @@ function assertMayTick(ctx: TaskContext, callerId: string): string | null {
   );
 }
 
-function listLink(task: Pick<StoredTask, "list_id">, appUrl: string): string {
+function listLink(task: Pick<TaskRow, "list_id">, appUrl: string): string {
   const links = appLinks(appUrl);
   return task.list_id ? links.list(task.list_id) : links.inbox;
 }
@@ -410,7 +408,7 @@ export function planReopenTask(ctx: TaskContext, callerId: string) {
   return { is_completed: false, completed_at: null, completed_by_person_id: null };
 }
 
-export function reopenTaskResult(input: { task: StoredTask; today: string; appUrl: string }) {
+export function reopenTaskResult(input: { task: TaskRow; today: string; appUrl: string }) {
   const { task } = input;
   const due = task.due_date ? ` (rok: ${dueText(task.due_date, task.due_time, input.today)})` : "";
   return {
@@ -427,20 +425,22 @@ function dueText(date: string, time: string | null, today: string): string {
 
 // ──── change_task ────
 
-export const REMOVABLE = ["date", "time", "reminder"] as const;
+export const TASK_REMOVABLE = ["description", "date", "time", "reminder"] as const;
 
 export interface ChangeTaskArgs {
   new_title?: string;
+  new_description?: string;
   new_date?: string;
   new_time?: string;
   remind_minutes_before?: number;
   remind_days_before?: number;
-  remove?: (typeof REMOVABLE)[number][];
+  remove?: (typeof TASK_REMOVABLE)[number][];
 }
 
 /** The `tasks` columns change_task can touch. */
 export interface TaskPatch extends ReminderColumns {
   name: string;
+  description: string | null;
   due_date: string | null;
   due_time: string | null;
 }
@@ -472,7 +472,8 @@ export function planChangeTask(
   const clash =
     (remove.has("date") && (args.new_date || args.new_time || remindGiven)) ||
     (remove.has("time") && args.new_time) ||
-    (remove.has("reminder") && remindGiven);
+    (remove.has("reminder") && remindGiven) ||
+    (remove.has("description") && args.new_description !== undefined);
   if (clash)
     throw new ToolError("remove names something this call also sets. Pass one of the two.");
 
@@ -482,8 +483,12 @@ export function planChangeTask(
       `"${task.name}" repeats. To move one repeat, use move_task_repeat. Its first date and how it repeats are changed in the app only.`,
     );
   }
-  const name = args.new_title === undefined ? task.name : cleanText(args.new_title);
+  const name = args.new_title === undefined ? task.name : oneLine(args.new_title);
   if (!name) throw new ToolError("new_title is empty.");
+  const oldDescription = cleanText(task.description);
+  const description = remove.has("description")
+    ? null
+    : changedText("description", args.new_description, oldDescription);
 
   const oldTime = hhmm(task.due_time);
   const date = remove.has("date")
@@ -511,12 +516,13 @@ export function planChangeTask(
 
   const before: TaskPatch = {
     name: task.name,
+    description: oldDescription,
     due_date: task.due_date,
     due_time: oldTime,
     remind_minutes_before: task.remind_minutes_before,
     remind_days_before: task.remind_days_before,
   };
-  const after: TaskPatch = { name, due_date: date, due_time: time, ...reminder };
+  const after: TaskPatch = { name, description, due_date: date, due_time: time, ...reminder };
   const patch: Partial<TaskPatch> = Object.fromEntries(
     Object.entries(after).filter(([column, value]) => before[column as keyof TaskPatch] !== value),
   );
@@ -526,6 +532,9 @@ export function planChangeTask(
 
   const said: string[] = [];
   if (patch.name !== undefined) said.push(`novi naziv je „${name}"`);
+  if (patch.description !== undefined) {
+    said.push(wasNow("opis", quoted(oldDescription), quoted(description), "bio"));
+  }
   if (repeats && patch.due_time !== undefined) {
     said.push(
       time
@@ -575,7 +584,7 @@ export function planChangeTask(
 }
 
 export function changeTaskResult(input: {
-  task: StoredTask;
+  task: TaskRow;
   change: PlannedTaskChange;
   appUrl: string;
 }) {

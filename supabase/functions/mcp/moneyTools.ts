@@ -1,7 +1,7 @@
 // supabase/functions/mcp/moneyTools.ts
 //
-// The money tools besides the plain reads and add_expense: the items on
-// scanned receipts, a change to an expense, paying a bill and saving a fiscal
+// The money tools besides the plain reads and add_expense: items and links of
+// saved receipts, a change to an expense, paying a bill and saving a fiscal
 // receipt. The rules and the answers are in _shared/mcp/moneyChanges.ts and
 // _shared/mcp/receiptItems.ts; this file loads the rows and sends the planned
 // writes. Deleting an expense and undoing a payment stay in the app.
@@ -46,11 +46,13 @@ import { resolveByName } from "../_shared/mcp/names.ts";
 import {
   type ReceiptItemRow,
   receiptItemsAnswer,
-  type ShopAliasRow,
+  receiptLinkIds,
+  type ReceiptLinkRow,
+  receiptLinksAnswer,
 } from "../_shared/mcp/receiptItems.ts";
 import { MemberRefusal, ToolError } from "../_shared/mcp/results.ts";
 import { READ_TOOL_TEXTS, WRITE_TOOL_TEXTS } from "../_shared/mcp/texts.ts";
-import { cleanText, namedMembers } from "../_shared/mcp/writes.ts";
+import { namedMembers, oneLine } from "../_shared/mcp/writes.ts";
 import type { PaymentOverrideRow } from "../_shared/money.ts";
 import { loadReceipt, ReceiptFetchError, validateReceiptUrl } from "../_shared/receipt/fetch.ts";
 import { ReceiptParseError } from "../_shared/receipt/parse.ts";
@@ -63,6 +65,7 @@ import {
   fetchRate,
   loadCategories,
   loadMembers,
+  loadShopAliases,
   row,
   rows,
   today,
@@ -84,6 +87,14 @@ export function registerMoneyTools(server: McpServer, deps: Deps): void {
       shop: z.string().optional().describe(r.list_receipt_items.args.shop),
     }),
     (family, args) => listReceiptItems(deps, family, args),
+  );
+
+  readTool(
+    server,
+    deps,
+    "get_receipt_links",
+    z.object({ expense_ids: z.array(z.string()).describe(r.get_receipt_links.args.expense_ids) }),
+    (family, args) => getReceiptLinks(deps, family, args.expense_ids),
   );
 
   writeTool(
@@ -135,19 +146,6 @@ export function registerMoneyTools(server: McpServer, deps: Deps): void {
   );
 }
 
-/** The family's own names for shops, for all of them or for one. */
-async function loadShopAliases(
-  db: Db,
-  familyId: string,
-  merchant?: string,
-): Promise<ShopAliasRow[]> {
-  const query = db
-    .from("merchant_aliases")
-    .select("merchant, display_name")
-    .eq("family_id", familyId);
-  return rows(await (merchant === undefined ? query : query.eq("merchant", merchant)));
-}
-
 /** The lines expenses claim, dated by their expense, as the ledger counts them. */
 async function listReceiptItems(
   { db, appUrl }: Deps,
@@ -159,7 +157,7 @@ async function listReceiptItems(
     allPages<ReceiptItemRow>((start, end) =>
       db
         .from("receipt_items")
-        .select("receipt_id, name, quantity, total, expenses!inner(spent_on, merchant)")
+        .select("receipt_id, name, quantity, total, expenses!inner(id, spent_on, merchant)")
         .eq("family_id", familyId)
         .gte("expenses.spent_on", args.from)
         .lte("expenses.spent_on", args.to)
@@ -170,6 +168,20 @@ async function listReceiptItems(
     loadShopAliases(db, familyId),
   ]);
   return receiptItemsAnswer({ ...args, appUrl, rows: items, aliases });
+}
+
+async function getReceiptLinks({ db }: Deps, familyId: string, expenseIds: string[]) {
+  const ids = receiptLinkIds(expenseIds);
+  const [found, aliases] = await Promise.all([
+    db
+      .from("expenses")
+      .select("id, spent_on, amount, merchant, receipt_url, receipts(total_amount, issued_on)")
+      .eq("family_id", familyId)
+      .in("id", ids)
+      .overrideTypes<ReceiptLinkRow[], { merge: false }>(),
+    loadShopAliases(db, familyId),
+  ]);
+  return receiptLinksAnswer(ids, rows(found), aliases);
 }
 
 const EXPENSE_COLUMNS =
@@ -183,7 +195,7 @@ async function changeExpense(
   args: ChangeExpenseArgs,
 ) {
   const id = assertExpenseId(expenseId);
-  const [found, allMembers, categories] = await Promise.all([
+  const [found, allMembers, categories, aliases] = await Promise.all([
     db
       .from("expenses")
       .select(EXPENSE_COLUMNS)
@@ -192,13 +204,14 @@ async function changeExpense(
       .maybeSingle(),
     loadMembers(db, familyId),
     loadCategories(db, familyId),
+    loadShopAliases(db, familyId),
   ]);
   const expense = row(found) as StoredExpense | null;
   if (!expense) throw noSuchExpense(expenseId);
 
   const members = namedMembers(allMembers);
-  const day = today();
-  const planned = prepareChangeExpense(expense, args, { categories, members, today: day });
+  const ctx = { categories, members, aliases, today: today() };
+  const planned = prepareChangeExpense(expense, args, ctx);
   const rate = planned.money?.rateDate
     ? await fetchRate(
         authorization,
@@ -219,7 +232,7 @@ async function changeExpense(
       .eq("source", expense.source)
       .select("id"),
   );
-  return changeExpenseResult({ expense, patch, categories, members, today: day, appUrl });
+  return changeExpenseResult({ expense, patch, ...ctx, appUrl });
 }
 
 const BILL_COLUMNS =
@@ -334,7 +347,7 @@ async function addReceipt(
       ])
     : [null, []];
   const category = receiptCategory({ receipt, asked: args.category, remembered, categories });
-  const note = cleanText(args.note);
+  const note = oneLine(args.note);
 
   const saved = await db.rpc(
     "save_receipt_expense",
