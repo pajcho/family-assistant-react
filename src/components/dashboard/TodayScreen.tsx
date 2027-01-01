@@ -201,7 +201,13 @@ export function TodayScreen() {
                 <button
                   type="button"
                   onClick={() => {
-                    void navigate({ to: "/money", search: { tab: "payments" } });
+                    // `resetScroll: false`, or the page opens as far down as this
+                    // one is scrolled, past the late bills on its top.
+                    void navigate({
+                      to: "/money",
+                      search: { tab: "payments" },
+                      resetScroll: false,
+                    });
                   }}
                   className="mb-2.5 flex w-full items-center gap-2.5 rounded-lg bg-neg-soft px-3.5 py-3 text-left text-[13.5px] font-semibold text-neg transition-transform active:scale-[0.98] lg:hidden"
                 >

@@ -53,8 +53,15 @@ export function TodayRail({
 
   return (
     <aside className="hidden lg:sticky lg:top-0 lg:flex lg:flex-col lg:gap-3 lg:self-start">
+      {/* `resetScroll={false}`, or the page opens as far down as Danas is
+          scrolled, past the late bills on its top. */}
       {overduePayments.length > 0 ? (
-        <Link to="/money" search={{ tab: "payments" }} className={overdueBannerClass}>
+        <Link
+          to="/money"
+          search={{ tab: "payments" }}
+          resetScroll={false}
+          className={overdueBannerClass}
+        >
           <ExclamationTriangleIcon className="size-[17px] flex-none" />
           <span>
             Prekoračeno · {overduePayments.length} {placanjaLabel(overduePayments.length)}
