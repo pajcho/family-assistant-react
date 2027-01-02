@@ -12,7 +12,8 @@ import { isKidShellPath } from "@/types/kid";
  * When a new SW activates (because a fresh deploy went live), this surfaces
  * a persistent sonner toast with a refresh action. We deliberately don't
  * silently reload - users may have unsaved input in a dialog. The toast
- * stays until they dismiss or refresh.
+ * stays until they dismiss or refresh, and it can be pressed over an open
+ * dialog: when something is typed in there, it asks before it reloads.
  *
  * Mount this hook ONCE inside the authenticated app shell.
  *
@@ -30,6 +31,27 @@ import { isKidShellPath } from "@/types/kid";
  * words - see `KidUpdateToast`.
  */
 const UPDATE_INTERVAL_MS = 30 * 60 * 1000;
+
+/** How long the question about unsaved text waits, before the update is offered again. */
+const QUESTION_MS = 8_000;
+/** A press this soon after the question is the rest of a double tap, not an answer. */
+const DOUBLE_TAP_MS = 600;
+
+const openPopups = () => Array.from(document.querySelectorAll('[role="dialog"]'));
+
+/** Popups that were typed in, themselves or in a popup on top of them. */
+const typedPopups = new WeakSet<Element>();
+
+/**
+ * Whether a reload would throw away text typed in an open popup. A popup without
+ * a text field is not a form: what was typed on top of it is saved or given up.
+ */
+function hasTypedInPopup(): boolean {
+  return openPopups().some(
+    (popup) =>
+      typedPopups.has(popup) && popup.querySelector('input:not([type="checkbox"]), textarea'),
+  );
+}
 
 export function usePwaUpdate(): void {
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
@@ -81,6 +103,14 @@ export function usePwaUpdate(): void {
     };
   }, []);
 
+  // Typing can start long before an update arrives, so this listens all along. It
+  // marks every open popup: a note typed in a sub-view belongs to the form under it.
+  useEffect(() => {
+    const onInput = () => openPopups().forEach((popup) => typedPopups.add(popup));
+    window.addEventListener("input", onInput);
+    return () => window.removeEventListener("input", onInput);
+  }, []);
+
   useEffect(() => {
     // Scope the prompt to production: see the polling effect above - in dev
     // `needRefresh` flips on every rebuild, so the toast would never stop
@@ -90,22 +120,50 @@ export function usePwaUpdate(): void {
     const refresh = () => {
       void updateServiceWorker(true);
     };
+    const onDismiss = () => setNeedRefresh(false);
+    let id: string | number;
+
+    const offer = () => {
+      id = toast("Nova verzija dostupna", {
+        description: "Osveži aplikaciju da preuzmeš najnovije izmene.",
+        duration: Infinity,
+        action: { label: "Osveži", onClick: () => (hasTypedInPopup() ? ask() : refresh()) },
+        onDismiss,
+      });
+    };
+    const ask = () => {
+      const askedAt = Date.now();
+      id = toast.warning("Imaš nesačuvan unos", {
+        description: "Osvežavanje će ga obrisati.",
+        duration: QUESTION_MS,
+        action: {
+          label: "Ipak osveži",
+          // This button comes up where "Osveži" was, right under the finger.
+          onClick: (event) => {
+            if (Date.now() - askedAt < DOUBLE_TAP_MS) event.preventDefault();
+            else refresh();
+          },
+        },
+        // No answer means "not now": the offer comes back, for after the text is saved.
+        onAutoClose: offer,
+        onDismiss,
+      });
+    };
+
     // Same event, two audiences. `toast.custom` rather than the description +
     // action shape above because the kid card brings its own surface, radius
     // and buttons - none of which sonner's default toast can be talked into.
-    const id = isKid
-      ? toast.custom(
-          (toastId) => (
-            <KidUpdateToast onRefresh={refresh} onDismiss={() => toast.dismiss(toastId)} />
-          ),
-          { duration: Infinity, onDismiss: () => setNeedRefresh(false) },
-        )
-      : toast("Nova verzija dostupna", {
-          description: "Osveži aplikaciju da preuzmeš najnovije izmene.",
-          duration: Infinity,
-          action: { label: "Osveži", onClick: refresh },
-          onDismiss: () => setNeedRefresh(false),
-        });
+    // It never asks: nothing in the kid shell's sheets can be typed into.
+    if (isKid) {
+      id = toast.custom(
+        (toastId) => (
+          <KidUpdateToast onRefresh={refresh} onDismiss={() => toast.dismiss(toastId)} />
+        ),
+        { duration: Infinity, onDismiss },
+      );
+    } else {
+      offer();
+    }
     return () => {
       toast.dismiss(id);
     };
