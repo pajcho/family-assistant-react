@@ -76,11 +76,16 @@ const earlierEntry = closingEntry({
 });
 
 /** The page for one month: its rows as "type date", and the summary card's totals. */
-function view(selectedMonth: string, payments: Payment[], history: PaymentHistory[]) {
-  const input = { payments, history, selectedMonth, overridesByKey: new Map() };
+function view(
+  selectedMonth: string,
+  payments: Payment[],
+  history: PaymentHistory[],
+  overridesByKey = new Map<string, PaymentOverride>(),
+) {
+  const rows = computeCombinedList({ payments, history, selectedMonth, overridesByKey });
   return {
-    rows: computeCombinedList(input).map((row) => `${row.type} ${row.due_date}`),
-    summary: computeSummary(input),
+    rows: rows.map((row) => `${row.type} ${row.due_date}`),
+    summary: computeSummary(rows, selectedMonth),
   };
 }
 
@@ -146,6 +151,27 @@ describe("a paid one-time bill", () => {
       rows: ["payment 2026-12-22"],
       summary: monthTotals(2500),
     });
+  });
+});
+
+describe("the card's totals", () => {
+  const due = (id: string, over: Partial<Payment> = {}) =>
+    bill({ id, recurrence_period: "one-time", is_paid: false, paid_date: null, ...over });
+  const payments = [due("due"), due("paused", { is_paused: true }), due("canceled")];
+  const canceled = new Map([
+    [overrideKey("canceled", "2026-12-22"), { action: "cancel" } as PaymentOverride],
+  ]);
+
+  it("have no paused and no canceled bill", () => {
+    const { rows, summary } = view("2026-12", payments, [], canceled);
+    expect(rows).toHaveLength(3);
+    expect(summary).toEqual({ type: "month", paidTotal: 0, unpaidTotal: 2500 });
+  });
+
+  it("are only what is left to pay when all months are shown", () => {
+    const { rows, summary } = view("all", [...payments, bill()], [], canceled);
+    expect(rows).toHaveLength(4);
+    expect(summary).toEqual({ type: "all", total: 2500 });
   });
 });
 

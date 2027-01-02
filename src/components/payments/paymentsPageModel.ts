@@ -15,10 +15,9 @@ import {
 
 /**
  * What the payments page shows, as plain data: the late bills on top
- * (`computeOverdueList`), the totals of the month's summary card
- * (`computeSummary`) and the rows of the month's list (`computeCombinedList`).
- * The last two read the same bills, history and overrides, and have to agree
- * with each other.
+ * (`computeOverdueList`), the rows of the month's list (`computeCombinedList`)
+ * and the totals of its summary card, added up from those rows
+ * (`computeSummary`).
  *
  * Pure, and free of any import chain reaching `lib/supabase` - CI has no
  * Supabase env.
@@ -97,105 +96,29 @@ type Summary =
   | { type: "all"; total: number }
   | { type: "month"; unpaidTotal: number; paidTotal: number };
 
-export function computeSummary({
-  payments,
-  history,
-  selectedMonth,
-  overridesByKey,
-}: {
-  payments: Payment[];
-  history: readonly PaymentHistory[];
-  selectedMonth: string;
-  overridesByKey: Map<string, PaymentOverride>;
-}): Summary {
-  const isCanceled = (paymentId: string, date: string) =>
-    overridesByKey.get(overrideKey(paymentId, date))?.action === "cancel";
-
-  if (selectedMonth === "all") {
-    const total = payments
-      .filter((p) => !p.is_paid && !p.is_paused && !isCanceled(p.id, p.due_date))
-      .reduce((sum, p) => sum + p.amount, 0);
-    return { type: "all", total };
-  }
-
-  const currentMonth = currentMonthYYYYMM();
+/**
+ * The card's totals, added up from the rows of `computeCombinedList`. A paused,
+ * canceled or skipped instalment is neither paid nor due, so no total has it.
+ */
+export function computeSummary(
+  rows: readonly PaymentListItemUnion[],
+  selectedMonth: string,
+): Summary {
   let unpaidTotal = 0;
   let paidTotal = 0;
-
-  // Payments for this month (real rows). Paused and canceled (soft-cancel
-  // override, one-time) occurrences are treated as resolved - they don't enter
-  // either total. A bill closed in history is counted by its entry below.
-  for (const payment of payments) {
-    if (!payment.due_date.startsWith(selectedMonth)) continue;
-    if (isClosedInHistory(payment, history)) continue;
-    if (payment.is_paused) continue;
-    if (isCanceled(payment.id, payment.due_date)) continue;
-    if (payment.is_paid) paidTotal += payment.amount;
-    else unpaidTotal += payment.amount;
-  }
-
-  // History entries for this month (skip one-time due in this month -
-  // already in payment count). Canceled (skipped) occurrences were never paid,
-  // so they don't count as paid.
-  const oneTimePaymentIdsInMonth = new Set(
-    payments
-      .filter((p) => p.recurrence_period === "one-time" && p.due_date.startsWith(selectedMonth))
-      .map((p) => p.id),
-  );
-  for (const entry of history) {
-    if (!entry.due_date.startsWith(selectedMonth)) continue;
-    if (entry.status === "canceled") continue;
-    if (oneTimePaymentIdsInMonth.has(entry.payment_id)) continue;
-    paidTotal += entry.amount;
-  }
-
-  // Include upcoming amounts for this month in unpaid total (same logic as combinedList)
-  if (selectedMonth >= currentMonth) {
-    const paymentIdsWithHistoryInMonth = new Set(
-      history.filter((e) => e.due_date.startsWith(selectedMonth)).map((e) => e.payment_id),
-    );
-    const paidDatesByPayment = new Map<string, Set<string>>();
-    for (const entry of history) {
-      if (!entry.due_date.startsWith(selectedMonth)) continue;
-      let set = paidDatesByPayment.get(entry.payment_id);
-      if (!set) {
-        set = new Set<string>();
-        paidDatesByPayment.set(entry.payment_id, set);
-      }
-      set.add(entry.due_date);
+  for (const row of rows) {
+    if (row.type === "history") {
+      if (row.status === "paid") paidTotal += row.amount;
+      continue;
     }
-    for (const payment of payments) {
-      if (payment.is_paid || payment.is_paused) continue;
-      const hasRealRow = payment.due_date.startsWith(selectedMonth);
-      // Which instalments this series has in this month - the same walk the
-      // agenda and the budget projection use, so the totals can't disagree
-      // with what those surfaces show.
-      const occurrences = paymentOccurrencesInMonth(payment, selectedMonth, overridesByKey);
-
-      if (payment.recurrence_period === "weekly") {
-        const paidDates = paidDatesByPayment.get(payment.id) ?? new Set<string>();
-        for (const { occurrenceDate } of occurrences) {
-          if (occurrenceDate === payment.due_date) continue;
-          if (paidDates.has(occurrenceDate)) continue;
-          unpaidTotal += payment.amount;
-        }
-        continue;
-      }
-
-      if (paymentIdsWithHistoryInMonth.has(payment.id)) continue;
-      // monthly / limited fire at most once a month; one-time has no upcoming
-      // amount beyond its own real row.
-      if (
-        (payment.recurrence_period === "monthly" || payment.recurrence_period === "limited") &&
-        !hasRealRow &&
-        occurrences.length > 0
-      ) {
-        unpaidTotal += payment.amount;
-      }
-    }
+    if (row.override?.action === "cancel") continue;
+    if (row.type === "payment" && row.is_paused) continue;
+    if (row.type === "payment" && row.is_paid) paidTotal += row.amount;
+    else unpaidTotal += row.amount;
   }
-
-  return { type: "month", unpaidTotal, paidTotal };
+  return selectedMonth === "all"
+    ? { type: "all", total: unpaidTotal }
+    : { type: "month", unpaidTotal, paidTotal };
 }
 
 /* --- Combined list computation -------------------------------------------- */
