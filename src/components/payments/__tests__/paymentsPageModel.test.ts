@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   computeCombinedList,
@@ -76,11 +76,16 @@ const earlierEntry = closingEntry({
 });
 
 /** The page for one month: its rows as "type date", and the summary card's totals. */
-function view(selectedMonth: string, payments: Payment[], history: PaymentHistory[]) {
-  const input = { payments, history, selectedMonth, overridesByKey: new Map() };
+function view(
+  selectedMonth: string,
+  payments: Payment[],
+  history: PaymentHistory[],
+  overridesByKey = new Map<string, PaymentOverride>(),
+) {
+  const rows = computeCombinedList({ payments, history, selectedMonth, overridesByKey });
   return {
-    rows: computeCombinedList(input).map((row) => `${row.type} ${row.due_date}`),
-    summary: computeSummary(input),
+    rows: rows.map((row) => `${row.type} ${row.due_date}`),
+    summary: computeSummary(rows, selectedMonth),
   };
 }
 
@@ -149,6 +154,154 @@ describe("a paid one-time bill", () => {
   });
 });
 
+describe("the card's totals", () => {
+  const due = (id: string, over: Partial<Payment> = {}) =>
+    bill({ id, recurrence_period: "one-time", is_paid: false, paid_date: null, ...over });
+  const payments = [due("due"), due("paused", { is_paused: true }), due("canceled")];
+  const canceled = new Map([
+    [overrideKey("canceled", "2026-12-22"), { action: "cancel" } as PaymentOverride],
+  ]);
+
+  it("have no paused and no canceled bill", () => {
+    const { rows, summary } = view("2026-12", payments, [], canceled);
+    expect(rows).toHaveLength(3);
+    expect(summary).toEqual({ type: "month", paidTotal: 0, unpaidTotal: 2500 });
+  });
+
+  it("are only what is left to pay when all months are shown", () => {
+    const { rows, summary } = view("all", [...payments, bill()], [], canceled);
+    expect(rows).toHaveLength(4);
+    expect(summary).toEqual({ type: "all", total: 2500 });
+  });
+});
+
+/** One instalment moved to another day, the way "Pomeri ratu" saves it. */
+function moved(from: string, to: string): Map<string, PaymentOverride> {
+  const override = {
+    payment_id: "bill",
+    occurrence_date: from,
+    action: "reschedule",
+    override_date: to,
+  } as PaymentOverride;
+  return new Map([[overrideKey("bill", from), override]]);
+}
+
+/**
+ * It belongs to the month of its new date, as on Danas, in the calendar and in the
+ * budget. The month it left neither lists nor counts it.
+ */
+describe("an instalment moved to another month", () => {
+  const unpaid = (over: Partial<Payment>) =>
+    bill({
+      is_paid: false,
+      paid_date: null,
+      recurrence_period: "monthly",
+      remaining_occurrences: null,
+      due_anchor_day: null,
+      ...over,
+    });
+  const unpaidTotals = (unpaidTotal: number) => ({ type: "month", paidTotal: 0, unpaidTotal });
+  const nothing = { rows: [], summary: unpaidTotals(0) };
+
+  // The page adds the instalments after the live one from the current month on.
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2027-01-02T12:00:00"), toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("joins the one that month already has when it was moved later", () => {
+    const payments = [unpaid({ due_date: "2026-12-20" })];
+    const moves = moved("2026-12-20", "2027-01-10");
+    expect(view("2026-12", payments, [], moves)).toEqual(nothing);
+    expect(view("2027-01", payments, [], moves)).toEqual({
+      rows: ["payment 2027-01-10", "upcoming 2027-01-20"],
+      summary: unpaidTotals(5000),
+    });
+  });
+
+  it("leaves its own month empty when it was moved earlier", () => {
+    const payments = [unpaid({ due_date: "2027-02-20" })];
+    const moves = moved("2027-02-20", "2027-01-30");
+    expect(view("2027-01", payments, [], moves)).toEqual({
+      rows: ["payment 2027-01-30"],
+      summary: unpaidTotals(2500),
+    });
+    expect(view("2027-02", payments, [], moves)).toEqual(nothing);
+  });
+
+  it("is listed once next to the other weeks of a weekly bill", () => {
+    const payments = [unpaid({ due_date: "2026-12-28", recurrence_period: "weekly" })];
+    const moves = moved("2026-12-28", "2027-01-02");
+    expect(view("2026-12", payments, [], moves)).toEqual(nothing);
+    expect(view("2027-01", payments, [], moves)).toEqual({
+      rows: [
+        "payment 2027-01-02",
+        "upcoming 2027-01-04",
+        "upcoming 2027-01-11",
+        "upcoming 2027-01-18",
+        "upcoming 2027-01-25",
+      ],
+      summary: unpaidTotals(12_500),
+    });
+  });
+
+  // Undoing a payment puts the bill back on the instalment before the moved one.
+  describe("while an earlier instalment still waits", () => {
+    const payments = [unpaid({ due_date: "2027-01-20" })];
+
+    it("goes with its new date when it was moved later", () => {
+      const moves = moved("2027-02-20", "2027-03-05");
+      expect(view("2027-02", payments, [], moves)).toEqual(nothing);
+      expect(view("2027-03", payments, [], moves)).toEqual({
+        rows: ["upcoming 2027-03-05", "upcoming 2027-03-20"],
+        summary: unpaidTotals(5000),
+      });
+    });
+
+    it("goes with its new date when it was moved earlier", () => {
+      const moves = moved("2027-02-20", "2027-01-30");
+      // December's instalment was moved too, and paid.
+      const history = [closingEntry({ occurrence_date: "2026-12-20", due_date: "2027-01-10" })];
+      expect(view("2027-01", payments, history, moves)).toEqual({
+        rows: ["history 2027-01-10", "payment 2027-01-20", "upcoming 2027-01-30"],
+        summary: { type: "month", paidTotal: 2500, unpaidTotal: 5000 },
+      });
+      expect(view("2027-02", payments, history, moves)).toEqual(nothing);
+    });
+  });
+});
+
+describe("a bill put back before an instalment that is in history", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2027-01-02T12:00:00"), toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const january = (over: Partial<Payment>) =>
+    view(
+      "2027-01",
+      [bill({ is_paid: false, paid_date: null, remaining_occurrences: null, ...over })],
+      // It was moved by two days, then paid.
+      [closingEntry({ occurrence_date: "2027-01-11", due_date: "2027-01-13" })],
+    ).rows;
+
+  it("does not list that instalment again", () => {
+    expect(
+      january({ due_date: "2026-12-20", due_anchor_day: 20, recurrence_period: "monthly" }),
+    ).toEqual(["history 2027-01-13"]);
+    expect(january({ due_date: "2026-12-28", recurrence_period: "weekly" })).toEqual([
+      "upcoming 2027-01-04",
+      "history 2027-01-13",
+      "upcoming 2027-01-18",
+      "upcoming 2027-01-25",
+    ]);
+  });
+});
+
 /**
  * The banner on Danas counts the late bills of every month and opens the page on
  * the current one, so that one has to have them all.
@@ -202,5 +355,10 @@ describe("the late bills", () => {
       "January 2027-01-05",
       "November 2027-01-08",
     ]);
+    expect(late("2026-12", { November: "2026-12-05" })).toEqual([
+      "November 2026-12-05",
+      "December 2026-12-22",
+    ]);
+    expect(late("2026-11", { November: "2026-12-05" })).toEqual([]);
   });
 });

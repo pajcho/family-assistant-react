@@ -900,16 +900,20 @@ describe("payment reminders", () => {
     expect(urlOf({ due_date: "2026-08-01", remind_days_before: 3 })).toBe(
       "/calendar?day=2026-08-01",
     );
-    // Moved from June: the page still lists it there.
-    const june = { ...payment, due_date: "2026-06-30" };
-    const moved: PaymentChangeRow = {
-      payment_id: payment.id,
-      occurrence_date: june.due_date,
-      action: "reschedule",
-      override_date: "2026-07-31",
-      payments: june,
+    // A moved one is listed in the month of its new date.
+    const urlOfMoved = (from: string, to: string, remind_days_before: number) => {
+      const bill = { ...payment, due_date: from, remind_days_before };
+      const moved: PaymentChangeRow = {
+        payment_id: payment.id,
+        occurrence_date: from,
+        action: "reschedule",
+        override_date: to,
+        payments: bill,
+      };
+      return urlOf(bill, [moved]);
     };
-    expect(urlOf(june, [moved])).toBe("/calendar?day=2026-07-31");
+    expect(urlOfMoved("2026-06-30", "2026-07-31", 2)).toBe("/payments");
+    expect(urlOfMoved("2026-07-25", "2026-08-01", 3)).toBe("/calendar?day=2026-08-01");
   });
 
   it("never claims a slot for a member without a push subscription", () => {

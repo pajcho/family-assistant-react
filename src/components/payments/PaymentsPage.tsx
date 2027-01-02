@@ -251,14 +251,8 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
   const remainingCount = displayedList.length - pagedList.length;
 
   const summary = useMemo(
-    () =>
-      computeSummary({
-        payments: visiblePayments,
-        history: visibleHistory,
-        selectedMonth,
-        overridesByKey,
-      }),
-    [visiblePayments, visibleHistory, selectedMonth, overridesByKey],
+    () => computeSummary(combinedList, selectedMonth),
+    [combinedList, selectedMonth],
   );
 
   // Counts + next due date for the month summary card (a paid-of-total count, the next due date:
@@ -437,8 +431,9 @@ export function PaymentsPage({ month, searchTerm, addSlot }: PaymentsPageProps) 
         />
       )}
 
-      {/* Summary - one card: how far through the month's bills we are. */}
-      {!searchActive && combinedList.length > 0 ? (
+      {/* Summary - one card: how far through the month's bills we are. It comes
+          with the list, whose rows it adds up. */}
+      {!searchActive && !isLoading && combinedList.length > 0 ? (
         summary.type === "all" ? (
           <MoneyCard className="px-3.5 py-3.5">
             <div className="flex items-center gap-2 text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase">

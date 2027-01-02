@@ -299,11 +299,12 @@ export function expandPaymentOccurrences(
  * busy-days can no longer name different days for the same instalment, which
  * used to make an override saved on one surface invisible to the other.
  *
- * Two deliberate differences from `expandPaymentOccurrences`, both because the
- * page is a ledger of the month rather than a projection onto days:
- *   - buckets by OCCURRENCE date, so an instalment rescheduled out of its month
- *     stays listed in the month it belongs to (its `effectiveDate` is where it
- *     is drawn);
+ * A moved instalment is in the month of its new date here too. Two deliberate
+ * differences from `expandPaymentOccurrences`, both because the page is a ledger
+ * of the month rather than a projection onto days:
+ *   - finds every one that was moved into the month. Undoing a payment can leave
+ *     a move on an instalment after the live one, with its own date in a later
+ *     month, where the agenda does not look;
  *   - KEEPS canceled occurrences - the page renders them as resolved rows and
  *     does its own filtering, while the agenda drops them.
  */
@@ -313,13 +314,17 @@ export function paymentOccurrencesInMonth(
   overridesByKey: Map<string, PaymentOverride>,
 ): PaymentOccurrence[] {
   const { from, to } = monthBounds(monthYYYYMM);
-  const out: PaymentOccurrence[] = [];
-  for (const occurrenceDate of walkOccurrenceDates(payment, to)) {
-    if (occurrenceDate < from) continue;
-    const ov = overridesByKey.get(overrideKey(payment.id, occurrenceDate));
-    const effectiveDate =
-      ov?.action === "reschedule" && ov.override_date ? ov.override_date : occurrenceDate;
-    out.push({ occurrenceDate, effectiveDate });
+  const isInMonth = (date: string) => date >= from && date <= to;
+
+  let lastOwnDate = to;
+  for (const ov of overridesByKey.values()) {
+    if (ov.payment_id !== payment.id || !ov.override_date || !isInMonth(ov.override_date)) continue;
+    if (ov.occurrence_date > lastOwnDate) lastOwnDate = ov.occurrence_date;
   }
-  return out;
+  return walkOccurrenceDates(payment, lastOwnDate)
+    .map((occurrenceDate) => ({
+      occurrenceDate,
+      effectiveDate: effectivePaymentDueDate(payment.id, occurrenceDate, overridesByKey),
+    }))
+    .filter(({ effectiveDate }) => isInMonth(effectiveDate));
 }

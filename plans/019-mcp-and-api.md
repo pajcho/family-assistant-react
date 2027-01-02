@@ -1715,8 +1715,9 @@ and evening overviews went wrong the same way. All of them now go by the moved a
 cancelled instalments as well (`duePayments` in `send-due-pushes/plan.ts`). The
 date and the offset are part of the reminder's key, as for events (7.6), so a bill
 that is moved after its reminder went out reminds again. Plaćanja opens on the
-current month, and has a bill in the month of its own date. The reminder of one that
-is in another month there opens its day in the Kalendar instead.
+current month, and has a bill in the month it is due in, which for a moved one is the
+month of its new date. The reminder of one that is in another month there opens its
+day in the Kalendar instead.
 
 **A bill moved to an earlier day shows on that day.** The agenda, the week's
 calendar, the month's projection and `get_agenda` walked a bill's own dates up to

@@ -79,9 +79,9 @@ function engineA(p: Payment, month: string): string[] {
  * so the mirror is gone and this calls the real thing.
  *
  * The page additionally suppresses rows it has already drawn elsewhere
- * (`hasRealRow`, `occurrenceDate === payment.due_date`, dates already in payment
- * history) - those guards hide rows, they do not change which dates the engine
- * produces, which is what this file compares.
+ * (`occurrenceDate === payment.due_date`, dates already in payment history) -
+ * those guards hide rows, they do not change which dates the engine produces,
+ * which is what this file compares.
  */
 function engineB(p: Payment, month: string): string[] {
   return paymentOccurrencesInMonth(p, month, NO_OVERRIDES).map((o) => o.occurrenceDate);
