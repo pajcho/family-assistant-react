@@ -60,6 +60,19 @@ export function livePaymentRow(
   };
 }
 
+/**
+ * Whether a bill's live instalment belongs to a month (`YYYY-MM`). One that was
+ * moved goes with its new date, as on Danas, in the calendar, in the budget, and
+ * in history once it is paid.
+ */
+function isLiveInMonth(
+  payment: Payment,
+  month: string,
+  overridesByKey: Map<string, PaymentOverride>,
+): boolean {
+  return effectivePaymentDueDate(payment.id, payment.due_date, overridesByKey).startsWith(month);
+}
+
 /* --- Late bills ----------------------------------------------------------- */
 
 /**
@@ -84,7 +97,7 @@ export function computeOverdueList({
 }): PaymentRowItem[] {
   const hasEveryMonth = selectedMonth === "all" || selectedMonth === today.slice(0, 7);
   return payments
-    .filter((p) => hasEveryMonth || p.due_date.startsWith(selectedMonth))
+    .filter((p) => hasEveryMonth || isLiveInMonth(p, selectedMonth, overridesByKey))
     .filter((p) => isPaymentOverdue(p, overridesByKey, today))
     .map((p) => livePaymentRow(p, overridesByKey))
     .sort((a, b) => a.due_date.localeCompare(b.due_date));
@@ -123,6 +136,15 @@ export function computeSummary(
 
 /* --- Combined list computation -------------------------------------------- */
 
+/**
+ * Names one instalment of a bill by its own date, wherever it was moved to: the
+ * day for a weekly bill, the month for any other, which has one a month even when
+ * the bill's day was changed in between.
+ */
+function instalmentKey(payment: Payment, ownDate: string): string {
+  return payment.recurrence_period === "weekly" ? ownDate : ownDate.slice(0, 7);
+}
+
 export function computeCombinedList({
   payments,
   history,
@@ -144,7 +166,7 @@ export function computeCombinedList({
   //    step 2.
   for (const payment of payments) {
     if (selectedMonth !== "all") {
-      if (!payment.due_date.startsWith(selectedMonth)) continue;
+      if (!isLiveInMonth(payment, selectedMonth, overridesByKey)) continue;
       if (isClosedInHistory(payment, history)) continue;
     }
     items.push(livePaymentRow(payment, overridesByKey));
@@ -156,7 +178,10 @@ export function computeCombinedList({
     // Their history entries should NOT also appear (dedupe).
     const oneTimePaymentIdsInMonth = new Set(
       payments
-        .filter((p) => p.recurrence_period === "one-time" && p.due_date.startsWith(selectedMonth))
+        .filter(
+          (p) =>
+            p.recurrence_period === "one-time" && isLiveInMonth(p, selectedMonth, overridesByKey),
+        )
         .map((p) => p.id),
     );
 
@@ -194,90 +219,42 @@ export function computeCombinedList({
       items.push(historyItem);
     }
 
-    // 3. Synthetic upcoming rows for current/future months.
-    //    Skip if that month's instance was already paid (history entry exists).
+    // 3. Synthetic upcoming rows for current/future months: the instalments that
+    //    come after the live one. Skip those already resolved (in history): the
+    //    bill can be put back before them by editing its date.
     if (selectedMonth >= currentMonth) {
-      const paymentIdsWithHistoryInMonth = new Set(
-        history.filter((e) => e.due_date.startsWith(selectedMonth)).map((e) => e.payment_id),
-      );
-      const paidDatesByPayment = new Map<string, Set<string>>();
-      for (const entry of history) {
-        if (!entry.due_date.startsWith(selectedMonth)) continue;
-        let set = paidDatesByPayment.get(entry.payment_id);
-        if (!set) {
-          set = new Set<string>();
-          paidDatesByPayment.set(entry.payment_id, set);
-        }
-        set.add(entry.due_date);
-      }
       for (const payment of payments) {
         if (payment.is_paid || payment.is_paused) continue;
-        const period = payment.recurrence_period;
-        const hasRealRow = payment.due_date.startsWith(selectedMonth);
-        const interval = Math.max(1, payment.recurrence_interval ?? 1);
+        const resolved = new Set(
+          history
+            .filter((e) => e.payment_id === payment.id)
+            .map((e) => instalmentKey(payment, e.occurrence_date ?? e.due_date)),
+        );
         // One shared occurrence walk for every period - the dates here are the
         // dates the agenda, the budget and the "busy days" dots use, so an
         // override saved from this page is found by all of them.
         const occurrences = paymentOccurrencesInMonth(payment, selectedMonth, overridesByKey);
-
-        if (period === "weekly") {
-          // Weekly can fire multiple times in the same month - emit one
-          // upcoming row per occurrence that ISN'T the live row and ISN'T
-          // already a history row.
-          const paidDates = paidDatesByPayment.get(payment.id) ?? new Set<string>();
-          for (const { occurrenceDate, effectiveDate } of occurrences) {
-            if (occurrenceDate === payment.due_date) continue;
-            if (paidDates.has(occurrenceDate)) continue;
-            const override = overridesByKey.get(overrideKey(payment.id, occurrenceDate)) ?? null;
-            const upcoming: UpcomingRowItem = {
-              type: "upcoming",
-              id: `upcoming-${payment.id}-${occurrenceDate}`,
-              paymentId: payment.id,
-              name: payment.name,
-              amount: payment.amount,
-              currency: payment.currency,
-              original_amount: payment.original_amount,
-              due_date: effectiveDate,
-              occurrenceDate,
-              override,
-              description: payment.description,
-              recurrence_period: payment.recurrence_period,
-              recurrence_interval: interval,
-              remaining_occurrences: payment.remaining_occurrences,
-            };
-            items.push(upcoming);
-          }
-          continue;
-        }
-
-        if (paymentIdsWithHistoryInMonth.has(payment.id)) continue;
-
-        // monthly / limited fire at most once a month, and the live row (the
-        // one at payment.due_date) is already drawn above - hence !hasRealRow.
-        // one-time: no upcoming rows, only real row in due month.
-        if (period === "monthly" || period === "limited") {
-          const occurrence = hasRealRow ? null : (occurrences[0] ?? null);
-          if (occurrence) {
-            const { occurrenceDate, effectiveDate } = occurrence;
-            const override = overridesByKey.get(overrideKey(payment.id, occurrenceDate)) ?? null;
-            const upcoming: UpcomingRowItem = {
-              type: "upcoming",
-              id: `upcoming-${payment.id}-${selectedMonth}`,
-              paymentId: payment.id,
-              name: payment.name,
-              amount: payment.amount,
-              currency: payment.currency,
-              original_amount: payment.original_amount,
-              due_date: effectiveDate,
-              occurrenceDate,
-              override,
-              description: payment.description,
-              recurrence_period: payment.recurrence_period,
-              recurrence_interval: interval,
-              remaining_occurrences: payment.remaining_occurrences,
-            };
-            items.push(upcoming);
-          }
+        for (const { occurrenceDate, effectiveDate } of occurrences) {
+          // The live one is already drawn above.
+          if (occurrenceDate === payment.due_date) continue;
+          if (resolved.has(instalmentKey(payment, occurrenceDate))) continue;
+          const upcoming: UpcomingRowItem = {
+            type: "upcoming",
+            id: `upcoming-${payment.id}-${occurrenceDate}`,
+            paymentId: payment.id,
+            name: payment.name,
+            amount: payment.amount,
+            currency: payment.currency,
+            original_amount: payment.original_amount,
+            due_date: effectiveDate,
+            occurrenceDate,
+            override: overridesByKey.get(overrideKey(payment.id, occurrenceDate)) ?? null,
+            description: payment.description,
+            recurrence_period: payment.recurrence_period,
+            recurrence_interval: Math.max(1, payment.recurrence_interval ?? 1),
+            remaining_occurrences: payment.remaining_occurrences,
+          };
+          items.push(upcoming);
         }
       }
     }
